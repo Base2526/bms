@@ -1,5 +1,13 @@
 # Database
 
+## Deposits on orders without a shift (`10.185`)
+
+`10.183` took the receiving shift from the order, so deposits on web and Inbox orders were skipped. This file fills them from the
+deposit row. Data only, open deposits only, safe to run twice; it needs `10.183`. **Run it again right after the web deploy**, because
+the old build keeps writing deposits without the column until then. The file holds a read-only `SELECT` that counts the rows it will
+change. A report recomputed for an earlier shift may rise; the total frozen when that shift closed does not. It is not in
+schema-readiness, since it changes rows and no structure. To go back, return to the previous code and keep the values.
+
 ## Cancelled campaign drafts (`10.184`)
 
 Adds the status `CANCELLED` to retention campaigns and their recipients. The rule "one campaign per customer per month" becomes a
@@ -13,11 +21,8 @@ leave the database as it is: once a customer has a cancelled and a live row in o
 `bms_payments.received_shift_id` names the register shift that took a deposit instalment. Settling the deposit used to re-stamp the
 order with the collecting shift, so cash taken yesterday appeared in today's drawer. Shift totals now use this column when it is set
 and the order's shift otherwise. The migration fills it for deposits that are still open; bills already settled keep their old figures.
-An order from the web or the Inbox has no shift of its own; its deposit row supplies it. Declared in schema-readiness: deposits, shift
-reports and shift close read it, so apply it before deploying the code, and **run the file again right after the deploy**, because the
-old build keeps writing deposits without the column until then. The file holds a read-only `SELECT` that counts the rows it will
-change. A report recomputed for an earlier shift may rise; the total frozen when that shift closed does not. It only adds a column
-and is safe to run twice. To go back, return to the previous code; the column can stay.
+Declared in schema-readiness: deposits, shift reports and shift close read it, so apply it before deploying the code, then apply
+`10.185` for orders without a shift. It only adds a column and is safe to run twice. To go back, return to the previous code; the column can stay.
 
 ## Order status email queue (`10.181`)
 

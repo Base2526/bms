@@ -1,8 +1,9 @@
 # Full-system recheck, third pass — 2026-12-24
 
 Works through the [fix prompt of 2026-12-24](../business/full-system-recheck-fix-prompt-2026-12-24-th.md) on branch
-`claude/recheck-followup-20261223`, from `109bf4e48`. It adds `10.184` and corrects `10.183` before either left this branch.
-`develop` stayed at `74d42c71f`. The evidence is source, throwaway databases with synthetic shops and intercepted browser pages. It
+`claude/recheck-followup-20261223`, from `109bf4e48`. It adds `10.184` and `10.185`.
+The second round was merged into `develop` (`e0608eee8`, PR 510) during this pass, so `10.183` is left as merged there and its
+correction is a migration of its own. This branch still merges with `develop` without a conflict. The evidence is source, throwaway databases with synthetic shops and intercepted browser pages. It
 says nothing about production, a mail or chat provider, a printer, a signed installer or a physical device.
 
 Statuses: `TODO`, `IN-PROGRESS`, `FIXED` (changed; its test was not seen failing on the old or a broken code), `VERIFIED` (a check of
@@ -13,7 +14,7 @@ out `-contract.test.mts`.
 
 | ID | Finding and change | Evidence | Status |
 | --- | --- | --- | --- |
-| 1.1 | `10.183` skipped deposits on web and Inbox orders. It now takes the shift from the deposit row, counts its rows first and says to run it again after the deploy | `deposit-recheck-db` | VERIFIED |
+| 1.1 | `10.183` skipped deposits on web and Inbox orders. `10.185` takes the shift from the deposit row, counts its rows first and says to run it again after the deploy | `deposit-recheck-db` | VERIFIED |
 | 1.2 | Wallet deposits were refused. Accepted again, and every choice in the form is compared with the service | same | VERIFIED |
 | 1.3 | A deposit could land in a shift that had just closed. The shift is locked and must be open; an exact repeat still gets its answer | same | VERIFIED |
 | 1.3 | Lock order when a deposit is added while it is being settled | same; no failure was seen on the old code | FIXED |
