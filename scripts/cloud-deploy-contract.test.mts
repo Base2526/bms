@@ -52,9 +52,15 @@ test("nothing is sent before the checks pass, and the switch needs a typed yes",
 });
 
 test("a dropped upload continues, and both halves name the archive by its checksum", () => {
-  assert.match(local, /sftp .*<<<"reput \$1 \$2"/);
+  assert.match(local, /'progress\\nreput %s %s\\n' "\$1" "\$2" \| sftp /);
   assert.ok(local.includes('"bms-$SHORT-${ARCHIVE_SHA:0:12}.tar.gz"'));
   assert.ok(remote.includes('"$HOME/bms-$SHORT-${ARCHIVE_SHA:0:12}.tar.gz"'));
+});
+
+test("every SSH connection waits its turn, so the network does not take a deployment for a scan", () => {
+  const connections = local.split("\n").filter((line) => /(?:^|[|;(]\s*|\s)(?:ssh|sftp|scp) "\$\{SSH_OPTIONS/.test(line));
+  assert.equal(connections.length, 2, "one in remote(), one in upload()");
+  inOrder(local, "SSH_GAP=90", "remote() {", "pace\n", "| ssh ", "upload() {", "pace\n", "| sftp ");
 });
 
 test("documentation does not send an operator back to building on the server", () => {
