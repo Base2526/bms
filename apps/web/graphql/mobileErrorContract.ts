@@ -2,6 +2,7 @@ import { GraphQLError, type GraphQLFormattedError } from "graphql/error";
 
 import { isBoardGamePosError } from "@/lib/bms/boardGamePosOperations";
 import { isIdempotencyConflictError } from "@/lib/bms/idempotencyErrors";
+import { isInternalErrorText } from "@/lib/publicErrorMessage";
 
 export const BMS_GRAPHQL_CLIENT_ERROR_CODES = [
   "UNAUTHENTICATED",
@@ -83,6 +84,9 @@ export function ensureBmsGraphqlErrorCode(
     ?? (rawCode || "INTERNAL_SERVER_ERROR");
   return {
     ...error,
+    // Same words as the REST guard, which operatorMessage() already explains. The real fault is in
+    // system_logs (metricsPlugin); a caller must not read constraint, column or type names.
+    ...(isInternalErrorText(error.message, cause) ? { message: "เซิร์ฟเวอร์ผิดพลาด" } : {}),
     extensions: {
       ...error.extensions,
       ...(conflict ? { reason: "IDEMPOTENCY_CONFLICT" } : {}),

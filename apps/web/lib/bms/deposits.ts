@@ -16,6 +16,7 @@
 
 import { getClient, query } from "@/lib/db";
 import { beginTenantTx } from "./tenant";
+import { enqueueOrderStatusEmailInTx } from "./orderNotify";
 import { afterOrderCancellationCommitted, cancelOrderInTx } from "./orders";
 import { maskPhoneForDevice } from "./phoneMask";
 
@@ -239,6 +240,10 @@ export async function getDepositByOrder(tenantId: string, orderId: string): Prom
   return res.rows[0] ? mapDeposit(res.rows[0]) : null;
 }
 
+/** Money the shop is really holding. A deposit cannot be a debt (CREDIT) or an unlocked card balance. */
+const DEPOSIT_METHODS = new Set(["CASH", "BANK_TRANSFER", "QR", "CARD"]);
+const DEPOSIT_METHOD_REASON = "รับมัดจำได้เฉพาะเงินสด โอน QR หรือบัตร";
+
 export type TakeDepositResult =
   | { status: "TAKEN"; deposit: Deposit; replayed?: boolean }
   | { status: "INVALID"; reason: string }
@@ -266,6 +271,8 @@ export async function takeDeposit(input: {
 }): Promise<TakeDepositResult> {
   const amount = round2(Number(input.amount));
   if (!Number.isFinite(amount) || amount <= 0) return { status: "INVALID", reason: "ยอดมัดจำต้องมากกว่า 0" };
+  if (!DEPOSIT_METHODS.has(input.method)) return { status: "INVALID", reason: DEPOSIT_METHOD_REASON };
+  if (input.dueAt && Number.isNaN(Date.parse(input.dueAt))) return { status: "INVALID", reason: "วันนัดรับของไม่ถูกต้อง" };
   const idempotencyKey = input.idempotencyKey.trim();
   if (!idempotencyKey || idempotencyKey.length > 240) return { status: "INVALID", reason: "idempotencyKey ไม่ถูกต้อง" };
 
@@ -357,9 +364,9 @@ export async function takeDeposit(input: {
     // สถานะ CONFIRMED เพราะเงินอยู่ในมือร้านแล้ว ต่างจาก PENDING ที่รอตรวจสลิป
     await client.query(
       `INSERT INTO bms_payments
-         (tenant_id, order_id, method, amount, status, verified_by, idempotency_key, confirmed_at, updated_at)
-       VALUES ($1,$2,$3,$4,'CONFIRMED',$5,$6,now(),now())`,
-      [input.tenantId, input.orderId, input.method, amount, input.createdBy, idempotencyKey]
+         (tenant_id, order_id, method, amount, status, verified_by, idempotency_key, received_shift_id, confirmed_at, updated_at)
+       VALUES ($1,$2,$3,$4,'CONFIRMED',$5,$6,$7,now(),now())`,
+      [input.tenantId, input.orderId, input.method, amount, input.createdBy, idempotencyKey, input.shiftId ?? null]
     );
 
     const ins = await client.query<any>(
@@ -419,10 +426,13 @@ async function depositKeyState(
 export async function addToDeposit(input: {
   tenantId: string; orderId: string; amount: number; method: string; actorUserId: string;
   locationId?: string | null;
+  /** The open shift whose drawer receives this money. */
+  shiftId: string;
   idempotencyKey: string;
 }): Promise<TakeDepositResult> {
   const amount = round2(Number(input.amount));
   if (!Number.isFinite(amount) || amount <= 0) return { status: "INVALID", reason: "ยอดต้องมากกว่า 0" };
+  if (!DEPOSIT_METHODS.has(input.method)) return { status: "INVALID", reason: DEPOSIT_METHOD_REASON };
   const idempotencyKey = input.idempotencyKey.trim();
   if (!idempotencyKey || idempotencyKey.length > 240) return { status: "INVALID", reason: "idempotencyKey ไม่ถูกต้อง" };
 
@@ -450,6 +460,14 @@ export async function addToDeposit(input: {
         ? { status: "TAKEN", deposit: mapDeposit(dep), replayed: true }
         : { status: "INVALID", reason: DEPOSIT_KEY_CONFLICT_REASON };
     }
+    const order = await client.query<{ status: string }>(
+      `SELECT status FROM bms_orders WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
+      [input.tenantId, input.orderId]
+    );
+    if (order.rows[0]?.status !== "PENDING") {
+      await client.query("ROLLBACK");
+      return { status: "INVALID", reason: `บิลสถานะ ${order.rows[0]?.status ?? "ไม่พบ"} รับมัดจำเพิ่มไม่ได้` };
+    }
     const remaining = round2(Number(dep.total_amount) - Number(dep.deposit_paid));
     if (amount >= remaining) {
       await client.query("ROLLBACK");
@@ -461,9 +479,9 @@ export async function addToDeposit(input: {
 
     await client.query(
       `INSERT INTO bms_payments
-         (tenant_id, order_id, method, amount, status, verified_by, idempotency_key, confirmed_at, updated_at)
-       VALUES ($1,$2,$3,$4,'CONFIRMED',$5,$6,now(),now())`,
-      [input.tenantId, input.orderId, input.method, amount, input.actorUserId, idempotencyKey]
+         (tenant_id, order_id, method, amount, status, verified_by, idempotency_key, received_shift_id, confirmed_at, updated_at)
+       VALUES ($1,$2,$3,$4,'CONFIRMED',$5,$6,$7,now(),now())`,
+      [input.tenantId, input.orderId, input.method, amount, input.actorUserId, idempotencyKey, input.shiftId]
     );
     const upd = await client.query<any>(
       `UPDATE bms_pos_deposits SET deposit_paid = deposit_paid + $3, updated_at = now()
@@ -560,6 +578,7 @@ export async function closeDeposit(input: {
       [input.tenantId, input.actorUserId, input.orderId,
         JSON.stringify({ outcome: input.outcome, reason, depositPaid: Number(dep.deposit_paid) })]
     );
+    await enqueueOrderStatusEmailInTx(client, input.tenantId, input.orderId, "cancelled");
     await client.query("COMMIT");
     await afterOrderCancellationCommitted(input.tenantId, input.orderId);
 

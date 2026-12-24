@@ -100,7 +100,7 @@ test("branch-restricted dashboard omits tenant-wide cards and denies direct shop
     assert.match(block, /requireWholeShopDashboard\(ctx\)/, `${field} must reject restricted actors`);
   }
   assert.match(catalogSource.slice(catalogSource.indexOf('name: "get_dashboard"'), catalogSource.indexOf('name: "generate_report"')),
-    /couponSummary: perms\.has\("coupon\.view"\) \? \{/);
+    /couponSummary: crm && perms\.has\("coupon\.view"\) \? \{/);
 });
 
 test("direct shop-wide dashboard reads and actions reject a branch-restricted user", async () => {
@@ -145,7 +145,7 @@ test("staff AI low-stock tool respects branch access and numeric dashboard answe
   assert.match(low, /resolveReportLocationScope\(ec\.tenantId, userId, requested\)/);
   assert.match(low, /listLowStock\(ec\.tenantId, scope\.locationId\)/);
   const dashboard = catalogSource.slice(catalogSource.indexOf('name: "get_dashboard"'), catalogSource.indexOf('name: "generate_report"'));
-  assert.match(dashboard, /topCustomers: data\.topCustomers\.map/);
+  assert.match(dashboard, /topCustomers: crm \? data\.topCustomers\.map/);
   assert.doesNotMatch(dashboard, /topCustomers: data\.topCustomers\s*[,}]/);
   assert.match(dashboard, /usages: \[\]/);
 });

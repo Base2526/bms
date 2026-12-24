@@ -3,6 +3,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { authorizeAdminRoute } from "@/lib/bms/adminRouteAuth";
 import { listDeliveryOperations, retryDeliveryCommand, retryDeliveryEvent } from "@/lib/bms/deliveryOperations";
 import { withRouteErrorLog } from "@/lib/log/routeError";
+import { readSmallJson } from "@/lib/bms/webhookBody";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -15,8 +16,8 @@ async function handleGET(req: NextRequest) {
 }
 
 async function handlePOST(req: NextRequest) {
-  const body = await req.json().catch(() => null) as Record<string, unknown> | null;
-  if (!body) return NextResponse.json({ error: "INVALID_JSON" }, { status: 400 });
+  const body = await readSmallJson(req, 1024 * 1024);
+  if (!body) return NextResponse.json({ error: "ข้อมูลที่ส่งมามีขนาดใหญ่เกินไป" }, { status: 413 });
   const action = String(body.action ?? "");
   const permission = action === "retry_event" ? "restaurant.delivery.review" : "delivery.integration.manage";
   const auth = await authorizeAdminRoute(permission as "restaurant.delivery.review" | "delivery.integration.manage");

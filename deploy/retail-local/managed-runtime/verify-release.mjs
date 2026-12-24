@@ -2,6 +2,7 @@
 
 import { createPublicKey, verify } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 const MAX_ENVELOPE_BYTES = 1024 * 1024;
@@ -166,7 +167,9 @@ async function main(argv) {
   }) + "\n");
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+// Node resolves symlinks in import.meta.url but not in argv: without realpath a check started through
+// a linked folder (macOS /var, a linked release directory) exits 0 without checking anything.
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   main(process.argv.slice(2)).catch((error) => {
     console.error(error instanceof Error ? error.message : String(error));
     process.exitCode = 1;

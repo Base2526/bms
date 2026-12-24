@@ -86,11 +86,9 @@ import {
   hasConfiguredPaymentAccounts,
 } from "./paymentConfiguration";
 import {
-  createProductReviewAssessmentOnce,
   getApprovedAssessmentCheckoutDraftByConversation,
   markAssessmentOrderCreated,
 } from "./pharmacy/assessments";
-import { isPharmacistReviewableBasket } from "./pharmacy/productPolicyDecision";
 import {
   checkoutDetailsFromReply,
   checkoutNextStepReply,
@@ -3040,41 +3038,44 @@ async function runPipelineInternal(
     });
   }
 
+  // create_order wrote nothing: show every line and remember exactly this basket for the next "yes".
+  const offerOrderQuote = async (tool: string, trace: ToolTraceEntry[]) => {
+    const quote = execCtx.pendingOrderQuote!;
+    let reply = composeOrderQuoteSummary(quote.lines, englishReply ? "en" : "th");
+    try {
+      convId = convId ?? await ensureConversationForPipeline(tenantId, channel, customerRef, message);
+      if (!convId) throw new Error("Missing conversation");
+      await setAiConversationState(tenantId, convId, {
+        ...orderDraftState(quote.draft),
+        lastIntent: classifiedIntent,
+        confirmed: false,
+        pendingQuoteFingerprint: quote.fingerprint,
+        pendingCatalogChoices: null,
+        pendingConversationChoice: confirmationChoiceState("ORDER_CONFIRMATION", reply, englishReply),
+      });
+    } catch (err) {
+      console.error("[BMS] pipeline pending-quote state persist failed:", err);
+      await reportStateFailure(err, "state_persist");
+      reply = englishReply ? "The summary could not be saved. Please ask for it again."
+        : "ยังบันทึกสรุปไม่ได้ค่ะ กรุณาขอสรุปใหม่อีกครั้ง";
+    }
+    return customerSafe({ channel, incoming: message, understanding, tool,
+      data: { status: "NOT_FOUND", query: aiInputMessage }, reply, trace });
+  };
+
   if (isReorderRequest(aiInputMessage) && profile.businessArchetype !== "restaurant") {
     const executed = await executeCustomerTool("reorder", {}, execCtx);
-    let reply: string;
-    let order: CreateOrderResult | undefined;
-    if (!executed.result.ok) {
-      reply = englishReply
-        ? `Sorry, I could not reorder (${executed.result.error}). Please try again.`
-        : `ขออภัยค่ะ สั่งซ้ำไม่สำเร็จ (${executed.result.error}) ลองใหม่อีกครั้งนะคะ`;
-    } else {
-      const reordered = executed.result.data as CreateOrderResult | { status: "SOURCE_NOT_FOUND" };
-      if (reordered?.status === "SOURCE_NOT_FOUND") {
-        reply = englishReply ? "No previous order was found for this account, so it cannot be reordered." : "ยังไม่พบออร์เดอร์เดิมของบัญชีนี้ จึงสั่งซ้ำไม่ได้ค่ะ";
-      } else {
-        order = reordered as CreateOrderResult;
-        reply = await orderReplyWithCheckout(
-          {},
-          order,
-          tenantId,
-          channel,
-          customerRef,
-          profile.paymentAccounts,
-          englishReply
-        );
-        const menu = insufficientStockMenu(order, [], englishReply);
-        if (menu) reply = await saveStockMenu(menu);
-      }
-    }
+    if (execCtx.pendingOrderQuote) return offerOrderQuote("deterministic:reorder", [executed.trace]);
+    const error = executed.result.ok ? "" : ` (${executed.result.error})`;
     return customerSafe({
       channel,
       incoming: message,
       understanding,
       tool: "deterministic:reorder",
       data: { status: "NOT_FOUND", query: aiInputMessage },
-      order,
-      reply,
+      reply: englishReply
+        ? `Sorry, I could not reorder${error}. Please try again.`
+        : `ขออภัยค่ะ สั่งซ้ำไม่สำเร็จ${error} ลองใหม่อีกครั้งนะคะ`,
       trace: [executed.trace],
     });
   }
@@ -3801,6 +3802,9 @@ async function runPipelineInternal(
             if (menu) reply = await saveStockMenu(menu);
           }
         }
+        if (execCtx.pharmacyReviewCaseId) reply += englishReply
+          ? `\nCase number for follow-up: ${execCtx.pharmacyReviewCaseId}`
+          : `\nเลขเคสสำหรับติดตาม: ${execCtx.pharmacyReviewCaseId}`;
         if (convId && order.status === "CREATED") {
           await setAiConversationState(tenantId, convId, {}).catch(() => {});
         }
@@ -4149,7 +4153,6 @@ async function runPipelineInternal(
           },
         ];
 
-    const names: Record<string, string> = {};
     const orderItems: { sku: string; size: string; qty: number }[] = [];
     let reply: string | null = null;
 
@@ -4173,7 +4176,6 @@ async function runPipelineInternal(
             : `ขออภัยค่ะ ไม่พบสินค้า "${it.productText}" ลองระบุชื่อ รุ่น สี หรือหมวดสินค้าเพิ่มได้ไหมคะ?`;
         break;
       }
-      names[product.sku] = product.name;
       if (!it.size) {
         const checked = await executeCustomerTool("check_stock", { product: product.sku }, execCtx);
         const menu = checked.result.ok ? stockResultMenu(checked.result.data as StockResult, englishReply, archetypeNeedsRestockEmphasis(profile.businessArchetype)) : null;
@@ -4191,47 +4193,13 @@ async function runPipelineInternal(
       orderItems.push({ sku: product.sku, size: it.size, qty: it.qty });
     }
 
-    let order: CreateOrderResult | undefined;
     if (!reply) {
-      // ทุกรายการครบ → สร้าง order เดียว (createOrder เช็คสต็อก atomic อีกชั้น)
-      order = await createOrder({ tenantId, channel, customerRef, items: orderItems,
-        entryOrigin: "ONLINE_CUSTOMER" });
-      reply = await orderReplyWithCheckout(
-        names,
-        order,
-        tenantId,
-        channel,
-        customerRef,
-        profile.paymentAccounts,
-        englishReply
-      );
-      if (
-        convId &&
-        // เกณฑ์เดียวกับ tools/catalog.ts — อยู่ที่ productPolicyDecision.ts ที่เดียว
-        // และดู blockers ทั้งชุด ไม่ใช่แค่ตัวแรก (ตะกร้าที่มีตัวที่เภสัชกรตัดสินไม่ได้
-        // ปนอยู่ ต้องไม่เปิดเคสที่อนุมัติแล้วใช้จริงไม่ได้)
-        isPharmacistReviewableBasket(order.status, "blockers" in order ? order.blockers : null)
-      ) {
-        try {
-          const review = await createProductReviewAssessmentOnce({
-            tenantId,
-            channelId: channel,
-            conversationId: convId,
-            items: orderItems,
-            requiresSafetyCheck: order.status === "PHARMACY_SAFETY_CHECK_REQUIRED",
-          });
-          reply = `${reply}\nเลขเคสสำหรับติดตาม: ${review.assessmentId.slice(0, 8)}`;
-        } catch (error) {
-          console.error("[BMS] deterministic pharmacy product review request failed:", error);
-        }
-      }
-      const recoveryMenu = insufficientStockMenu(order, orderItems, englishReply);
-      if (recoveryMenu) reply = await saveStockMenu(recoveryMenu);
-      if (order.status !== "CREATED" && !recoveryMenu && orderItems.length === 1) {
-        const stock = await checkStock(tenantId, orderItems[0].sku, orderItems[0].size);
-        const menu = stockResultMenu(stock, englishReply, archetypeNeedsRestockEmphasis(profile.businessArchetype));
-        if (menu) reply = await saveStockMenu(menu);
-      }
+      // ทุกรายการครบ → ผ่านด่านเดียวกับที่โมเดลใช้: สรุปให้ลูกค้ายืนยันก่อน ห้ามเรียก createOrder ตรง
+      const quoted = await executeCustomerTool("create_order", { items: orderItems }, execCtx);
+      if (execCtx.pendingOrderQuote) return offerOrderQuote("deterministic:create_order", [quoted.trace]);
+      reply = englishReply
+        ? "Sorry, I could not summarise the order, so nothing was placed. Please try again."
+        : "ขออภัยค่ะ ยังสรุปรายการไม่ได้ จึงยังไม่ได้สร้างออร์เดอร์ กรุณาลองใหม่อีกครั้งนะคะ";
     }
 
     return customerSafe({
@@ -4239,8 +4207,7 @@ async function runPipelineInternal(
       incoming: message,
       understanding,
       tool: "createOrder",
-      data: { status: "NOT_FOUND", query: message }, // ดูรายการจริงใน order
-      order,
+      data: { status: "NOT_FOUND", query: message },
       reply,
     });
   }

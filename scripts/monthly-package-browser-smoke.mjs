@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
-import jwt from '../apps/web/node_modules/jsonwebtoken/index.js';
+import { isolatedAdminToken } from './testing/isolated-admin-session.mjs';
 const { chromium } = await import(process.env.BMS_PLAYWRIGHT_MODULE || 'playwright');
 const base = process.env.BMS_SMOKE_URL || 'http://localhost:3007';
 assert.ok(['localhost', '127.0.0.1'].includes(new URL(base).hostname));
@@ -11,12 +11,12 @@ assert.ok(['localhost', '127.0.0.1'].includes(new URL(base).hostname));
 assert.ok(process.env.BMS_SMOKE_JWT_SECRET, 'provide the isolated local server test secret');
 const adminId = process.env.BMS_SMOKE_PLATFORM_ADMIN_ID || '1';
 const staffId = process.env.BMS_SMOKE_SHOP_ADMIN_ID || '2';
-const adminToken = jwt.sign({ id: adminId, role: 'Administrator', email: 'fake@example.test' },
-  process.env.BMS_SMOKE_JWT_SECRET, { expiresIn: '10m' });
+const adminToken = await isolatedAdminToken(process.env.BMS_SMOKE_JWT_SECRET,
+  { id: adminId, role: 'Administrator', email: 'fake@example.test' });
 const output = '.test-output/monthly-package-browser';
 await mkdir(output, { recursive: true });
 assert.equal((await fetch(`${base}/api/dev/fake/package`)).status, 401);
-const staffToken = jwt.sign({ id: staffId, role: 'Administrator' }, process.env.BMS_SMOKE_JWT_SECRET, { expiresIn: '10m' });
+const staffToken = await isolatedAdminToken(process.env.BMS_SMOKE_JWT_SECRET, { id: staffId, role: 'Administrator' });
 assert.equal((await fetch(`${base}/api/dev/fake/package`, { headers: { cookie: `ADMIN_COOKIE=${staffToken}` } })).status, 403);
 const retired = await fetch(`${base}/api/dev/fake/bms-ai-usage`, { method: 'POST', headers: { cookie: `ADMIN_COOKIE=${adminToken}` } });
 assert.equal(retired.status, 410);

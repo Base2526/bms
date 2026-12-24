@@ -767,6 +767,19 @@ export const MIGRATIONS: Migration[] = [
     needs: ["voided_at", "voided_by", "void_reason"].map(name => ({ kind: "column" as const, table: "bms_payroll_employee_rates", name })),
   },
   {
+    file: "10.183__bms_payment_received_shift.sql",
+    impact: "Every shift report, shift close and drawer check reads which shift received a payment: no register can close a shift, and no deposit can be taken",
+    needs: [{ kind: "column", table: "bms_payments", name: "received_shift_id" }],
+  },
+  {
+    file: "10.181__bms_order_status_email_outbox.sql",
+    impact: "Orders still change status, but no customer is emailed about it: every status email is queued in this table first",
+    needs: [
+      { kind: "table", name: "bms_order_status_emails" },
+      tenantPolicy("bms_order_status_emails"),
+    ],
+  },
+  {
     file: "10.173__bms_restaurant_launch_planning.sql",
     impact: "Every store profile and storefront product read selects storefront_theme_color, so /shop and shop settings fail; campaign and restaurant planning pages need the planning columns and tables",
     needs: [
@@ -1238,6 +1251,8 @@ export const MIGRATIONS: Migration[] = [
  * (`schema-readiness-coverage-contract` บังคับ) เพราะไม่มีบันทึกว่า production มีไฟล์ใดหลัง 9.93
  */
 export const READINESS_EXEMPTIONS: Record<string, string> = {
+  "10.182__bms_order_status_email_held_index.sql":
+    "One index: the list of unsent order emails reads the same rows without it, only slower",
   "10.84__bms_master_data_phase8_corrections.sql":
     "Corrects 10.83, which is exempt too: only the UK/GB country code and overlapping AI cost rates change",
   "10.139__bms_retail_local_release_identity.sql":

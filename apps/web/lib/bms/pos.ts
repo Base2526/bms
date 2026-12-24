@@ -61,6 +61,8 @@ import {
   type Promotion,
 } from "./pricing";
 import { getVariantBasePrice, getVariantBasePriceInTx } from "./productPacks";
+import { isInternalErrorText } from "../publicErrorMessage";
+import { deliverOrderStatusEmails, enqueueOrderStatusEmailInTx } from "./orderNotify";
 import { getDepositByOrder, markDepositCompletedInTx, takeDeposit, type Deposit } from "./deposits";
 import { chargeArInTx, precheckArCharge, reduceArForReturnInTx } from "./ar";
 import {
@@ -1589,6 +1591,7 @@ export type OpenShiftResult =
   | { status: "ALREADY_OPEN"; shift: PosShift }
   | { status: "DEVICE_NOT_FOUND" }
   | { status: "PHARMACIST_NOT_LICENSED" }
+  | { status: "INVALID_FLOAT"; reason: string }
   | { status: "POLICY_NOT_READY"; reason: string };
 
 /**
@@ -1604,6 +1607,10 @@ export async function openPosShift(input: {
   pharmacistUserId?: string | null;
 }): Promise<OpenShiftResult> {
   const { tenantId, deviceId } = input;
+  const openingFloat = Number(input.openingFloat ?? 0);
+  if (!Number.isFinite(openingFloat) || openingFloat < 0) {
+    return { status: "INVALID_FLOAT", reason: "เงินตั้งต้นต้องเป็นตัวเลขตั้งแต่ 0 ขึ้นไป" };
+  }
 
   const device = await query<{ location_id: string }>(
     `SELECT location_id FROM bms_pos_devices WHERE tenant_id = $1 AND id = $2 AND active`,
@@ -1635,7 +1642,6 @@ export async function openPosShift(input: {
   // การรับเงินทอนตั้งต้นเข้าลิ้นชักเป็นเหตุการณ์เงิน เท่ากับตอนปิดกะ — ต้องมี audit
   // คู่กับ pos.shift.close ไม่งั้นตอนไล่ยอดจะเห็นแค่ปลายทางว่าปิดกะด้วยเงินเท่าไร
   // แต่ไม่เห็นว่าใครเป็นคนบอกว่าเริ่มด้วยเท่าไร
-  const openingFloat = Math.max(0, Number(input.openingFloat ?? 0));
   const client = await getClient();
   try {
     await beginTenantTx(client, tenantId, { editorId: input.openedBy });
@@ -1666,8 +1672,13 @@ export async function openPosShift(input: {
     });
     await client.query("COMMIT");
     return { status: "OPENED", shift: mapShift(res.rows[0]) };
-  } catch (err) {
+  } catch (err: any) {
     try { await client.query("ROLLBACK"); } catch {}
+    // Two presses at once: the other request opened this register first.
+    if (err?.code === "23505" && err?.constraint === "uq_bms_pos_shifts_open_per_device") {
+      const shift = await getOpenPosShift(tenantId, deviceId);
+      if (shift) return { status: "ALREADY_OPEN", shift };
+    }
     throw err;
   } finally {
     client.release();
@@ -2011,7 +2022,7 @@ function posShiftOverviewBaseSql(whereSql: string) {
                      FROM bms_payments pay
                      JOIN bms_orders po ON po.id = pay.order_id AND po.tenant_id = pay.tenant_id
                     WHERE pay.tenant_id = f.tenant_id
-                      AND po.pos_shift_id = f.id
+                      AND COALESCE(pay.received_shift_id, po.pos_shift_id) = f.id
                       AND po.voided_at IS NULL
                       AND pay.method = 'CASH'
                       AND pay.status IN ('CONFIRMED','REFUNDED')
@@ -4954,7 +4965,10 @@ async function finalizePosSale(args: {
         return settled.result;
       }
     }
-    return { status: "PAYMENT_FAILED", reason: String(err?.message ?? err) };
+    const reason = String(err?.message ?? err);
+    if (!isInternalErrorText(reason, err)) return { status: "PAYMENT_FAILED", reason };
+    console.error("[POS] sale settlement failed", { orderId, error: err });
+    return { status: "PAYMENT_FAILED", reason: "ระบบบันทึกการขายไม่สำเร็จ บิลยังไม่ถูกปิด ลองอีกครั้ง หรือแจ้งผู้ดูแลระบบ" };
   } finally {
     client.release();
   }
@@ -6974,6 +6988,7 @@ export async function processPosReturn(input: {
     let remainingRefund = roundedRefundAmount;
     /** ส่วนที่หักออกจากหนี้แทนการจ่ายเงินคืน (9.30) */
     let arRefundAmount = 0;
+    let storeCreditRefundAmount = 0;
     const refunds: PosRefundAllocation[] = [];
     for (const payment of orderedPayments) {
       if (remainingRefund <= 0.001) break;
@@ -6985,6 +7000,7 @@ export async function processPosReturn(input: {
       // ยืนยันการคืนเงินที่ไม่มีเงินให้คืน
       const completed = payment.method === "CASH" || payment.method === "CREDIT";
       const allocationCompleted = onlineCancellation ? false : completed;
+      if (payment.method === "STORE_CREDIT") storeCreditRefundAmount = Math.round((storeCreditRefundAmount + amount) * 100) / 100;
       if (payment.method === "CREDIT") arRefundAmount = Math.round((arRefundAmount + amount) * 100) / 100;
       const allocation = await client.query<any>(
         `INSERT INTO bms_pos_refund_allocations
@@ -7082,6 +7098,8 @@ export async function processPosReturn(input: {
             AND status = ANY($3::text[])`,
         [input.tenantId, input.orderId, onlineCancellation ? ["PAID", "PACKING"] : ["COMPLETED"]]
       );
+      // The customer of an online order is not at the counter to hear it. A counter return is.
+      if (onlineCancellation) await enqueueOrderStatusEmailInTx(client, input.tenantId, input.orderId, "cancelled");
       // เลขเครื่อง (8.3) — ปลดเฉพาะตอนคืนครบทั้งบิล
       //
       // คืนบางส่วนปลดไม่ได้ เพราะระบบไม่รู้ว่าลูกค้าเอา "เครื่องไหน" มาคืน — เก็บเลข
@@ -7108,13 +7126,13 @@ export async function processPosReturn(input: {
       actorUserId: input.actorUserId,
     });
 
-    // เครดิตร้าน (8.9) — ส่วนที่จ่ายด้วยบัตรต้องกลับเข้าบัตรเดิมตามสัดส่วนที่คืน
+    // เครดิตร้าน (8.9) — ส่วนที่จ่ายด้วยบัตรต้องกลับเข้าบัตรเดิม เท่าที่ allocation ข้างบนหักจากบัตร
     // ไม่ทำ = ลูกค้าที่จ่ายด้วยบัตรแล้วคืนของ เสียเงินบนบัตรไปเปล่า ๆ
     // (ทาง cancelOrder มีของตัวเองแล้ว แต่การคืนของ POS ไม่ผ่านทางนั้น)
     await reverseCreditForReturnInTx(client, input.tenantId, {
       orderId: input.orderId,
       posReturnId,
-      ratio: refundRatio,
+      amount: storeCreditRefundAmount,
       actorUserId: input.actorUserId,
     });
 
@@ -7218,6 +7236,7 @@ export async function processPosReturn(input: {
     // การคืนค้างไว้ระหว่างเปิด transaction ใบลดหนี้ (pool ขนาด 1 จะรอกันตลอดไป)
     client.release();
     clientReleased = true;
+    if (onlineCancellation && allReturned) void deliverOrderStatusEmails(input.tenantId, input.orderId);
 
     // ใบลดหนี้ (7.95) — รับคืนสินค้าแล้วต้องออกเอกสารลดยอด ไม่ใช่ลบบิลทิ้ง
     // ออกนอกทรานแซกชันการคืนโดยตั้งใจ: ของคืนเข้าคลังและเงินคืนไปแล้ว
@@ -8115,6 +8134,9 @@ export async function recordCashMovement(input: {
  * `pr.shift_id` (ซึ่งเป็น NULL สำหรับเส้นทางที่ไม่มีเครื่อง) เงินที่ออกจากลิ้นชักจริงจะไม่ถูกหัก
  * ออกจาก "เงินที่ควรมี" เลย → ปิดกะแล้วเงินขาดเท่ายอดคืนโดยไม่มีอะไรอธิบาย
  *
+ * เงินมัดจำเป็นของ **กะที่รับเงิน** (`bms_payments.received_shift_id`, 10.183) ไม่ใช่กะที่ลูกค้ามารับของ —
+ * การปิดบิลมัดจำย้าย `pos_shift_id` มากะปัจจุบัน ถ้าคีย์ด้วยบิล เงินเมื่อวานจะย้ายเข้าลิ้นชักวันนี้
+ *
  * บิลที่ถูก void ตัดออกทั้งขาขายและขาคืน (แทนที่จะนับทั้งคู่แล้วหักล้างกัน) — รายงานสรุปกะ
  * และหน้าภาพรวมกะทำแบบนี้อยู่ก่อนแล้ว การเขียนต่างกันคือจุดที่สองสูตรเริ่ม drift
  */
@@ -8122,7 +8144,7 @@ const POS_SHIFT_CASH_SQL = `
   (SELECT COALESCE(SUM(pay.amount), 0)
      FROM bms_payments pay
      JOIN bms_orders o ON o.id = pay.order_id AND o.tenant_id = pay.tenant_id
-    WHERE o.tenant_id = $1 AND o.pos_shift_id = $2 AND o.voided_at IS NULL
+    WHERE o.tenant_id = $1 AND COALESCE(pay.received_shift_id, o.pos_shift_id) = $2 AND o.voided_at IS NULL
       AND pay.method = 'CASH' AND pay.status IN ('CONFIRMED','REFUNDED')) AS cash_sales,
   (SELECT COALESCE(SUM(a.amount), 0)
      FROM bms_pos_refund_allocations a
@@ -8214,10 +8236,12 @@ export async function voidPosSale(input: {
     return { status: "NOT_VOIDABLE", reason: "การยกเลิกบิลต้องมีผู้อนุมัติคนละคน" };
   }
 
-  const check = await query<{ status: string; pos_shift_id: string | null; shift_status: string | null; voided_at: Date | null; returns: string }>(
+  const check = await query<{ status: string; pos_shift_id: string | null; shift_status: string | null; voided_at: Date | null; returns: string; other_shift_money: boolean }>(
     `SELECT o.status, o.pos_shift_id, o.voided_at, s.status AS shift_status,
             (SELECT COUNT(*)::text FROM bms_pos_returns r
-              WHERE r.tenant_id = o.tenant_id AND r.order_id = o.id) AS returns
+              WHERE r.tenant_id = o.tenant_id AND r.order_id = o.id) AS returns,
+            EXISTS (SELECT 1 FROM bms_payments p WHERE p.tenant_id = o.tenant_id AND p.order_id = o.id
+                       AND p.received_shift_id <> o.pos_shift_id) AS other_shift_money
        FROM bms_orders o
        LEFT JOIN bms_pos_shifts s ON s.id = o.pos_shift_id AND s.tenant_id = o.tenant_id
       WHERE o.tenant_id = $1 AND o.id = $2 AND o.pos_device_id = $3`,
@@ -8229,6 +8253,10 @@ export async function voidPosSale(input: {
   if (row.voided_at) return { status: "VOIDED", orderId: input.orderId, refundAmount: 0 };
   if (row.pos_shift_id !== input.shiftId || row.shift_status !== "OPEN") return { status: "SHIFT_CLOSED" };
   if (Number(row.returns ?? 0) > 0) return { status: "ALREADY_RETURNED" };
+  // A void removes the bill's money from its shift, but this deposit was counted in another one.
+  if (row.other_shift_money) {
+    return { status: "NOT_VOIDABLE", reason: "บิลนี้มีเงินมัดจำที่รับไว้ในกะก่อน ยกเลิกบิลไม่ได้ ให้ใช้ \"รับคืนสินค้า\" แทน" };
+  }
   if (!["COMPLETED", "PAID"].includes(row.status)) {
     return { status: "NOT_VOIDABLE", reason: `บิลสถานะ ${row.status} ยกเลิกไม่ได้` };
   }
@@ -8369,7 +8397,7 @@ export async function getPosShiftReport(
       `SELECT pay.method, COUNT(*)::text AS n, COALESCE(SUM(pay.amount), 0) AS amount
          FROM bms_payments pay
          JOIN bms_orders o ON o.id = pay.order_id AND o.tenant_id = pay.tenant_id
-        WHERE o.tenant_id = $1 AND o.pos_shift_id = $2
+        WHERE o.tenant_id = $1 AND COALESCE(pay.received_shift_id, o.pos_shift_id) = $2
           AND o.voided_at IS NULL AND pay.status IN ('CONFIRMED','REFUNDED')
         GROUP BY pay.method ORDER BY pay.method`,
       [tenantId, shiftId]
@@ -8640,7 +8668,7 @@ export async function getPosShiftExportData(
               AND d.doc_type = 'ABBREVIATED'
             ORDER BY d.issued_at, d.id LIMIT 1
          ) doc ON TRUE
-        WHERE p.tenant_id = $1 AND o.pos_shift_id = $2
+        WHERE p.tenant_id = $1 AND COALESCE(p.received_shift_id, o.pos_shift_id) = $2
         ORDER BY COALESCE(p.confirmed_at, p.created_at), p.id`,
       [tenantId, shiftId]
     ),
@@ -8998,11 +9026,21 @@ export async function blindReturnPosSale(input: {
         await client.query("ROLLBACK");
         return { status: "INVALID", reason: `ไม่พบสินค้า ${line.sku} ขนาด ${line.size} ที่เปิดขายอยู่ในสาขานี้` };
       }
-      const policy = await client.query<{ lot_tracking: boolean; expiry_tracking: boolean }>(
-        `SELECT lot_tracking, expiry_tracking FROM bms_product_stock_policies
-          WHERE tenant_id=$1 AND product_sku=$2`,
+      const policy = await client.query<{
+        lot_tracking: boolean; expiry_tracking: boolean; stock_policy: string | null; is_bundle: boolean; serial_tracked: boolean;
+      }>(
+        `SELECT s.lot_tracking, s.expiry_tracking, s.stock_policy, p.is_bundle, p.serial_tracked
+           FROM bms_products p
+           LEFT JOIN bms_product_stock_policies s ON s.tenant_id = p.tenant_id AND s.product_sku = p.sku
+          WHERE p.tenant_id=$1 AND p.sku=$2`,
         [input.tenantId, line.sku],
       );
+      // Sets and recipe dishes hold no stock of their own, and a serial number needs its sale: adding
+      // to this SKU's own count would invent goods nobody can sell or trace.
+      if (policy.rows[0]?.is_bundle || policy.rows[0]?.serial_tracked || policy.rows[0]?.stock_policy === "RECIPE") {
+        await client.query("ROLLBACK");
+        return { status: "INVALID", reason: `${line.sku} เป็นสินค้าชุด เมนูตามสูตร หรือสินค้ามีเลขเครื่อง ต้องรับคืนผ่านบิลต้นทาง` };
+      }
       if (policy.rows[0]?.lot_tracking || policy.rows[0]?.expiry_tracking) {
         await client.query("ROLLBACK");
         return { status: "INVALID", reason: "สินค้าติดตามล็อต/วันหมดอายุต้องรับคืนผ่านบิลต้นทางเพื่อระบุล็อต" };

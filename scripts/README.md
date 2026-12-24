@@ -66,8 +66,8 @@ Real-server groups run **only** with `BMS_BROWSER_DISPOSABLE=1` and their dedica
 | --- | --- | --- |
 | `node scripts/run-browser-smokes.mjs --group isolated-checkout` | Docker and the pinned Chromium binary; no external database or account | Set `BMS_BROWSER_DISPOSABLE=1`. Runner creates a fresh labelled PostgreSQL 16 tmpfs container on `127.0.0.1:55443`, loads only `checkout-browser-fixture.sql` synthetic rows, checks DB marker and `app` role, builds/starts Web on `localhost:3218`, and stops/removes both. Use `--skip-build` only after a compatible production build. |
 | `node scripts/run-browser-smokes.mjs --group isolated-retail` | [labelled Retail Local clone](../docs/architecture/retail-local-commercial-test.md), PostgreSQL/Redis, two Web ports, Go for licence rehearsal | `localState()` verifies the labelled container and `bms_retail_local_commercial_test`; runner builds and starts/stops Web on 3011/3012 |
-| `node scripts/run-browser-smokes.mjs --group isolated-installer` | `bms_installer_reports_test` and synthetic admin fixture | loopback DB on a nondefault port with the disposable DB marker; runner uses test JWT secret and Web :3107 |
-| `node scripts/run-browser-smokes.mjs --group isolated-monthly` | `bms_freemium_test`, platform/shop admin fixtures, dedicated `BMS_SMOKE_JWT_SECRET` | loopback DB on a nondefault port with the disposable DB marker; runner starts Web :3007 |
+| `node scripts/run-browser-smokes.mjs --group isolated-installer` | `bms_installer_reports_test` and synthetic admin fixture | loopback DB on a nondefault port with the disposable DB marker; runner uses test JWT secret and Web :3107. `REDIS_URL` must name a disposable Redis on its own loopback port: the smoke registers its admin session there |
+| `node scripts/run-browser-smokes.mjs --group isolated-monthly` | `bms_freemium_test`, platform/shop admin fixtures, dedicated `BMS_SMOKE_JWT_SECRET` | loopback DB on a nondefault port with the disposable DB marker; runner starts Web :3007. `REDIS_URL` as for `isolated-installer` |
 | `node scripts/run-browser-smokes.mjs --group isolated-costing` | disposable `live-costing-<uuid>@example.invalid` account JSON in `BMS_LIVE_COSTING_FIXTURE`, local Docker Caddy HTTPS origin in `BMS_SMOKE_URL` | scripts pin DNS to loopback and verify the server address; the externally managed stack must be running |
 
 The separate manual [browser-isolated workflow](../.github/workflows/browser-isolated.yml)
@@ -893,9 +893,9 @@ feature enabled with a test-only secret and HTTPS public origin. Both smokes blo
 These checks do not prove SQL execution: run `db tax-sales-report` and `db tax-backoffice-guards`
 against a restored disposable local database before deploying.
 
-ตอนนี้ (นับ 2026-12-23 บน `develop` @ `90a3fdde1`): **677 ไฟล์ที่ตัวรันหยิบ** = pure **519 ไฟล์** (479 ชั้นบนสุดของ
+ตอนนี้ (นับ 2026-12-23 บน `claude/recheck-followup-20261223`): **688 ไฟล์ที่ตัวรันหยิบ** = pure **522 ไฟล์** (482 ชั้นบนสุดของ
 `scripts/` + `retail-local-migration-checksum.test.mjs` + 37 ใน `scripts/ai-eval/` + 2 ใน `scripts/infra/`)
-+ DB **158 ไฟล์** (ทั้งหมดอยู่ชั้นบนสุดของ `scripts/`)
++ DB **166 ไฟล์** (ทั้งหมดอยู่ชั้นบนสุดของ `scripts/`)
 
 ผลรัน `npm run gate` 2026-11-24 (`6bda5848`): **3,962 เทส — 3,956 ผ่าน · 0 แดง · 6 ข้าม** · build 149 หน้า · `exit=0` ·
 ชุด DB ทุกไฟล์เขียวบนฐาน throwaway ที่ชื่อตรงกับ guard ของไฟล์นั้น (ดู [system-recheck-2026-11-24.md](../docs/architecture/system-recheck-2026-11-24.md)) ·
@@ -909,7 +909,7 @@ against a restored disposable local database before deploying.
 ตัวรัน `scripts/run-contract-tests.mjs` เดินหาไฟล์เอง: `*.test.mts` ชั้นบนสุดของ `scripts/` +
 โฟลเดอร์ย่อย `ai-eval/` และ `infra/` + `retail-local-migration-checksum.test.mjs` (`scripts/testing/`
 ไม่ถูกเดิน) · ชื่อมี `-db-contract` = โหมด db ที่เหลือ = โหมด pure · ตัวรันพิมพ์จำนวนไฟล์ของโหมดเป็น
-บรรทัดแรก (`[gate] โหมด pure — 519 ไฟล์`) · `run-contract-tests.mjs <mode> --list` พิมพ์รายชื่อไฟล์ของ
+บรรทัดแรก (`[gate] โหมด pure — 522 ไฟล์`) · `run-contract-tests.mjs <mode> --list` พิมพ์รายชื่อไฟล์ของ
 โหมดนั้นเป็น JSON และ `run-contract-tests.mjs <mode> zzz-nope` บอกจำนวนไฟล์ของโหมดนั้นตอนกรองไม่ตรง
 
 > **ตัวเลขนี้เก่าได้เร็ว** — นับใหม่ก่อนอ้าง (ตรงกับวิธีที่ตัวรันแยกโหมด):
@@ -1255,7 +1255,7 @@ node scripts/run-contract-tests.mjs db   restaurant-request
 
 > **ทำไมต้องใช้ทางนี้กับชุด DB**: `npx tsx --test <ไฟล์>` ตรง ๆ **ข้ามด่านตรวจ host ทั้งหมด**
 > และตอนนับเมื่อ 2026-09-07 **34 จาก 36 ไฟล์ของชุด DB ไม่มีด่านของตัวเอง** (มีแค่
-> `restaurant-request-db-contract` ที่ assert `local test DB required`) — ตอนนี้ชุด DB มี 158 ไฟล์ และ
+> `restaurant-request-db-contract` ที่ assert `local test DB required`) — ตอนนี้ชุด DB มี 166 ไฟล์ และ
 > **ยังไม่ได้นับใหม่ว่าตัวไหนมีด่านของตัวเอง** (บางตัวที่เพิ่มทีหลัง เช่น `customer-answer-evidence-db-contract`
 > ต้องการ `BMS_EVIDENCE_DISPOSABLE_DB=1` + ฐานแยกของตัวเอง) — ชุดนี้เขียนจริงลงฐาน · ผ่านตัวรันกลางแล้วได้ทั้ง
 > ด่าน host และ shim ครบ:

@@ -40,7 +40,7 @@ const service = loadService("orders", {
   } },
   "./movements": movementWriter,
   "./orderShippingStock": shippingStock,
-  "./orderNotify": { notifyOrderStatusEmail: async () => {} },
+  "./orderNotify": { enqueueOrderStatusEmailInTx: async () => {}, deliverOrderStatusEmails: async () => {} },
 }, true);
 
 before(async () => {

@@ -2455,6 +2455,7 @@
   "เชื่อมเครื่องพิมพ์แล้ว: {v0}": "Printer connected: {v0}",
   "ใส่เงินตั้งต้นในลิ้นชัก": "Enter the opening cash float",
   "ใส่จำนวนเงินที่นับได้": "Enter the counted amount",
+  "จำนวนเงินไม่ถูกต้อง ใส่เป็นตัวเลข เช่น 1000": "Invalid amount. Enter a number, for example 1000",
   "ยังปิดกะไม่ได้: มีรายการคืนเงินจริงค้าง {v0} รายการ รวม ฿{v1}": "Cannot close shift: {v0} pending refunds totalling ฿{v1}",
   "ยังปิดกะไม่ได้: มีเงินเบิกซื้อที่ยังไม่ปิดยอด {v0} รายการ รวม ฿{v1}": "Cannot close shift: {v0} unsettled purchase advances totalling ฿{v1}",
   "ปิดกะแล้ว · ควรมี ฿{v0} นับได้ ฿{v1} · {v2}": "Shift closed · Expected ฿{v0}, counted ฿{v1} · {v2}",

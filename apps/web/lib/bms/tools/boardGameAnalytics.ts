@@ -84,7 +84,7 @@ async function read<T>(operation: () => Promise<T>): Promise<ToolResult> {
 export const listBoardGameReportBranchesTool: BmsTool = {
   name: "list_board_game_report_branches",
   description: "Staff board-game report scope discovery. Returns only the actor's permitted branches, allBranchesAllowed, and currentDate in the report timezone. Call before branch-specific reports or resolving today/this month; never invent branch IDs or silently broaden scope. A partial list is not proof a branch is absent.",
-  surfaces: ["staff"], permission: "report.view",
+  surfaces: ["staff"], permission: "report.view", modules: ["POS"],
   inputSchema: { type: "object", additionalProperties: false, properties: {} },
   execute: async (args, ec) => {
     const actorId = await actor(ec);
@@ -100,7 +100,7 @@ function reportTool(tables: boolean): BmsTool {
       ? "Board-game ยอดขายแยกตามโต๊ะ / revenue by table, ranked by attributed revenue. Reads paid play snapshots and product sale/return evidence, allocated over historical table occupancy; NOT cash collected at a table or net profit. Pass sales and forfeited deposits are not table revenue."
       : "Board-game เกมไหนถูกเล่นมากสุด / most-played library games, ranked by recorded game loans overlapping the period. plays counts loans, not distinct players or completed games; minutes is clipped loan duration, not verified active play time. NOT best-selling products or current library availability.") +
       " Staff read only for board_game_cafe shops. Require explicit from/to (1–92 inclusive days in the report timezone); clarify missing/ambiguous dates. Use list_board_game_report_branches for verified branch IDs and today's date. Omit locationId only for an explicitly requested all-branch scope with allBranchesAllowed. State period/scope, basis and warnings; never treat partial/unknown data as zero or a complete ledger. No cost data is returned.",
-    surfaces: ["staff"], permission: "report.view",
+    surfaces: ["staff"], permission: "report.view", modules: ["POS"],
     inputSchema: { type: "object", additionalProperties: false, required: ["from", "to"], properties: {
       from: { type: "string", description: "YYYY-MM-DD, inclusive" },
       to: { type: "string", description: "YYYY-MM-DD, inclusive; at most 92 days" },
@@ -153,7 +153,7 @@ const LIMITATIONS = "Not net profit, game ROI/payback, causal promotion lift, pr
 const pageSchema = { limit: { type: "integer", minimum: 1, maximum: 50 }, offset: { type: "integer", minimum: 0, maximum: 100000 } };
 
 export const getBoardGameReportTool: BmsTool = {
-  name: "get_board_game_report", surfaces: ["staff"], permission: "report.view",
+  name: "get_board_game_report", surfaces: ["staff"], permission: "report.view", modules: ["POS"],
   description: "Board-game historical management facts: SUMMARY (sessions, participant entries, average paid-visit time, revenue, queue/no-shows, pass receipts/use), HEATMAP (weekday/hour utilization and attributed revenue), OFFERS (paged frozen applied offers; rankBy=USES for most-used or DISCOUNT for discount amount, not causal lift), PROFIT (product ex-VAT gross profit/cost, requires product.view AND tax.document.view). Not live floor status. Choose explicit dates and branch; at most 92 days. Discover branch/area IDs via list_board_game_report_branches/get_board_game_live_operations; never guess. HEATMAP is weekday/hour aggregate, not calendar-date attendance. Queue is created-in-period cohort, not just reservations; counts are not unique customers. Pass/queue/library figures remain branch-wide despite areaId. " + LIMITATIONS,
   inputSchema: { type: "object", additionalProperties: false, required: ["view", "from", "to"], properties: {
     view: { type: "string", enum: ["SUMMARY", "HEATMAP", "OFFERS", "PROFIT"] }, from: { type: "string" }, to: { type: "string" },

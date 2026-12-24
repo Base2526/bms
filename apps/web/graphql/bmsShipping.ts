@@ -25,6 +25,7 @@ import {
 } from "@/lib/bms/shipping";
 import { requirePermission } from "@/lib/bms/permissions";
 import { getTenantId } from "@/lib/bms/tenant";
+import { allowedBranches, assertBranchAccess, canAccessBranch } from "./branchGuard";
 import { audit } from "@/lib/bms/audit";
 import { listShippingZoneOverrides, setShippingZoneOverride } from "@/lib/bms/shippingMaster";
 import type { ShippingZone } from "@/lib/bms/shippingZones";
@@ -46,21 +47,25 @@ export const bmsShippingResolvers = {
         status: args.status ?? null,
         limit: args.limit ?? 50,
         offset: args.offset ?? 0,
+        allowedLocationIds: await allowedBranches(ctx),
       });
     },
 
     async bmsShipment(_p: unknown, args: { id: string }, ctx: any) {
       await requirePermission(ctx, "shipping.view");
+      if (!(await canAccessBranch(ctx, { shipmentId: args.id }))) return null;
       return getShipment(getTenantId(ctx), args.id);
     },
 
     async bmsShipmentLabel(_p: unknown, args: { id: string }, ctx: any) {
       await requirePermission(ctx, "shipping.view");
+      if (!(await canAccessBranch(ctx, { shipmentId: args.id }))) return null;
       return getShipmentLabel(getTenantId(ctx), args.id);
     },
 
     async bmsShipmentTrackingEvents(_p: unknown, args: { shipmentId: string; limit?: number }, ctx: any) {
       await requirePermission(ctx, "shipping.view");
+      if (!(await canAccessBranch(ctx, { shipmentId: args.shipmentId }))) return [];
       return listShipmentTrackingEvents(getTenantId(ctx), args.shipmentId, args.limit ?? 100);
     },
     async bmsShippingZones(_p: unknown, _args: unknown, ctx: any) {
@@ -76,6 +81,7 @@ export const bmsShippingResolvers = {
       ctx: any
     ) {
       await requirePermission(ctx, "shipping.create");
+      await assertBranchAccess(ctx, { orderId: args.orderId });
       const res = await createShipment({
         tenantId: getTenantId(ctx),
         orderId: args.orderId,
@@ -130,6 +136,7 @@ export const bmsShippingResolvers = {
       ctx: any
     ) {
       await requirePermission(ctx, "shipping.update");
+      await assertBranchAccess(ctx, { shipmentId: args.id });
       const ok = await updateTracking(
         getTenantId(ctx),
         args.id,
@@ -155,20 +162,21 @@ export const bmsShippingResolvers = {
 
     async bmsSetShipmentStatus(_p: unknown, args: { id: string; status: ShipmentStatus }, ctx: any) {
       await requirePermission(ctx, "shipping.update");
-      const ok = await setShipmentStatus(getTenantId(ctx), args.id, args.status);
-      if (ok) await audit(ctx, "shipping.set_status", args.id, { status: args.status });
+      await assertBranchAccess(ctx, { shipmentId: args.id });
+      const ok = await setShipmentStatus(getTenantId(ctx), args.id, args.status, actorOf(ctx));
       return ok;
     },
 
     async bmsCancelShipment(_p: unknown, args: { id: string }, ctx: any) {
       await requirePermission(ctx, "shipping.update");
-      const ok = await cancelShipment(getTenantId(ctx), args.id);
-      if (ok) await audit(ctx, "shipping.cancel", args.id);
+      await assertBranchAccess(ctx, { shipmentId: args.id });
+      const ok = await cancelShipment(getTenantId(ctx), args.id, actorOf(ctx));
       return ok;
     },
 
     async bmsSyncShipmentLive(_p: unknown, args: { id: string }, ctx: any) {
       await requirePermission(ctx, "shipping.update");
+      await assertBranchAccess(ctx, { shipmentId: args.id });
       const result = await syncShipmentLive(getTenantId(ctx), args.id);
       if (result.status === "SYNCED") {
         await audit(ctx, "shipping.sync_live", args.id, {
@@ -182,6 +190,7 @@ export const bmsShippingResolvers = {
 
     async bmsBookShipmentLive(_p: unknown, args: { id: string }, ctx: any) {
       await requirePermission(ctx, "shipping.update");
+      await assertBranchAccess(ctx, { shipmentId: args.id });
       const result = await bookShipmentLive(getTenantId(ctx), args.id);
       await audit(ctx, "shipping.book_live", args.id, {
         status: result.status,

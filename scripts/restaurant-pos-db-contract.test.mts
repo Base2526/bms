@@ -1837,6 +1837,47 @@ test("แยกบิลแล้วสองใบเก็บเงินแ�
   assert.equal(done.checks.length, 0);
 });
 
+test("โต๊ะที่ยังมีบิลแยกค้างอยู่ รับลูกค้ากลุ่มอื่นไม่ได้ ทั้งเปิดใหม่และย้ายเข้า", async () => {
+  const busy = await makeSplitTable(`T-SPLIT-BUSY-${Date.now()}`), other = await makeSplitTable(`T-SPLIT-OTHER-${Date.now()}`);
+  const open = (tableId: string) => openRestaurantCheck({
+    tenantId, locationId, deviceId, shiftId: shiftB, tableId, guestCount: 2, actorUserId: cashierId,
+  });
+  const move = (checkId: string, targetTableId: string) =>
+    moveRestaurantCheck({ tenantId, locationId, checkId, targetTableId, actorUserId: cashierId });
+  const cancel = (checkId: string) =>
+    cancelRestaurantCheck({ tenantId, locationId, checkId, actorUserId: cashierId, reason: "ปิดหลังเทส" });
+  const first = (await open(busy.id))!;
+  for (const sku of [FOOD, DRINK]) await addRestaurantCheckItem({
+    tenantId, locationId, checkId: first.id, actorUserId: cashierId, sku, size: SIZE, packQty: 1,
+  });
+  const line = (await getRestaurantCheck(tenantId, first.id))!.items[0].id;
+  const second = (await splitRestaurantCheck({
+    tenantId, locationId, deviceId, shiftId: shiftB, checkId: first.id, itemIds: [line], actorUserId: cashierId,
+  })).target!;
+  await cancel(first.id); // ช่องที่ 1 ว่าง แต่กลุ่มเดิมยังนั่งอยู่กับบิลใบที่สอง
+
+  await assert.rejects(open(busy.id), /มีบิลเปิดอยู่แล้ว/);
+  const stranger = (await open(other.id))!;
+  await assert.rejects(move(stranger.id, busy.id), /มีบิลเปิดอยู่แล้ว/);
+  await assert.rejects(move(second.id, other.id), /มีบิลเปิดอยู่แล้ว/, "ใบที่สองก็ห้ามไปนั่งทับกลุ่มอื่น");
+  await cancel(stranger.id);
+
+  // กลุ่มเดียวกันที่แยกบิลไว้ ยังย้ายตามกันไปโต๊ะใหม่ได้ครบทุกใบ
+  await addRestaurantCheckItem({
+    tenantId, locationId, checkId: second.id, actorUserId: cashierId, sku: DRINK, size: SIZE, packQty: 1,
+  });
+  const third = (await splitRestaurantCheck({
+    tenantId, locationId, deviceId, shiftId: shiftB, checkId: second.id,
+    itemIds: [(await getRestaurantCheck(tenantId, second.id))!.items[0].id], actorUserId: cashierId,
+  })).target!;
+  await move(second.id, other.id);
+  assert.equal((await move(third.id, other.id))?.tableId, other.id);
+  const race = await Promise.allSettled([open(busy.id), open(busy.id)]);
+  assert.equal(race.filter((item) => item.status === "fulfilled").length, 1, "เปิดพร้อมกันได้ใบเดียว");
+  const winner = race.find((item) => item.status === "fulfilled") as PromiseFulfilledResult<any>;
+  for (const id of [second.id, third.id, winner.value.id]) await cancel(id);
+});
+
 test("แยกบิลต้องเหลืออย่างน้อยหนึ่งรายการไว้ที่ใบเดิม และย้ายของที่ไม่ได้อยู่ในบิลไม่ได้", async () => {
   const table = await makeSplitTable(`T-SPLIT-GUARD-${Date.now()}`);
   const check = await openRestaurantCheck({

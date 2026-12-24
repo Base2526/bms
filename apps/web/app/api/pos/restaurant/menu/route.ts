@@ -4,6 +4,7 @@ import { withRouteErrorLog } from "@/lib/log/routeError";
 import { authenticateRestaurantRead } from "../routeAuth";
 import { authenticateRestaurantMutation } from "../routeAuth";
 import { setMenuTemporarilyUnavailable } from "@/lib/bms/menuAvailability";
+import { readSmallJson } from "@/lib/bms/webhookBody";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -20,7 +21,8 @@ async function handleGET(req: NextRequest) {
 export const GET = withRouteErrorLog("GET /api/pos/restaurant/menu", handleGET);
 
 async function handlePOST(req: NextRequest) {
-  const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+  const body = await readSmallJson(req);
+  if (!body) return NextResponse.json({ error: "ข้อมูลที่ส่งมามีขนาดใหญ่เกินไป" }, { status: 413 });
   const auth = await authenticateRestaurantMutation(req, body, "pos.sell");
   if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
   const productSku = typeof body.productSku === "string" ? body.productSku.trim() : "";

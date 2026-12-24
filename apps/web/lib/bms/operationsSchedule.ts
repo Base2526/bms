@@ -267,6 +267,15 @@ const DEFINITIONS: OperationDefinition[] = [
     status: "Scheduled",
   },
   {
+    key: "order-status-email",
+    name: "Order Status Email Delivery",
+    kind: "Cron Endpoint",
+    sourcePath: "apps/web/app/api/bms/orders/status-emails/send-pending/route.ts",
+    docsPath: "docs/business/order.md",
+    triggerHint: "POST /api/bms/orders/status-emails/send-pending",
+    status: "Scheduled",
+  },
+  {
     key: "followups",
     name: "Follow-up Automation Run",
     kind: "Cron Endpoint",

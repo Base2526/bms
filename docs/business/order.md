@@ -57,12 +57,39 @@ available; new writes set the event timestamp in the state-change transaction.
 `completeOrder`/`cancelOrder`/`returnOrder` in `lib/bms/orders.ts`, plus the two other places an
 order can reach `PAID`/`SHIPPED`/`COMPLETED` outside those functions (`confirmPayment()` in
 `lib/bms/payments.ts`, and `createShipment()`/`setShipmentStatus()` in `lib/bms/shipping.ts`) —
-fires `notifyOrderStatusEmail()` (`lib/bms/orderNotify.ts`) after its `COMMIT`. The hook lives in the
-shared service layer, not at each GraphQL/REST/AI-tool call site, so every caller gets it for free
-and none can forget to wire it. It is fire-and-forget and swallows all its own errors (missing
-`bms_customers.email` is the common case — most customers come from chat channels and never provide
-one — and is treated as a normal skip, not a failure); an email/SendGrid outage can never block or
-roll back an order-status change. Templates live in the existing global `email_templates` table
+queues one email in the same transaction (`enqueueOrderStatusEmailInTx()`, `lib/bms/orderNotify.ts`,
+`10.181`) and tries to send it after `COMMIT`. The hook lives in the shared service layer, not at each
+GraphQL/REST/AI-tool call site. A customer without an email address is a normal skip: most come from
+chat channels and never provide one. A broken queue or mail provider can never block or roll back an
+order-status change. How delivery behaves:
+
+- A rolled back change leaves no message. The same status reached again later is a new message; the
+  same status queued twice inside one change is one message.
+- One worker claims a message before calling the provider, so two workers never send it twice, and one
+  order's messages go out in order.
+- **Definitely not accepted** (provider busy, never connected): tried again after 1 min, 5 min, 30 min
+  and 2 h, five attempts in all, then `FAILED`. The scheduled job runs every 15 minutes, so a retry may
+  wait that long.
+- **Refused or not configured:** `FAILED` at once.
+- **Result unknown** (timeout or dropped connection after the request, or a worker that died while
+  sending): `UNKNOWN`, never sent again by itself.
+- **A late success counts.** When a worker that was declared lost reports that the provider took the
+  message, the row becomes `SENT`: a second copy still in the queue is cancelled, and one already with the
+  provider is not tried again. A copy that has left cannot be recalled.
+- **Staff can send a held message again** from `/admin/orders`. The page lists `UNKNOWN` and `FAILED`
+  messages of the last 7 days, and two cases that no worker has recorded because the scheduled job is not
+  running: a send that stopped more than 5 minutes ago (shown as unknown) and a message overdue by more than
+  30 minutes (`OVERDUE`) (the newest message per order, in the branches the person may see). Reading
+  needs `order.view`. Sending needs `order.cancel` and a confirmation that the customer may get a second
+  copy, and is written to the audit log (`order.email.resend`) in the same transaction. It is refused when
+  the message is older than 24 hours, when the order has a newer status message, or when the message
+  changed since the page was loaded. By default Manager and Sales have `order.cancel`.
+- Skipped, not sent: older than 24 hours, a retry overtaken by a newer status of the same order, or a
+  customer whose address is gone. The address and text are read when sending and not stored in the queue.
+- `SENT` means the provider accepted the message, not that it reached the mailbox.
+
+`10.182` adds the index this list uses; without it the page only gets slower.
+Without `10.181` orders still work but no status email is sent. Templates live in the existing global `email_templates` table
 (keys `order.paid`/`order.packing`/`order.shipped`/`order.completed`/`order.cancelled`/
 `order.returned`, seeded in both `th`/`en` locale by migration `7.19`), personalized per tenant at
 render time via `getStoreProfile()`/`getTenantName()`.
@@ -93,8 +120,8 @@ and shows the branch and recorded ready status. Staff with `order.ship` explicit
 `PACKING` order ready after checking its reservation; handover requires them to verify the
 presented order reference and confirm again. Only handover consumes reserved stock and records
 an attributed `ORDER_CODE` attestation in the order transaction. After the ready commit, a
-bilingual status email is attempted for customers with an email address (`10.161`); delivery is
-best-effort, and checkout remains the recorded status source. Cancellation before handover
+bilingual status email (`10.161`) is queued with that change for customers with an email address. Delivery is
+retried a bounded number of times and is not guaranteed; checkout remains the recorded status source. Cancellation before handover
 releases reservation; return after handover uses the shared order return path. This source
 workflow still needs DB/browser proof and a branch pilot before public availability claims.
 
@@ -337,6 +364,9 @@ every `report.view` role while still hiding margin-sensitive numbers from roles 
 
 ## Reorder ("ซื้อซ้ำ")
 
+A repeat keeps the pack size and options of each line. From the shop's screens it stays in the branch of the original order. From chat
+the customer first gets the summary with today's prices and answers yes, like any other order.
+
 Staff can recreate a past order in one click from the customer tab in Inbox or from
 `/admin/customers` (see [../ui/customer360.md](../ui/customer360.md)). `reorderFromOrder()` reads
 the channel/customer_ref/items of an old order and calls the normal `createOrder()` path — so the
@@ -351,6 +381,10 @@ Staff can still reorder an internally created order whose `customer_ref` is null
 override is applied only to customer-initiated reorder.
 
 ## Shipping
+
+A delivered, returned or cancelled shipment is final: its status and tracking number no longer change. An unpaid order is not released
+automatically while a slip is waiting for review, and an order with a deposit or a payment is refused by cancel; close the deposit or
+refund first.
 
 Carrier adapter setup and live-enablement checklist: [../integrations/carriers.md](../integrations/carriers.md).
 

@@ -1,8 +1,10 @@
 # Release feature control
 
 This is the release inventory for **known code capabilities**, not a production enablement list.
-The current registry has `scope: baseline-in-progress`. Do not publish its count as the number of
-all BMS features or claim that an `AVAILABLE` entry is active for every tenant.
+The registry has `scope: reconciled`: since 2026-12-23 every row of
+[feature-inventory.md](feature-inventory.md) names a stable ID and every registered ID has a row.
+That proves the two lists agree. It does not prove that nobody forgot a feature in both, and an
+`AVAILABLE` entry is not active for every tenant.
 
 ## Sources and identity
 
@@ -13,20 +15,33 @@ all BMS features or claim that an `AVAILABLE` entry is active for every tenant.
   source paths, test links, and requirements. Its `capabilityTests` map links existing catalog IDs
   to suites that exercise them without changing their product status. Add or update an entry in the
   same change as a new workflow. Do not reuse an ID after removal.
-- `docs/feature-inventory.md` remains a human-readable business inventory. Its aggregate numbers
-  are a dated snapshot and have not been reconciled with every current feature. Reconcile it
-  domain by domain before changing the registry scope to `complete`.
+- `docs/feature-inventory.md` is the human-readable business inventory. The last column of each
+  feature table holds the IDs. A planned row (📋) has no code and shows `—` instead.
 
-The registry check validates duplicate IDs, status values, repository source paths and test paths.
-It fails if the count of features without feature-level test links grows beyond the recorded
-baseline. Existing missing links remain visible in every manifest; a catalog contract alone is
-not evidence that each business operation works.
+`npm run release:features:check` (part of `npm run gate`) validates duplicate IDs, status values,
+source paths and test paths, and refuses any feature without a test link. It also fails when the
+inventory and the registry disagree (`scripts/featureInventoryReconciliation.mts`): a row without
+an ID, an unknown ID, a registered feature with no row, or a row marked ✅ whose feature is still
+`PILOT`, `WIP`, `BETA` or `MOCK`.
 
-The reconciliation linked known workflows added after the older human inventory snapshot
-and mapped existing capability suites; 2 known capabilities still lack direct workflow test links.
-It still has `baseline-in-progress` scope. Continue with
-[feature-completion-plan.md](feature-completion-plan.md); the mapped suites must run on the release
-commit, and DB/provider/hardware results must be recorded separately.
+A test link names a suite. The linked suites must run on the release commit, and DB, provider and
+hardware results are recorded separately. Remaining product work is in
+[feature-completion-plan.md](feature-completion-plan.md).
+
+## Four separate answers
+
+Each feature in the manifest carries an `evidence` object. One answer never implies the next.
+
+| Field | Question | Source |
+| --- | --- | --- |
+| `code` | What does the code claim to be? | catalog or registry status |
+| `linkedSuites` | How many pure, database and app suites exercise it? | test links |
+| `pilot` | Is there a written record of a pilot? | `rolloutEvidence` in the registry |
+| `production` | Is there a written record of a production rollout? | `rolloutEvidence` in the registry |
+
+`rolloutEvidence` maps a feature ID to the path of a document under `docs/`. It is empty today, so
+every feature reports `NOT_RECORDED` for both. Add an entry only when the pilot or deployment
+record exists.
 
 ## Before release
 
@@ -45,8 +60,7 @@ commit, and DB/provider/hardware results must be recorded separately.
    Add `--previous <path-to-prior-release-features.json>` for the `added/changed/removed` diff.
    A dirty working tree is refused. `--allow-dirty` is only for a local draft and is marked in
    the output. GitHub Web gate uploads a candidate manifest after its checks pass.
-3. Review `release-features.md` and the JSON artifact. Verify the changed feature IDs and the
-   missing-test list. Record DB, browser, mobile and desktop results for the **same commit**.
+3. Review `release-features.md` and the JSON artifact. Verify the changed feature IDs. Record DB, browser, mobile and desktop results for the **same commit**.
 4. Run `scripts/preflight-deploy.mts` against the intended environment. Confirm migrations,
    configuration and flags there. Record the artifact digest, commit, deployment target and
    rollout state after deployment. The release manifest does not perform these target checks.
@@ -65,12 +79,8 @@ application release version. A migration filename is a dependency, not proof tha
 was applied to production. The version and commit in the manifest identify source code; a
 deployment record must identify the running artifact and target environment.
 
-## Remaining work before a complete inventory
+## Still open
 
-- Reconcile every row of `docs/feature-inventory.md` and newer domain docs with stable IDs,
-  including features that are not in the assistant catalog. Remove the `baseline-in-progress`
-  scope only after that review.
-- Add specific test links for the existing unmapped capabilities and require relevant DB/browser/
-  native evidence when changed. The current Web gate does not run those suites.
+- Browser and native smokes are not linked: the registry accepts `*.test.*` files only.
 - Persist production deployment records and the effective per-tenant flag/entitlement state.
   A code manifest alone cannot answer what a particular tenant can use right now.

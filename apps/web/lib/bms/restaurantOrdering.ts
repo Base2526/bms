@@ -1,3 +1,4 @@
+import { deliverOrderStatusEmails, enqueueOrderStatusEmailInTx } from "./orderNotify";
 import type { PoolClient } from "pg";
 import { createHash } from "node:crypto";
 import { getClient, query } from "@/lib/db";
@@ -367,6 +368,8 @@ export async function acceptIncomingRestaurantOrder(input: {
         WHERE tenant_id = $1 AND id = $2`,
       [input.tenantId, input.orderId]
     );
+    // A delivery platform tells its own customer.
+    if (!delivery.rows[0]) await enqueueOrderStatusEmailInTx(client, input.tenantId, input.orderId, "packing");
     const preparationDue = !delivery.rows[0]?.start_preparation_at
       || new Date(delivery.rows[0].start_preparation_at).getTime() <= Date.now();
     const ticketsCreated = preparationDue
@@ -424,6 +427,7 @@ export async function acceptIncomingRestaurantOrder(input: {
       [input.tenantId, input.actorUserId, input.orderId, JSON.stringify({ locationId: input.locationId, ticketsCreated })]
     );
     await client.query("COMMIT");
+    if (!delivery.rows[0]) void deliverOrderStatusEmails(input.tenantId, input.orderId);
     return { status: "ACCEPTED" as const, replayed: false, ticketsCreated, providerCommandId };
   } catch (error) {
     try { await client.query("ROLLBACK"); } catch {}

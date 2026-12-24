@@ -384,7 +384,10 @@ export default function AdminSidebar({ retailLocal = false }: { retailLocal?: bo
   const menuGateLoading = permsLoading || bootstrapLoading;
   // แชทเข้าคือจุดเริ่ม workflow ทั้งหมด (ตาม CLAUDE.md) — badge unread ต้อง poll เอง
   // เพราะ sidebar ติดอยู่ทุกหน้า ไม่ใช่แค่หน้า Inbox
-  const canViewInbox = can('inbox.view');
+  // ร้านที่ไม่ได้เปิดโมดูลลูกค้า server ปฏิเสธทุกครั้ง — อย่า poll คำขอที่รู้อยู่แล้วว่าจะได้ 403
+  const { effective: businessModules, loading: modulesLoading, allows } = useBusinessModules();
+  const crmReadable = !modulesLoading && allows('CRM');
+  const canViewInbox = can('inbox.view') && crmReadable;
   const { data: unreadData } = useQuery(Q_INBOX_UNREAD, {
     skip: !canViewInbox, fetchPolicy: 'cache-and-network', pollInterval: 30000,
   });
@@ -404,12 +407,12 @@ export default function AdminSidebar({ retailLocal = false }: { retailLocal?: bo
   // ช่องทาง active แต่ status ไม่ปกติ (token หมดอายุ/webhook fail/rate limit/no events) —
   // poll เอง 15s แบบเดียวกับ inboxUnread เพื่อให้เห็น badge แม้ไม่ได้อยู่หน้า Settings
   const { data: healthData } = useQuery(Q_CHANNEL_HEALTH_COUNT, {
-    fetchPolicy: 'cache-and-network', pollInterval: 60000,
+    skip: !crmReadable, fetchPolicy: 'cache-and-network', pollInterval: 60000,
   });
   const channelHealthCount: number = healthData?.bmsChannelHealthCount ?? 0;
 
   // AI Pharmacy Intake — เคสความเสี่ยง EMERGENCY ที่ยังไม่ปิด, poll แบบเดียวกับ channel health
-  const canViewPharmacy = can('pharmacy.assessment.read');
+  const canViewPharmacy = can('pharmacy.assessment.read') && !modulesLoading && allows('POS', 'ORDERS', 'CRM');
   const { data: pharmacyData } = useQuery(Q_PHARMACY_EMERGENCY_COUNT, {
     skip: !canViewPharmacy, fetchPolicy: 'cache-and-network', pollInterval: 30000,
   });
@@ -421,7 +424,6 @@ export default function AdminSidebar({ retailLocal = false }: { retailLocal?: bo
   // กระดานครัวตามความสามารถที่ร้านเปิดจริง ไม่ใช่ตามประเภทร้าน — preset ของร้านอาหาร
   // เปิด KITCHEN_WORKFLOW ให้อยู่แล้ว ส่วนร้านประเภทอื่นที่เปิดเองก็ต้องเห็นเมนูนี้ด้วย
   // (เดิม gate ด้วย archetype === "restaurant" ร้านที่เปิดเองจึงมีตั๋วครัวแต่ไม่มีทางเปิดดู)
-  const { effective: businessModules } = useBusinessModules();
   const kitchenBoardEnabled = bootstrapData?.bmsKitchenBoardEnabled === true;
 
   // shared AI provider (Anthropic/DeepSeek/Qwen) configured แต่เชื่อมต่อไม่ได้จริง —

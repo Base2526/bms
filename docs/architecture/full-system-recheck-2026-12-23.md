@@ -87,7 +87,7 @@ fails on it.
 | X8 | Two staff could send the same back-in-stock message | `lib/bms/restockSubscriptions.ts` | P2 | a row is claimed before sending | `multi-store-stock` | VERIFIED |
 | X9 | Known npm advisories in build tools | `apps/{mobile,desktop,kiosk-desktop}` | P3 | web and ws have none; the rest need major versions of build tools and were left | `npm audit` | BLOCKED(major upgrades) |
 | X2/X3 | Tenant scope, permissions and audit on new writes | new services of this range | - | no defect found beyond the rows above | source read, `inventory-tenant-scope-contract` | NOT-A-BUG |
-| R-Android | Android Kiosk build and tests | `apps/kiosk-android` | - | not run | - | BLOCKED(no Java on this machine) |
+| R-Android | Android Kiosk build and tests | `apps/kiosk-android` | - | JVM unit tests run later the same day (Java 17 is installed; the earlier note was wrong). No emulator or device run | `:app:testDebugUnitTest`: 74 passed | VERIFIED |
 
 ## Final checks
 
@@ -105,7 +105,7 @@ tests and documents.
 | Desktop and Desktop Kiosk unit tests | 204 and 15 passed |
 | Feature registry, regression inventory, schema readiness, GraphQL SDL | current |
 
-Not run: live-model evals, `isolated-*` browser smokes, packaged Desktop/Kiosk smokes, Android Kiosk (no Java here), real
+Not run: live-model evals, `isolated-*` browser smokes, packaged Desktop/Kiosk smokes, Android Kiosk on an emulator or device, real
 Google/Facebook sign-in, LINE, e-mail, printers, tablets, and any migration on real shop data.
 
 ## Left for the owner
@@ -119,3 +119,48 @@ Google/Facebook sign-in, LINE, e-mail, printers, tablets, and any migration on r
 - A lot forgotten when opening stock was confirmed cannot be added as opening stock later.
 - Older installed Mobile and Desktop versions were not tested against the new retry rules.
 - `10.179` was separate uncommitted work at the time; it is now the module-access migration, merged in #509.
+
+## Follow-up on `10.179` and the release inventory
+
+Branch `claude/recheck-followup-20261223`, from `develop` at `74d42c71f`. The request described an older working tree: 44 pure-test
+failures and an uncommitted `10.179`. Both were already merged (#508, #509). The pure suite was run again before any change and had
+one failure (U1). The old failure list no longer exists, so its 44 lines cannot be matched one by one; the areas the request named
+are U5–U12, each read in source and run again.
+
+| รหัส | อาการ | ไฟล์:บรรทัด | ความรุนแรง | สิ่งที่แก้ | test ก่อน/หลัง | สถานะ |
+| --- | --- | --- | --- | --- | --- | --- |
+| U1 | The log-triage patch gate checked nothing and exited 0 when started through a symlinked folder; two installer release checks had the same mistake | `scripts/bms-log-triage/patch-scope.mjs`, `verify-release.mjs`, `verify-promotion-evidence.mjs` (entry check) | P1 | the entry check compares real paths (`682f7bb52`) | before: 1 failure in the pure suite. After: `cli-entrypoint-symlink`, `log-triage-workflow` pass | VERIFIED |
+| U2 | `10.179` had no real-database proof of writes, isolation, refusal, races or reruns | `scripts/module-access-db-contract.test.mts` | P1 | new contract; the migration itself needed no change (order, forced RLS, grants, readiness and realtime class were correct) | before: none. After: 6 of 6 | VERIFIED |
+| U3 | A duplicate import in a DB contract | `scripts/stock-first-db-contract.test.mts` | P3 | removed; it never broke the file | 20 of 20 before and after | VERIFIED |
+| U4 | An order status email was lost when the process stopped or the provider failed after commit | `lib/bms/orderNotify.ts` `enqueueOrderStatusEmailInTx`, `processOrderStatusEmail`; `10.181` | P1 | queued in the status transaction, bounded retry, one worker per email, uncertain sends held (`6f04d89d1`) | before: none. After: `order-status-email-outbox` 8, `order-status-email-outbox-db` 12: timeout after acceptance, two workers, repeated transition, rollback | VERIFIED |
+| U5 | Admin alerts that could not be closed | `admin/dashboard/page.tsx`, `admin/reports/page.tsx`, `components/admin/BusinessModulesCard.tsx` | P2 | already fixed in #509; every alert there is `closable` | `admin-navigation` 26 of 26 | NOT-A-BUG |
+| U6 | `BmsOperationalAlerts` resolver exported but not wired | `graphql/resolvers.ts:7991` | P1 | already fixed in #509 | `graphql-type-resolver-wiring` | NOT-A-BUG |
+| U7 | Desktop sale retry and pending attempt | `components/pos-desktop/DesktopPosRenderer.tsx`, `lib/pos/desktopSaleAttempt.ts` | P0 | already fixed in #508 (F1-6) | `desktop-sale-retry` 11, `pos-pending-attempt` 9 | NOT-A-BUG |
+| U8 | Retention send, timeout, watchdog and opt-out | `lib/bms/retentionCampaigns.ts` `dispatchRetentionCampaignRecipient` | P1 | no defect: consent is read again under a lock before the send, a timeout becomes `UNCERTAIN`, and a late answer is kept as evidence without a second send | `retention-` 13, `retail-growth-db`, `retention-campaign-fairness-db` | NOT-A-BUG |
+| U9 | Staff AI tool refused although the request had permission | `lib/bms/tools/runtime.ts:368` | P1 | no defect: permission first, then the shop's modules | `ai-eval/runtime` 78 | NOT-A-BUG |
+| U10 | Kiosk attribution branch scope | `api/bms/reports/kiosk-attribution/route.ts` | P1 | no defect: the route checks permission, module and branch before reading | `restaurant-kiosk-attribution` 3 and its DB contract | NOT-A-BUG |
+| U11 | Report scope, tax export, Slack SSRF, report-email claim | `lib/bms/{reportEngine,reportRecipients,reportEmailAttempt}.ts` | P1 | no defect: Slack accepts only `https://hooks.slack.com/services/…` and refuses redirects; the email claim is a unique row | `report-` 96 passed and 1 skipped, `tax-export` 2, `report-email-attempt-db` | NOT-A-BUG |
+| U12 | Route and session contracts | `api/**`, `lib/auth/adminSession.ts` | P1 | no defect | `admin-login-session`, `pos-route-guard`, `inventory-tenant-scope` | NOT-A-BUG |
+| U13 | The release inventory was an unfinished baseline: 113 features, rows without an ID | `docs/feature-inventory.md`, `scripts/release-feature-registry.json`, `scripts/featureInventoryReconciliation.mts` | P2 | 202 features; every row has an ID, drift fails the gate, and code, suites, pilot and production are separate answers | `release-features` 3 (drift cases included) | VERIFIED |
+| U14 | "SOP and work control" was marked ready although its features are pilots | `docs/feature-inventory.md` section 3 | P2 | marked 🧪 | the check in U13 refused it | VERIFIED |
+| U15 | AI provider health and the storefront colour had no behavioural test | `lib/bms/{aiProviderHealth,storeProfile}.ts` | P3 | two new DB contracts; no defect found | before: none. After: `ai-provider-health-db` 3, `storefront-theme-db` 3 | VERIFIED |
+| U18 | The dashboard browser smoke predates `10.179`: its fixture lacked the new module fields and it expected the low-stock focus card without Inventory Insights (already failing on `develop`) | `scripts/dashboard-actions-browser-smoke.mjs` | P2 | the fixture answers like the server; the smoke now checks the "Stock-only view", the low-stock tile and that no forecast is read | before: 94 of 95 smokes. After: passes | VERIFIED |
+| U20 | Dashboard and Reports sent the full queries before the shop's modules were known, so a stock-only shop had refused requests on every page load | `admin/dashboard/page.tsx:239`, `admin/reports/page.tsx:310` | P2 | both wait for the module answer; if it cannot be read they still show everything, as before | `stock-first-browser-smoke` (failed first on Reports), `dashboard-actions-browser-smoke` (failed first), at 1280 and 390 px | VERIFIED |
+| U19 | Eight restaurant contract checks did not know the new email queue (caused by U4) | `scripts/restaurant-kitchen-snapshot-contract.test.mts`, `scripts/restaurant-pos-contract.test.mts` | P2 | source unchanged; a kitchen round must not queue an email, and only the check released by this request may (`0666eaa89`) | before: 8 failed. After: 9 and 76 pass | VERIFIED |
+| U16 | A held (`UNKNOWN`) or failed order email had no staff screen and no resend button | `lib/bms/orderNotify.ts`, `graphql/bmsOrders.ts`, `components/HeldOrderEmails.tsx` | P2 | `/admin/orders` lists held messages; resending needs `order.cancel`, branch access and a confirmation, is audited in the same transaction, and is refused for old, overtaken or changed messages. The owner can move the permission later | `order-status-email-outbox-db-contract` (17 tests), `order-status-email-outbox-contract`, `order-email-resend-browser-smoke` at 1280 and 390 px, Thai and English | VERIFIED |
+| U17 | Order email through a real provider | `lib/mailer.ts` | P1 | not run: real sends were not allowed here | next: one order email from the deployment host in a test shop | BLOCKED(real provider) |
+
+Checks on commit `04c4a1d9c`, on one development machine:
+
+| Check | Result |
+| --- | --- |
+| `npm run gate` | exit 0: release check, test inventory, typecheck, pure tests, production build, browser smokes (counts below) |
+| Pure tests | 4,533 tests: 4,523 passed, 0 failed, 10 skipped |
+| Browser smokes | 96/96 passed |
+| `npm run test:db:suite` | exit 0: 161 files, 1,437 passed, 0 failed, 3 skipped, on a throwaway database with synthetic shops |
+| Mobile (`graphql:check` equivalent, typecheck, lint, `npm test`) | exit 0: 72 suites, 575 passed, run on an exported copy of the commit |
+| `freemium-restored` DB contract | BLOCKED(needs a restored copy of a real database): `node scripts/run-contract-tests.mjs db freemium-restored` |
+| Android Kiosk JVM tests (`./apps/mobile/android/gradlew -p apps/kiosk-android :app:testDebugUnitTest`) | exit 0: 74 passed, 0 failed, on the exported copy. No emulator or device run |
+| Desktop suite | not run: no Desktop file changed |
+
+None of this shows that a migration works on real shop data or that anything is deployed.

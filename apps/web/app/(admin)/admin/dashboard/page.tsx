@@ -235,7 +235,8 @@ export default function Page() {
   const showInsights = showsStockInsights(moduleState.effective);
   const canViewReports = can("report.view");
   const canManageActions = can("action.manage");
-  const shouldSkipReportQueries = permsLoading || !canViewReports;
+  // Until the shop's modules are known, a refused query would be sent on every load.
+  const shouldSkipReportQueries = permsLoading || moduleState.loading || !canViewReports;
   const [inventoryLocationId, setInventoryLocationId] = useState<string | null>(null);
   const { data, loading, error, refetch } = useQuery(Q_DASH, {
     fetchPolicy: "cache-first",

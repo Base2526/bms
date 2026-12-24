@@ -26,6 +26,7 @@ import { useI18n } from "@/lib/i18nContext";
 import GuideLinks from "@/components/learning/GuideLinks";
 import BusinessModulesCard from "@/components/admin/BusinessModulesCard";
 import { useBusinessModules } from "@/app/hooks/useBusinessModules";
+import { useBmsPermissions } from "@/app/hooks/useBmsPermissions";
 import { readinessCheckInModules, setupStepInModules } from "@/lib/bms/businessModuleCatalog";
 
 const { Title, Paragraph, Text } = Typography;
@@ -45,11 +46,18 @@ const Q = gql`
       shippingFreeThreshold
       paymentAccounts { type bankName accountName accountNo promptpayId note }
     }
-    bmsChannels { channel active has_token }
     bmsProducts(limit: 1, offset: 0) { total }
-    bmsRestockStatusCounts { total }
     bmsOnboardingProgress { completed skipped dismissedAt lastSeenAt }
     bmsGoLiveReadiness { code status source checkedAt detail href }
+  }
+`;
+
+// Customer module only. Kept apart: a shop without it is refused these fields, and in one query that
+// refusal would take the whole page down, including the card that turns modules on.
+const Q_CUSTOMER_SETUP = gql`
+  query GettingStartedCustomerSetup($restock: Boolean!) {
+    bmsChannels { channel active has_token }
+    bmsRestockStatusCounts @include(if: $restock) { total }
   }
 `;
 
@@ -91,7 +99,12 @@ export default function Page() {
   const uiText = useUiText();
   const { t } = useI18n();
   const { data, loading, error, refetch } = useQuery(Q, { fetchPolicy: "cache-and-network" });
-  const { effective: businessModules } = useBusinessModules();
+  const { effective: businessModules, loading: modulesLoading, allows } = useBusinessModules();
+  const { can, loading: permsLoading } = useBmsPermissions();
+  const skipCustomerSetup = modulesLoading || permsLoading || !allows("CRM");
+  const { data: customerSetup, loading: customerSetupLoading } = useQuery(Q_CUSTOMER_SETUP, {
+    fetchPolicy: "cache-and-network", skip: skipCustomerSetup, variables: { restock: can("inbox.view") },
+  });
   const [saveProgress] = useMutation(M_PROGRESS);
   const progressFailed = () => { message.error(t("admin_getting_started.progress_failed")); };
   const [applyStarterCategories, { loading: applyingCategories }] = useMutation(M_APPLY_STARTER_CATEGORIES);
@@ -103,7 +116,7 @@ export default function Page() {
 
   const tenant = data?.bmsMyTenant;
   const profile = data?.bmsStoreProfile;
-  const channels: Array<{ channel: string; active?: boolean; has_token?: boolean }> = data?.bmsChannels || [];
+  const channels: Array<{ channel: string; active?: boolean; has_token?: boolean }> = customerSetup?.bmsChannels || [];
   const productTotal = Number(data?.bmsProducts?.total || 0);
   const archetype = profile?.businessArchetype || null;
   const checklistKeys = onboardingChecklistKeysForArchetype(archetype);
@@ -139,8 +152,14 @@ export default function Page() {
   );
   const paymentDone = Array.isArray(profile?.paymentAccounts) && profile.paymentAccounts.length > 0;
   const productsDone = productTotal > 0;
-  const channelsDone = channels.some((c) => c.active && (c.has_token || c.channel === "web"));
-  const restockDone = Number(data?.bmsRestockStatusCounts?.total || 0) > 0;
+  // Not readable is not "not done": keep what was saved.
+  const savedAsDone = (key: string) => (data?.bmsOnboardingProgress?.completed || []).includes(key);
+  const channelsDone = customerSetup
+    ? channels.some((c) => c.active && (c.has_token || c.channel === "web"))
+    : savedAsDone("channels");
+  const restockDone = customerSetup?.bmsRestockStatusCounts
+    ? Number(customerSetup.bmsRestockStatusCounts.total || 0) > 0
+    : savedAsDone("restock");
 
   const steps: StepItem[] = [
     {
@@ -198,7 +217,7 @@ export default function Page() {
   const completedKeys = steps.filter((step) => step.done).map((step) => step.key);
 
   useEffect(() => {
-    if (loading || !data || syncedProgress.current) return;
+    if (loading || !data || modulesLoading || permsLoading || customerSetupLoading || syncedProgress.current) return;
     syncedProgress.current = true;
     void saveProgress({
       variables: {
@@ -207,7 +226,7 @@ export default function Page() {
         dismissed: Boolean(storedProgress?.dismissedAt),
       },
     }).catch(progressFailed);
-  }, [completedKeys.join("|"), data, loading, saveProgress, skippedKeys.join("|"), storedProgress?.dismissedAt]);
+  }, [completedKeys.join("|"), data, loading, modulesLoading, permsLoading, customerSetupLoading, saveProgress, skippedKeys.join("|"), storedProgress?.dismissedAt]);
 
   if (error) {
     return <Alert closable type="error" showIcon message={t("admin_getting_started.load_error")} description={error.message} />;

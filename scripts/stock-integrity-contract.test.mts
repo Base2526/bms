@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
+import { readSmallJson } from "../apps/web/lib/bms/webhookBody.ts";
 const require = createRequire(new URL("../apps/web/package.json", import.meta.url));
 const ts = require("typescript");
 function load(name: string, deps: Record<string, any>) {
@@ -39,8 +40,9 @@ test("expiry excludes owned reservations, rechecks late deposits and scopes each
   const start = source.indexOf("export async function releaseExpiredOrders(");
   const body = source.slice(start, source.indexOf("\n}\n", start) + 3);
   const candidates = [{ id: "late-deposit", tenant_id: "tenant-a" }, { id: "new-tab", tenant_id: "tenant-b" },
-    { id: "ordinary", tenant_id: "tenant-c" }];
-  const transactions: any[] = [], movements: string[] = [];
+    { id: "ordinary", tenant_id: "tenant-c" }, { id: "late-slip", tenant_id: "tenant-d" }];
+  const transactions: any[] = [], movements: string[] = [], given: string[][] = [];
+  const inTx = (tx: any, ...what: string[]) => { assert.notEqual(tx.calls.at(-1), "COMMIT"); given.push(what); };
   const assertOwnedFilters = (sql: string) => {
     assert.match(sql, /restaurant_check_id IS NULL/);
     assert.match(sql, /board_game_session_id IS NULL/);
@@ -49,6 +51,7 @@ test("expiry excludes owned reservations, rechecks late deposits and scopes each
   const deps = {
     query: async (sql: string) => {
       assertOwnedFilters(sql); assert.match(sql, /NOT EXISTS[\s\S]*bms_pos_deposits/);
+      assert.match(sql, /NOT EXISTS[\s\S]*bms_payments[\s\S]*'PENDING','CONFIRMED'/);
       return rows(candidates);
     },
     getClient: async () => {
@@ -69,6 +72,11 @@ test("expiry excludes owned reservations, rechecks late deposits and scopes each
             assert.deepEqual(params, [candidate.tenant_id, candidate.id]);
             return rows(candidate.id === "late-deposit" ? [{}] : []);
           }
+          if (sql.includes("FROM bms_payments")) {
+            assert.ok(tx.locked, "payment evidence must be read after locking the order");
+            assert.deepEqual(params, [candidate.tenant_id, candidate.id]);
+            return rows(candidate.id === "late-slip" ? [{}] : []);
+          }
           if (sql.includes("UPDATE bms_inventory inv")) {
             assert.equal(candidate.id, "ordinary"); assert.match(sql, /tenant_id = \$2/);
             assert.deepEqual(params, [[candidate.id], candidate.tenant_id]); tx.writes++;
@@ -87,6 +95,10 @@ test("expiry excludes owned reservations, rechecks late deposits and scopes each
       assert.deepEqual([tenant, actor, action, orderId], ["tenant-c", "system:auto-release", "order.cancel", "ordinary"]);
     },
     recordOrderMovements: async (_c: any, ids: string[]) => { movements.push(...ids); },
+    releasePointsForOrdersInTx: async (tx: any, tenant: string, ids: string[]) => { inTx(tx, "points", tenant, ids[0]); },
+    reverseCreditForOrderInTx: async (tx: any, tenant: string, id: string) => { inTx(tx, "credit", tenant, id); },
+    enqueueOrderStatusEmailInTx: async (tx: any, tenant: string, id: string, key: string) => { inTx(tx, key, tenant, id); },
+    deliverOrderStatusEmails: async (tenant: string, id: string) => { assert.equal(transactions[2].calls.at(-1), "COMMIT"); given.push(["sent", tenant, id]); },
     releaseCouponForOrdersInTx: async () => {}, releaseCustomerCouponReservationsInTx: async () => {},
     reopenRestockSubscriptionsForOrders: async () => {}, markRestockSubscriptionsReadyForOrders: async () => {},
   };
@@ -97,7 +109,9 @@ test("expiry excludes owned reservations, rechecks late deposits and scopes each
   assert.deepEqual(await service.releaseExpiredOrders(30), { released: 1, orderIds: ["ordinary"], failed: [] });
   assert.deepEqual(movements, ["ordinary"]);
   assert.deepEqual(transactions.map(tx => [tx.calls.at(-1), tx.writes, tx.released]),
-    [["ROLLBACK", 0, true], ["ROLLBACK", 0, true], ["COMMIT", 2, true]]);
+    [["ROLLBACK", 0, true], ["ROLLBACK", 0, true], ["COMMIT", 2, true], ["ROLLBACK", 0, true]]);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(given, ["points", "credit", "cancelled", "sent"].map((what) => [what, "tenant-c", "ordinary"]));
 });
 
 for (const countedQty of [1.5, -0.5, NaN, Infinity, 2147483648, null, undefined, "", false]) {
@@ -168,6 +182,7 @@ test("REST and staff GraphQL reject omitted counts while preserving explicit zer
     "@/lib/bms/adminRouteAuth": { authorizeAdminRoute: async () => ({ ok: true, tenantId: "tenant", adminId: "actor" }) },
     "@/lib/log/routeError": { withRouteErrorLog: (_label: string, fn: any) => fn },
     "@/lib/bms/stockCounts": { recordCountItem },
+    "@/lib/bms/webhookBody": { readSmallJson },
     "@/lib/auth": { requireAuth: () => ({ author_id: "actor" }) },
     "@/lib/bms/permissions": { requirePermission: async () => {} },
     "@/lib/bms/tenant": { getTenantId: () => "tenant" },
@@ -179,7 +194,7 @@ test("REST and staff GraphQL reject omitted counts while preserving explicit zer
   for (const countedQty of [undefined, null, "", false, 0]) {
     const input = { action: "item", countId: "00000000-0000-4000-8000-000000000001", sku: "SKU", size: "BASE", countedQty,
       idempotencyKey: "count-retry-key" };
-    const response = await rest.POST({ json: async () => input });
+    const response = await rest.POST(new Request("http://localhost/", { method: "POST", body: JSON.stringify(input) }));
     assert.equal(response.status, countedQty === 0 ? 200 : 400);
     assert.equal((await gql.bmsMobileOperationsResolvers.Mutation.bmsStockCount(null, { input }, {})).status,
       countedQty === 0 ? "OK" : "INVALID");
@@ -453,7 +468,8 @@ for (const scenario of ["missing allocation", "partial allocation", "lot mismatc
       assertNoActiveSalesTaxDocumentInTx: async () => {}, ...orderLots,
       recordOrderMovements: async () => { state.movements++; }, releasePointsForOrdersInTx: async () => {},
       reverseCreditForOrderInTx: async () => {}, reopenRestockSubscriptionsForOrders: async () => {},
-      markRestockSubscriptionsReadyForOrders: async () => {}, notifyOrderStatusEmail: async () => {},
+      markRestockSubscriptionsReadyForOrders: async () => {},
+      enqueueOrderStatusEmailInTx: async () => {}, deliverOrderStatusEmails: async () => {},
       auditOrderTransitionInTx: async () => {},
     };
     const service: any = {};
@@ -536,7 +552,7 @@ test("PO receipt rolls back a tracked destination receiving units without lot id
   assert.ok(!calls.includes("COMMIT"));
 });
 
-for (const scenario of ["lot policy", "expiry policy", "existing lots", "empty historical lot", "plain stock"]) {
+for (const scenario of ["lot policy", "expiry policy", "existing lots", "empty historical lot", "product set", "serial number", "recipe dish", "plain stock"]) {
   test(`no-receipt return preserves stock and cash: ${scenario}`, async () => {
     let state = { stock: 5, writes: [] as string[] }, backup: typeof state;
     let savedReturn: any = null;
@@ -551,9 +567,10 @@ for (const scenario of ["lot policy", "expiry policy", "existing lots", "empty h
       if (sql.includes("FROM bms_pos_shifts")) return rows([{ id: "shift", status: "OPEN", location_id: "branch", opening_float: "1000" }]);
       if (sql.includes("FROM bms_pos_blind_returns")) return rows(savedReturn?.key === params[1] ? [savedReturn] : []);
       if (sql.includes("FROM bms_pos_blind_return_items")) return rows(savedLines);
-      if (sql.includes("FROM bms_product_stock_policies")) {
+      if (sql.includes("JOIN bms_product_stock_policies")) {
         assert.deepEqual(params, ["tenant", "SKU"]);
-        return rows([{ lot_tracking: scenario === "lot policy", expiry_tracking: scenario === "expiry policy" }]);
+        return rows([{ lot_tracking: scenario === "lot policy", expiry_tracking: scenario === "expiry policy",
+          stock_policy: scenario === "recipe dish" ? "RECIPE" : null, is_bundle: scenario === "product set", serial_tracked: scenario === "serial number" }]);
       }
       if (sql.includes("FROM bms_inventory_lots")) {
         assert.deepEqual(params, ["tenant", "branch", "SKU", "BASE"]);

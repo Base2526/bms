@@ -88,6 +88,7 @@ import {
 import {
   decoratePosSale,
   parsePosExtraLines,
+  drawerAmountInput,
   parsePosPayments,
   parsePosSaleLines,
   parsePosReturnLines,
@@ -4719,7 +4720,7 @@ export const bmsPosDeviceResolvers = {
           tenantId: device.tenantId,
           deviceId: device.id,
           openedBy: actor.userId,
-          openingFloat: Number(input.openingFloat ?? 0),
+          openingFloat: drawerAmountInput(input.openingFloat, 0),
           pharmacistUserId: actor.isPharmacist ? actor.userId : null,
         });
       }
@@ -4730,7 +4731,7 @@ export const bmsPosDeviceResolvers = {
           "pos.shift.close",
         );
         const shift = await requireOpenPosShift(device);
-        const countedCash = Number(input.countedCash);
+        const countedCash = drawerAmountInput(input.countedCash);
         if (!Number.isFinite(countedCash) || countedCash < 0)
           return badPosInput("ต้องระบุยอดเงินที่นับได้");
         return closePosShift({
@@ -5803,6 +5804,7 @@ export const bmsPosDeviceResolvers = {
               method,
               actorUserId: actor.userId,
               locationId: device.locationId,
+              shiftId,
               idempotencyKey,
             });
       }

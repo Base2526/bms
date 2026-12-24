@@ -64,12 +64,12 @@ async function handlePOST(req: NextRequest) {
     return NextResponse.json({ error: "Disabled in production" }, { status: 403 });
   }
 
-  const body = await req.json();
-  const { count = 5 } = body;
-
   // Admin only
   const guard = await requirePlatformAdminSeeder();
   if (!guard.ok) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+
+  const body = await req.json();
+  const { count = 5 } = body;
 
   // =============================
   // 🟦 NEW: Random author from users

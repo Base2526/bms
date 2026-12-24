@@ -19,7 +19,7 @@ give the setup, execution and failure-evidence commands.
 | Restaurant, board game and Kiosk | `restaurant-public`, `restaurant-price-plan`, `restaurant-kiosk-*`, `board-game-library`, `board-game-offer-checkout`, `retail-kiosk-*` | Kitchen/payment settlement, hardware and shell installation need isolated DB/native evidence |
 | Retail Local and licensing | `retail-local-ai` uses a PR fixture; `retail-local-commercial`, `retail-local-guide` and the two adjacent real-browser programs need the labelled Retail Local clone | The public commercial page reads release data on the server, so its browser smoke cannot use the closed-DB PR fixture; pilot deployment/activation evidence is separate from UI render |
 
-The release feature registry is explicitly `baseline-in-progress`; it accepts only `*.test.*`
+The release feature registry accepts only `*.test.*`
 links and does not treat a browser script as a feature verdict. Comparing literal route references
 in the current smokes with the [AGENTS.md](../../AGENTS.md) workflow map identifies concrete
 browser gaps: the valid signed `/checkout` page now has a separate disposable-DB browser

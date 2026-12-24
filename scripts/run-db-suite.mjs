@@ -114,7 +114,9 @@ function childEnv(password, extra) {
     STORAGE_DIR: path.join(OUT, "storage"),
     // Nothing listens there: a contract that needs Redis must bring its own fake.
     REDIS_URL: "redis://127.0.0.1:1", ...extra };
-  for (const key of ["ANTHROPIC_API_KEY", "DEEPSEEK_API_KEY", "SLACK_WEBHOOK_URL", "DATABASE_URL"]) delete env[key];
+  for (const key of ["ANTHROPIC_API_KEY", "DEEPSEEK_API_KEY", "SLACK_WEBHOOK_URL", "DATABASE_URL",
+    // Without these no mail provider can be reached, so a fixture address is never written to.
+    "SENDGRID_API_KEY", "GMAIL_SMTP_APP_PASSWORD", "SMTP_PASS"]) delete env[key];
   if (!extra.BMS_DEPLOYMENT_MODE) delete env.BMS_DEPLOYMENT_MODE;
   return env;
 }

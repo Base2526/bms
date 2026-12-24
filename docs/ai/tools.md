@@ -178,7 +178,7 @@ is a local deterministic helper. “Customer” is an explicit surface allowlist
 | `get_production_batches` | A1 | no | `operations.checklist.view` (+`product.view`) | branch-scoped central-kitchen batches (planned/actual yield, status, expiry); never creates, posts or disposes |
 | `summarize_conversation` | A1 | no | `inbox.view` | read |
 | `classify_intent` | helper | no | — | deterministic |
-| `create_order`, `reorder` | A2 | own identity; customer `reorder` defaults to latest own order; pharmacy SKU must pass approved backend Product Policy | `order.create` | execute + domain audit + deterministic signed checkout link |
+| `create_order`, `reorder` | A2 | own identity; customer `reorder` defaults to latest own order; pharmacy SKU must pass approved backend Product Policy; both write only after the customer said yes to the server summary (customer `reorder` prepares that summary) | `order.create`; staff only in their own branches | execute + domain audit + deterministic signed checkout link |
 | `request_restaurant_reservation` | A2/restaurant | own identity, restaurant customers only | `order.create` | first call returns `CONFIRMATION_REQUIRED` and writes nothing; after the customer accepts the server summary (15 minutes, consumed by any other message) it creates `REQUESTED` for staff review; never reserves or confirms a table |
 | `subscribe_restock_notification` | A2 | explicit opt-in for own channel identity | — | save waitlist entry; staff reviews before outbound |
 | `save_customer_checkout_details` | A2 | own `(channel, customer_ref)` only | — | save only delivery fields explicitly supplied by that customer |
@@ -1068,6 +1068,8 @@ Permission: customer.edit · `review` จำเป็นตอน execute แม
 - อ่าน channel/customer_ref + รายการสินค้า (sku, size, qty) จากออร์เดอร์ต้นทาง โดยออร์เดอร์ใหม่
   ของลูกค้าจะผูกกับ channel identity ปัจจุบัน ไม่ย้อนกลับไปช่องทางเก่า
 - เรียก `createOrder()` เดิมทั้งชุด (จองสต็อกแบบ atomic + ตัดราคาปัจจุบันของสินค้าใหม่ — **ไม่ใช่ราคาย้อนหลัง**)
+- ฝั่งลูกค้าในแชท: เตรียมรายการเดิม (หน่วยขายและตัวเลือกเดิม) แล้วส่งสรุปให้ลูกค้ายืนยันก่อน ยังไม่สร้างออร์เดอร์
+- ฝั่งพนักงาน: ออร์เดอร์ใหม่อยู่สาขาเดียวกับใบเดิม
 - **ไม่มีสถานะ "Draft" แยก** — ออร์เดอร์ใหม่เริ่มที่ `PENDING` พร้อมจองสต็อกทันที เหมือนออร์เดอร์ปกติทุกใบ
 
 Input
