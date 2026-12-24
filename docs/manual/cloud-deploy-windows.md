@@ -148,6 +148,8 @@ commit a1b2c3d4e: Merge pull request #530 from Base2526/fix/example
 == 2/6 ตรวจเซิร์ฟเวอร์และ migration (อ่านอย่างเดียว)
 กำลังรัน web 4f2af9087 · ws 4f2af9087 · ผล deploy ล่าสุด OK-4f2af9087
 ดิสก์ว่าง: ที่เก็บไฟล์สำรอง 12240 MB · Docker 15800 MB
+ประวัติ deploy ล่าสุด:
+    24/12/2026 20:15  สำเร็จ  4f2af9087  แทน 2d142e25d  จาก office-pc
 
 == พร้อม deploy a1b2c3d4e
 ```
@@ -215,6 +217,7 @@ RESULT=PREPARED-a1b2c3d4e
  Container bms-ws-1 Started
  Container bms-web-1 Started
 RESULT=OK-a1b2c3d4e
+บันทึก: 05/01/2027 21:17  สำเร็จ  a1b2c3d4e  แทน 4f2af9087  จาก office-pc
 ลบ image เก่า myapp-web:2d142e25d
 ลบ image เก่า myapp-ws:2d142e25d
 ลบ image เก่าบนเครื่องนี้ myapp-web:4f2af9087
@@ -224,6 +227,7 @@ RESULT=OK-a1b2c3d4e
 ```
 
 ดูบรรทัด `เสร็จแล้ว: production ใช้` เป็นหลัก ถ้าไม่เห็นบรรทัดนี้ถือว่ายังไม่สำเร็จ
+บรรทัด `บันทึก:` ถูกเก็บถาวรบนเซิร์ฟเวอร์ ดูย้อนหลังได้จากคำสั่งตรวจในขั้นที่ 2
 
 ### ขั้นที่ 5: ทดสอบหลัง deploy
 
@@ -246,6 +250,7 @@ powershell -ExecutionPolicy Bypass -File deploy/cloud/deploy.ps1 -Rollback
 ย้อน web และ ws กลับไปรุ่นก่อนหน้า (เว็บหลุดช่วงสั้น ๆ ฐานข้อมูลไม่ถูกย้อน)
 พิมพ์ yes เพื่อทำต่อ: yes
 RESULT=OK-rollback-20270105-211502
+บันทึก: 05/01/2027 21:40  ย้อนกลับ  4f2af9087  แทน a1b2c3d4e  จาก office-pc
 
 == ย้อนกลับแล้ว ลอง login และ POS
 ```

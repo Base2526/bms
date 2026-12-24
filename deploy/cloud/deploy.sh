@@ -53,10 +53,13 @@ pace() {
   date +%s >"$LAST_SSH"
 }
 
+# Named in the server's deployment history.
+FROM=$(hostname 2>/dev/null | cut -d. -f1 | tr -cd 'A-Za-z0-9-') || true
+
 remote() { # action commit [archive-sha] [job]
   pace
   { [ "$1" != status ] || echo "READINESS_B64='$(base64 <db/checks/schema-readiness.sql | tr -d '\n')'"
-    cat deploy/cloud/remote.sh; } | ssh "${SSH_OPTIONS[@]}" "$HOST" "bash -s -- $1 $DIR ${2:-none} ${3:-none} ${4:-}"
+    cat deploy/cloud/remote.sh; } | ssh "${SSH_OPTIONS[@]}" "$HOST" "bash -s -- $1 $DIR ${2:-none} ${3:-none} ${4:+$4 ${FROM:-unknown}}"
 }
 
 # The server finishes the work even if SSH drops (ssh then exits 255). Asking again with the same
@@ -78,8 +81,11 @@ job() { # action [commit] [archive-sha]
 upload() { # local-file remote-name
   local size try server
   size=$(wc -c <"$1" | tr -d ' ')
+  # The server removes the file by itself 30 minutes after the last byte, because after a lost
+  # connection nobody else can. A finished upload is loaded and removed long before that.
   # reput needs an existing file and refuses a complete one, so create it, or drop its last byte.
   server="umask 077; touch $2; [ \$(wc -c <$2) -lt $size ] || truncate -s $((size - 1)) $2
+    setsid sh -c 'while sleep 60 && [ -f $2 ]; do find $2 -mmin +30 -delete; done' >/dev/null 2>&1 </dev/null &
     (while sleep 10 && kill -0 \$\$ 2>/dev/null; do echo \"  ส่งแล้ว \$((\$(wc -c <$2) / 1048576)) จาก $((size / 1048576)) MB\" >&2; done) >/dev/null </dev/null &
     exec /usr/lib/openssh/sftp-server"
   for try in 1 2 3 4 5 6; do
@@ -119,6 +125,8 @@ grep -qx READINESS_DONE <<<"$STATUS" || stop "ผลตรวจ migration ไ�
 RUNNING=$(value RUNNING_WEB)
 echo "กำลังรัน web ${RUNNING:0:9} · ws $(value RUNNING_WS | cut -c1-9) · ผล deploy ล่าสุด $(value LAST_RESULT)"
 echo "ดิสก์ว่าง: ที่เก็บไฟล์สำรอง $(value BACKUP_FREE_MB) MB · Docker $(value DOCKER_FREE_MB) MB"
+HISTORY=$(sed -n 's/^HISTORY /    /p' <<<"$STATUS")
+[ -z "$HISTORY" ] || printf 'ประวัติ deploy ล่าสุด:\n%s\n' "$HISTORY"
 
 BLOCKED=
 block() { BLOCKED=yes; echo "✗ $*"; }
@@ -175,16 +183,19 @@ else
   done
   say "4/6 ส่งไปเซิร์ฟเวอร์"
   ARCHIVE=.test-output/deploy/bms-$SHORT.tar.gz; mkdir -p .test-output/deploy
+  # It is made again on every run, so a kept copy has no use. The first line also clears earlier runs.
+  rm -f .test-output/deploy/bms-*.tar.gz || true
+  trap 'rm -f "$ARCHIVE"' EXIT
   # Only version tags go in the archive, so loading it cannot move the server's "latest".
   docker save "myapp-web:$SHORT" "myapp-ws:$SHORT" | gzip -1 >"$ARCHIVE"
   ARCHIVE_SHA=$(sha256 "$ARCHIVE" | cut -c1-64)
   # Named by content, so a resumed upload never mixes two different archives.
-  upload "$ARCHIVE" "bms-$SHORT-${ARCHIVE_SHA:0:12}.tar.gz" || stop "ส่งไฟล์ไม่สำเร็จ เรียกคำสั่งเดิมซ้ำได้ จะส่งต่อจากที่ค้าง"
+  upload "$ARCHIVE" "bms-$SHORT-${ARCHIVE_SHA:0:12}.tar.gz" || stop "ส่งไฟล์ไม่สำเร็จ เรียกคำสั่งเดิมซ้ำได้ เซิร์ฟเวอร์จะลบไฟล์ที่ค้างเองใน 30 นาที"
 fi
 
 say "5/6 สำรองฐานและเตรียมรุ่นใหม่ (เว็บยังเป็นรุ่นเดิม)"
 job prepare "$COMMIT" "$ARCHIVE_SHA" || stop "เตรียมไม่สำเร็จ หรือต่อ SSH ไม่ได้ เว็บยังเป็นรุ่นเดิม เรียกคำสั่งเดิมซ้ำได้"
-# The server has the images now; the archives can be made again from the images on this PC.
+# The server has the images now, so do not keep the archive while waiting for the answer.
 rm -f .test-output/deploy/bms-*.tar.gz || true
 
 confirm "พร้อมสลับ production เป็น $SHORT เว็บและ POS จะหลุดช่วงสั้น ๆ ควรทำนอกช่วงขาย" \

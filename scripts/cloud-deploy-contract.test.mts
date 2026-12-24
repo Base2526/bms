@@ -26,11 +26,11 @@ test("the server never builds, migrates, prunes or touches other containers", ()
   assert.equal(ups.length, 1);
   assert.match(ups[0], /^compose up -d --no-build --no-deps web ws /);
   assert.doesNotMatch(remote, /compose build|docker build|remove-orphans|docker image rm|docker rmi -|prune|compose (?:down|restart|stop)|db\/migrations/);
-  assert.deepEqual(remote.match(/\brm -\S+ .*?(?=;|$)/gm), ['rm -f "$STATE"/*.dump.partial', 'rm -f "$archive"', 'rm -f "$archive"', 'rm -f "$STATE/prepared"']);
+  assert.deepEqual(remote.match(/\brm -\S+ .*?(?=;|$)/gm), ['rm -f "$STATE"/*.dump.partial', 'rm -f "$ARCHIVE"', 'rm -f "$STATE/prepared"', 'rm -f "$ARCHIVE"', 'rm -f "$ARCHIVE"']);
 });
 
-test("the running images and a verified backup exist before the new images are loaded", () => {
-  inOrder(body("prepare_now"), "docker image inspect", "docker tag \"$image\"", "\n  backup\n", "sha256sum -c", "docker load", "revision_of", "/prepared");
+test("nothing can be switched before the running images are kept and a backup is verified", () => {
+  inOrder(body("prepare_now"), "docker image inspect", "docker tag \"$image\"", "sha256sum -c", "docker load", 'rm -f "$ARCHIVE"', "revision_of", "\n  backup\n", "/prepared");
   inOrder(body("backup"), "pg_dump", "die", "pg_restore -l", "bms_orders", "pg_restore -f /dev/null", "die", "mv ");
 });
 
@@ -57,11 +57,31 @@ test("a Mac can deploy: no GNU-only command, and never an image for another proc
   assert.doesNotMatch(local, /\$\w+[^\x00-\x7f]/);
   inOrder(local, "export DOCKER_DEFAULT_PLATFORM=linux/amd64", "compose build", '"amd64 $COMMIT"', "docker save");
   inOrder(body("prepare_now"), "docker load", "arch_of", "$STATE/prepared");
-  assert.match(body("cleanup"), /find .*-mmin \+120 .*-delete/);
+});
+
+test("an upload never outlives a failed round, on the server or on this machine", () => {
+  // Every way prepare can fail: before the detached half starts, and inside it.
+  inOrder(body("start"), "flock -n 9 || die", "! (update_code)", 'rm -f "$ARCHIVE"', "exit 1", "setsid nohup");
+  inOrder(body("ended"), '[ "$ACTION" != prepare-now ] || rm -f "$ARCHIVE"', "last-result");
+  assert.match(remote, /\*-now\) trap 'ended \$\?' EXIT/);
+  // Never completed: the server removes it alone, and the next round clears what a reboot left behind.
+  assert.match(local, /setsid sh -c 'while sleep 60 && \[ -f \$2 \]; do find \$2 -mmin \+30 -delete; done'/);
+  inOrder(body("sweep"), "-mmin +30", '! -path "$ARCHIVE"', "[0-9a-f]{9}-[0-9a-f]{12}", "-delete");
+  inOrder(body("prepare_now"), "sweep || true", "docker load");
+  assert.doesNotMatch(body("sweep"), /dump/);
+  inOrder(local, "trap 'rm -f \"$ARCHIVE\"' EXIT", "docker save", 'upload "$ARCHIVE"');
+});
+
+test("every result gets one dated line, and success only after the new release answered", () => {
+  inOrder(body("switch_now"), "before=$(commit_of web)", 'recreate "$SHORT" && healthy', 'finish "OK-$SHORT"', "record สำเร็จ", "return 0", "record ล้มเหลว", "record ล้มเหลว");
+  inOrder(body("rollback_now"), 'recreate "$tag" && healthy', "record ย้อนกลับ", "record ล้มเหลว");
+  assert.match(body("record"), /TZ=ICT-7 date '\+%d\/%m\/%Y %H:%M'/);
+  assert.match(body("record"), />>"\$STATE\/history\.log" && .* \|\| echo/);
+  assert.equal(remote.match(/history\.log/g)?.length, 2, "written in one place, read in one place");
 });
 
 test("a dropped connection stops neither the backup nor the switch, and never starts them twice", () => {
-  inOrder(body("start"), "flock -n 9 || die", "update_code 9>&-", 'setsid nohup bash deploy/cloud/remote.sh "$ACTION-now"', '"$JOB" >', "exec 9>&-");
+  inOrder(body("start"), "flock -n 9 || die", "(update_code) 9>&-", 'setsid nohup bash deploy/cloud/remote.sh "$ACTION-now"', '"$JOB" "$FROM" >', "exec 9>&-");
   assert.ok(body("main").includes('prepare|switch|rollback) [ -f "$STATE/$JOB.log" ] || start; follow ;;'));
   // Only ssh's own failure (255) is asked again, always with the same job name.
   const job = /^job\(\) \{.*\n([\s\S]*?)^\}/m.exec(local)?.[1] ?? "";
