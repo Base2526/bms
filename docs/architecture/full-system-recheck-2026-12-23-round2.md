@@ -31,7 +31,7 @@ Statuses: `TODO`, `IN-PROGRESS`, `FIXED` (changed, no test that failed first), `
 | --- | --- | --- | --- | --- |
 | P1 | The last partial return, or a bill rounded up for cash, got no credit note | Uses the split saved with the return, stores rounding, last note takes what is left | `order-money-recheck-db-contract`, `tax-document-preview-browser-smoke` | VERIFIED |
 | P2 | Settling a deposit moved its cash into another day's drawer | `10.183` records the receiving shift; such a bill is returned, not voided | `order-money-recheck-db-contract` | VERIFIED |
-| P3 | The expiry job lost the customer's points and store credit | Both are given back | same | VERIFIED |
+| P3 | The expiry job lost the customer's points and store credit | Both are given back. Corrected 2026-12-24: the test named here never checked points or credit, so `VERIFIED` was wrong then; the proof came in the [third pass](full-system-recheck-2026-12-24.md) | `deposit-recheck-db-contract` | VERIFIED |
 | P4 | Cancelling an order left its deposit open and still taking money | Cancel is refused with a reason; a closed order takes no deposit | same | VERIFIED |
 | P5 | Credit or store credit accepted as a deposit payment | Refused | same | VERIFIED |
 | P6 | A mixed-payment return gave back store credit by ratio | Card gets only what the return took from it | same | VERIFIED |
@@ -75,7 +75,7 @@ board-game and kiosk admin screens, and signature details of each delivery platf
 | Kiosk Desktop | 41 unit tests and the window smoke pass. The integration set takes the whole screen, so it was not run: `cd apps/kiosk-desktop && npm run test:integration` | BLOCKED(takes over the display in use) |
 | Android Kiosk on an emulator (API 37) | 10 of 10 pass, the offline case with the network off; the emulator ran read-only | VERIFIED |
 | Mobile | 575 tests and typecheck pass; GraphQL types regenerated | VERIFIED |
-| CI on Linux | never ran on this branch: `gate.yml` starts on a pull request or a push to `main`/`develop` | BLOCKED(needs a pull request) |
+| CI on Linux | never ran on this branch. Corrected 2026-12-24: no pull request is needed, `gate.yml` can be started by hand (Actions → Gate → Run workflow → this branch) | BLOCKED(the owner starts it) |
 | `freemium-restored`, migration rehearsal | need a restored copy of a real database: `BMS_RESTORED_REHEARSAL=1 node scripts/run-contract-tests.mjs db freemium-restored`, then every file from the first missing number with `psql -1` | BLOCKED(no copy of a real database) |
 
 ## For the owner to decide

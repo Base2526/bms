@@ -408,6 +408,11 @@ Staff-operated booking is available on the browser and native POS. Public reques
 the separate contract below. A deposit must not be represented as a Product SKU or mixed into
 play-time billing.
 
+Opening, moving, merging or detaching a party onto a table whose booking may overlap is refused with `RESERVATION_CONFLICT`. Staff may
+confirm and send it again with `allowReservationConflict`; the audit log records who confirmed. The check uses the same overlap rule as
+a new booking, a fixed-time visit that ends before the booking needs no confirmation, and the party that booked is never stopped by
+its own booking.
+
 ### Public reservation requests and reminders (`10.1`)
 
 Public booking is an explicit branch opt-in layered onto the published directory. A customer submits
@@ -445,7 +450,9 @@ while a `RESERVATION_DEPOSIT` payment on the real POS order is an internal tende
 receipt. `bms_board_game_reservation_deposit_applications` prevents one deposit from being used twice.
 Tax and loyalty use the real gross sale; only the amount collected at settlement is reduced. A timely
 cancellation creates a refund-pending state, a late cancellation/no-show forfeits it, and any balance
-left after all billing groups settle can be partially refunded in the same payment ledger. The deposit
+left after all billing groups settle can be partially refunded in the same payment ledger. Cancelling a table whose party was already
+seated also makes the unused deposit refundable, once. A booking whose slip still waits for review is left to a person instead of
+being closed as a no-show. The deposit
 is never a Product SKU, never moves stock and never becomes a second board-game billing ledger.
 
 ## Dev/Test Fixtures
