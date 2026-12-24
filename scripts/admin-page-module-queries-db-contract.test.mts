@@ -67,7 +67,7 @@ test("no admin query mixes a module's field with data the shop may read", async 
         (refused ? refusedFields : allowedFields).push(field.name.value);
       }
       if (refusedFields.length && allowedFields.length) {
-        mixed.push(`${path.relative(web, file)} · ${refusedFields.join(",")} with ${allowedFields.join(",")}`);
+        mixed.push(`${path.relative(web, file).replaceAll(path.sep, "/")} · ${refusedFields.join(",")} with ${allowedFields.join(",")}`);
       }
     }
   }
