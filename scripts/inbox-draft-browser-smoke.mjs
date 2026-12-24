@@ -34,7 +34,7 @@ async function run(width, lang) {
     await context.addCookies([{ name: "ADMIN_COOKIE", value: "FAKE-inbox-fixture", url: origin },
       { name: "lang", value: lang, url: origin }]);
     const bodies = ["Fixture A one"];
-    let failDetail = false, loseAnswer = true;
+    let failDetail = false, loseAnswer = true, detailDelay = 150, detailRunning = 0;
     const sends = [];
     await context.route("**/api/**", async route => {
       const pathname = new URL(route.request().url()).pathname;
@@ -47,22 +47,26 @@ async function run(width, lang) {
       if (query.includes("bmsSendMessage")) {
         sends.push(variables);
         if (loseAnswer) { loseAnswer = false; return route.abort("connectionreset"); }
+        if (sends.length > 2) bodies.push(variables.body);
         return route.fulfill({ json: { data: { bmsSendMessage: { status: "SENT", delivered: true, needsReview: false, message: "FAKE sent" } } } });
       }
       if (query.includes("mutation")) {
         assert.ok(query.includes("bmsMarkConversationRead"), `unexpected mutation: ${query}`);
         return route.fulfill({ json: { data: { bmsMarkConversationRead: true } } });
       }
+      const saved = [...bodies]; // an answer holds what was saved when its request arrived
       if (query.includes("bmsConversation(id:")) {
         if (failDetail) return route.fulfill({ status: 500, json: { errors: [{ message: "Fixture detail failure" }] } });
-        await new Promise(resolve => setTimeout(resolve, 150)); // long enough for a loading state to show
+        detailRunning += 1;
+        await new Promise(resolve => setTimeout(resolve, detailDelay)); // long enough for a loading state to show
+        detailRunning -= 1;
       }
       return route.fulfill({ json: { data: {
         myBmsPermissions: ["inbox.view", "inbox.reply", "inbox.manage"], bmsIsPlatformAdmin: false,
         bmsActingTenant: null, bmsStoreProfile: null,
         bmsMe: { id: "FAKE-admin", role: "Administrator", is_available: true, gender: null, tenant: { slug: "fixture" } },
         bmsConversations: [chat("FAKE-a", "Fixture Alpha", bodies), chat("FAKE-b", "Fixture Beta", ["Fixture B one"])],
-        bmsConversation: variables.id === "FAKE-b" ? chat("FAKE-b", "Fixture Beta", ["Fixture B one"]) : chat("FAKE-a", "Fixture Alpha", bodies),
+        bmsConversation: variables.id === "FAKE-b" ? chat("FAKE-b", "Fixture Beta", ["Fixture B one"]) : chat("FAKE-a", "Fixture Alpha", saved),
         bmsAssignableStaff: [], bmsInboxUnreadCount: 0, bmsMyMentionsUnreadCount: 0,
       } } });
     });
@@ -131,6 +135,24 @@ async function run(width, lang) {
     await page.getByRole("button", { name: TEXT[lang].retry }).click();
     await page.getByText(TEXT[lang].failed).waitFor({ state: "detached" });
     assert.equal(await composer.inputValue(), "พิมพ์ต่อได้");
+
+    // A slow refresh is still on its way when a message is sent. Its older answer must neither stand in
+    // for the refresh after sending nor replace it later. (A phone shows no reload button beside a chat.)
+    if (width > 600) {
+      const idle = async () => { while (detailRunning) await page.waitForTimeout(20); await page.waitForTimeout(300); };
+      await idle();
+      detailDelay = 2500;
+      await reload.click();
+      while (!detailRunning) await page.waitForTimeout(20);
+      detailDelay = 50;
+      await composer.press("Enter");
+      await page.waitForFunction(() => document.querySelector("textarea")?.value === "");
+      assert.ok(detailRunning, "the older request had not answered when the message was saved");
+      const sent = page.locator(':text-is("พิมพ์ต่อได้"):not(.bms-inbox-conversation-scroll *)').first();
+      await sent.waitFor({ timeout: 10000 });
+      await idle();
+      assert.ok(await sent.isVisible(), "the older answer took the sent message away");
+    }
 
     await open("Fixture Beta");
     assert.equal(await composer.inputValue(), "ร่างถึง Beta");
