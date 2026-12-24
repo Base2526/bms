@@ -26,7 +26,7 @@ test("the server never builds, migrates, deletes images or touches other contain
   assert.equal(ups.length, 1);
   assert.match(ups[0], /^compose up -d --no-build --no-deps web ws /);
   assert.doesNotMatch(remote, /compose build|docker build|remove-orphans|docker (?:rmi|image rm)|prune|compose (?:down|restart|stop)|db\/migrations/);
-  assert.deepEqual(remote.match(/\brm -\S+ .*?(?=;|$)/gm), ['rm -f "$STATE"/*.dump.partial', 'rm -f "$archive"', 'rm -f "$STATE/prepared"']);
+  assert.deepEqual(remote.match(/\brm -\S+ .*?(?=;|$)/gm), ['rm -f "$STATE"/*.dump.partial', 'rm -f "$archive"', 'rm -f "$archive"', 'rm -f "$STATE/prepared"']);
 });
 
 test("the running images and a verified backup exist before the new images are loaded", () => {
@@ -45,10 +45,16 @@ test("the local half refuses to run inside the server checkout", () => {
 });
 
 test("nothing is sent before the checks pass, and the switch needs a typed yes", () => {
-  inOrder(local, "remote status", "READINESS_DONE", "MISSING=", "--migrations-done", '[ -z "$BLOCKED" ] || stop', "compose build", "scp ", "remote prepare", "confirm ", "remote switch");
+  inOrder(local, "remote status", "READINESS_DONE", "MISSING=", "--migrations-done", '[ -z "$BLOCKED" ] || stop', "compose build", 'upload "$ARCHIVE"', "remote prepare", "confirm ", "remote switch");
   assert.match(local, /\[ "\$answer" = yes \]/);
   // An archive that carried ":latest" would move the tag the live server starts from.
   assert.match(local, /docker save "myapp-web:\$SHORT" "myapp-ws:\$SHORT" \|/);
+});
+
+test("a dropped upload continues, and both halves name the archive by its checksum", () => {
+  assert.match(local, /sftp .*<<<"reput \$1 \$2"/);
+  assert.ok(local.includes('"bms-$SHORT-${ARCHIVE_SHA:0:12}.tar.gz"'));
+  assert.ok(remote.includes('"$HOME/bms-$SHORT-${ARCHIVE_SHA:0:12}.tar.gz"'));
 });
 
 test("documentation does not send an operator back to building on the server", () => {
