@@ -315,14 +315,22 @@ async function finishCommand(command: ClaimedCommand, result: AdapterResult<{ st
   }
 }
 
-export async function runDeliveryCommandBatch(limit = 25) {
+/**
+ * Claims one command at a time. A batch claimed together shared one 60-second lease while the provider was
+ * called one after another, so the last ones expired and a second worker sent them again.
+ */
+export async function runDeliveryCommandBatch(limit = 25, budgetMs = 45_000) {
   const bounded = Math.min(Math.max(Math.trunc(limit), 1), 100);
-  const claimed = await query<ClaimedCommand>(
-    `SELECT * FROM public.bms_claim_delivery_commands($1, $2)`,
-    [bounded, 60_000],
-  );
-  const summary = { claimed: claimed.rows.length, succeeded: 0, retried: 0, failed: 0, manualActionRequired: 0 };
-  for (const command of claimed.rows) {
+  const deadline = Date.now() + budgetMs;
+  const summary = { claimed: 0, succeeded: 0, retried: 0, failed: 0, manualActionRequired: 0, errors: 0 };
+  while (summary.claimed < bounded && Date.now() < deadline) {
+    const claimed = await query<ClaimedCommand>(
+      `SELECT * FROM public.bms_claim_delivery_commands($1, $2)`,
+      [1, 60_000],
+    );
+    const command = claimed.rows[0];
+    if (!command) break;
+    summary.claimed += 1;
     let result: AdapterResult<{ status: string }>;
     try {
       result = await executeCommand(command);
@@ -334,11 +342,17 @@ export async function runDeliveryCommandBatch(limit = 25) {
         detail: "Delivery command failed",
       };
     }
-    const outcome = await finishCommand(command, result);
-    if (outcome === "SUCCEEDED") summary.succeeded += 1;
-    else if (outcome === "RETRY") summary.retried += 1;
-    else if (outcome === "MANUAL_ACTION_REQUIRED") summary.manualActionRequired += 1;
-    else summary.failed += 1;
+    try {
+      const outcome = await finishCommand(command, result);
+      if (outcome === "SUCCEEDED") summary.succeeded += 1;
+      else if (outcome === "RETRY") summary.retried += 1;
+      else if (outcome === "MANUAL_ACTION_REQUIRED") summary.manualActionRequired += 1;
+      else summary.failed += 1;
+    } catch (error) {
+      // The lease returns this command to the queue; the shops behind it must not wait for that.
+      summary.errors += 1;
+      console.error("[delivery-commands] finish failed", command.id, error instanceof Error ? error.message : error);
+    }
   }
   return summary;
 }

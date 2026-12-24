@@ -123,13 +123,13 @@ export async function getAnswerEvidence(tenantId: string, messageId: string) {
 export async function purgeAnswerEvidence(afterTenant: string | null = null) {
   const tenants = await query<{ id: string }>(`SELECT id FROM bms_tenants
     WHERE ($1::uuid IS NULL OR id > $1::uuid) ORDER BY id LIMIT 50`, [afterTenant]);
-  let expired = 0, deleted = 0, batches = 0;
+  let expired = 0, deleted = 0, batches = 0, failed = 0;
   for (const tenant of tenants.rows) {
     // Schedulers refuse a repeated cursor, so a busy shop is drained here and the cursor only moves forward.
     // Whatever a very large backlog leaves after 20 batches goes on the next daily run.
     for (let batch = 0; batch < 20; batch++) {
       const client = await getClient();
-      let found = 0;
+      let found = 0, removedHere = 0, expiredHere = 0;
       try {
         await beginTenantTx(client, tenant.id);
         await client.query("SET LOCAL statement_timeout = '5000ms'");
@@ -142,15 +142,21 @@ export async function purgeAnswerEvidence(afterTenant: string | null = null) {
           await client.query(`DELETE FROM bms_ai_tool_evidence WHERE tenant_id=$1 AND turn_id=ANY($2::uuid[])`, [tenant.id,ids]);
           const removed = await client.query(`DELETE FROM bms_ai_turn_evidence WHERE tenant_id=$1 AND id=ANY($2::uuid[]) AND expires_at <= now()`, [tenant.id,ids]);
           const changed = await client.query(`UPDATE bms_ai_turn_evidence SET status='EXPIRED' WHERE tenant_id=$1 AND id=ANY($2::uuid[])`, [tenant.id,ids]);
-          deleted += removed.rowCount ?? 0; expired += changed.rowCount ?? 0;
+          removedHere = removed.rowCount ?? 0; expiredHere = changed.rowCount ?? 0;
         }
         await client.query("COMMIT");
-      } catch (error) { await client.query("ROLLBACK"); throw error; }
-      finally { client.release(); }
+        deleted += removedHere; expired += expiredHere;
+      } catch (error) {
+        await client.query("ROLLBACK").catch(() => {});
+        // One shop's failure must not keep the expired evidence of every shop after it.
+        failed++; batches++;
+        console.error("[ai-answer-evidence] purge failed", tenant.id, error instanceof Error ? error.message : error);
+        break;
+      } finally { client.release(); }
       batches++;
       if (found < 500) break;
     }
-    if (batches >= 70) return { expired, deleted, nextTenant: tenant.id };
+    if (batches >= 70) return { expired, deleted, failed, nextTenant: tenant.id };
   }
-  return { expired, deleted, nextTenant: tenants.rows.length === 50 ? tenants.rows[49].id : null };
+  return { expired, deleted, failed, nextTenant: tenants.rows.length === 50 ? tenants.rows[49].id : null };
 }

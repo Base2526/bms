@@ -64,6 +64,8 @@ export type DeliveryEventBatchResult = {
   actionRequired: number;
   retried: number;
   deadLettered: number;
+  /** Left to the lease: the result could not be stored. */
+  errors: number;
 };
 
 function configOf(context: IntegrationContext): DeliveryAdapterConfig {
@@ -778,25 +780,36 @@ export async function processClaimedDeliveryEvent(event: ClaimedEvent) {
   }
 }
 
-export async function runDeliveryEventBatch(limit = 25): Promise<DeliveryEventBatchResult> {
+/** One claim at a time, for the reason given at runDeliveryCommandBatch. */
+export async function runDeliveryEventBatch(limit = 25, budgetMs = 45_000): Promise<DeliveryEventBatchResult> {
   const bounded = Math.min(Math.max(Math.trunc(limit), 1), 100);
-  const claimed = await query<ClaimedEvent>(
-    `SELECT * FROM public.bms_claim_delivery_events($1, $2)`,
-    [bounded, 60_000],
-  );
+  const deadline = Date.now() + budgetMs;
   const result: DeliveryEventBatchResult = {
-    claimed: claimed.rows.length,
+    claimed: 0,
     processed: 0,
     actionRequired: 0,
     retried: 0,
     deadLettered: 0,
+    errors: 0,
   };
-  for (const event of claimed.rows) {
-    const outcome = await processClaimedDeliveryEvent(event);
-    if (outcome === "PROCESSED" || outcome === "IGNORED_OLD") result.processed += 1;
-    else if (outcome === "ACTION_REQUIRED") result.actionRequired += 1;
-    else if (outcome === "RETRY") result.retried += 1;
-    else result.deadLettered += 1;
+  while (result.claimed < bounded && Date.now() < deadline) {
+    const claimed = await query<ClaimedEvent>(
+      `SELECT * FROM public.bms_claim_delivery_events($1, $2)`,
+      [1, 60_000],
+    );
+    const event = claimed.rows[0];
+    if (!event) break;
+    result.claimed += 1;
+    try {
+      const outcome = await processClaimedDeliveryEvent(event);
+      if (outcome === "PROCESSED" || outcome === "IGNORED_OLD") result.processed += 1;
+      else if (outcome === "ACTION_REQUIRED") result.actionRequired += 1;
+      else if (outcome === "RETRY") result.retried += 1;
+      else result.deadLettered += 1;
+    } catch (error) {
+      result.errors += 1;
+      console.error("[delivery-events] event failed", event.id, error instanceof Error ? error.message : error);
+    }
   }
   return result;
 }

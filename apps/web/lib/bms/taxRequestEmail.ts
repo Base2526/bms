@@ -142,13 +142,23 @@ export async function processTaxRequestEmail(tenantId: string, emailId?: string,
 }
 
 export async function runTaxRequestEmailQueue() {
-  if (!taxRequestConfiguration().enabled) return { processed: 0 };
-  const tenants = await query<{ id: string }>(`SELECT id FROM bms_tenants ORDER BY id`);
-  let processed = 0;
+  if (!taxRequestConfiguration().enabled) return { processed: 0, failed: 0 };
+  // Only shops with work, longest wait first: in id order the 20 seconds always went to the same shops.
+  const tenants = await query<{ tenant_id: string }>(
+    `SELECT tenant_id FROM bms_tax_request_emails
+      WHERE status='PENDING' OR (status='SENDING' AND started_at < now()-interval '5 minutes')
+      GROUP BY tenant_id ORDER BY MIN(created_at), tenant_id`);
+  let processed = 0, failed = 0;
   const deadline = Date.now() + 20_000;
-  for (const tenant of tenants.rows) {
+  for (const { tenant_id } of tenants.rows) {
     if (Date.now() > deadline) break;
-    if (await processTaxRequestEmail(tenant.id)) processed++;
+    try {
+      if (await processTaxRequestEmail(tenant_id)) processed++;
+    } catch (error) {
+      // One shop's failure must not hold back the invoices of the shops after it.
+      failed++;
+      console.error("[tax-request-email] shop failed", tenant_id, error instanceof Error ? error.message : error);
+    }
   }
-  return { processed };
+  return { processed, failed };
 }
