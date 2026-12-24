@@ -6,6 +6,7 @@ import { runPipeline } from "@/lib/bms/pipeline";
 import { getDemoShopDefinition, getDemoTenantContext } from "@/lib/bms/demoShops";
 import { rateLimit } from "@/lib/bms/rateLimit";
 import { withRouteErrorLog } from "@/lib/log/routeError";
+import { readSmallJson } from "@/lib/bms/webhookBody";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -28,12 +29,8 @@ async function handlePOST(req: NextRequest) {
       { status: 429, headers: { "retry-after": String(rl.retryAfter) } }
     );
   }
-  const body = (await req.json().catch(() => ({}))) as {
-    demoShopKey?: unknown;
-    message?: unknown;
-    sessionId?: unknown;
-    customerRef?: unknown;
-  };
+  const body = await readSmallJson(req);
+  if (!body) return NextResponse.json({ error: "ข้อมูลที่ส่งมามีขนาดใหญ่เกินไป" }, { status: 413 });
   const demoShop = getDemoShopDefinition(typeof body.demoShopKey === "string" ? body.demoShopKey : null);
   const message = typeof body.message === "string" ? body.message.trim() : "";
   if (!message) {

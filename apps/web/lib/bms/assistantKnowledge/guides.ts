@@ -693,6 +693,16 @@ export const SYSTEM_GUIDES: readonly SystemGuide[] = [
     steps: lists(["ค้นหาออร์เดอร์", "ตรวจสถานะและข้อมูลลูกค้า", "ทำขั้นตอนถัดไปตามสถานะ", "ตรวจ audit เมื่อผลไม่ตรงคาด"], ["Find the order.", "Review status and customer completeness.", "Perform the allowed next step.", "Review audit history when unexpected."]),
     warnings: lists(["ออร์เดอร์ช่องทางแชทต้องมีที่อยู่ก่อนจัดส่ง", "ยกเลิกและคืนสินค้าเป็นคนละ workflow"], ["Chat-channel orders need an address before shipping.", "Cancel and return are separate workflows."]), relatedCapabilityIds: ["orders.lifecycle"],
   },
+  {
+    id: "orders.unsent-status-emails", module: "orders", pageId: "orders", route: "/admin/orders",
+    title: both("อีเมลสถานะออร์เดอร์ที่ส่งไม่ถึงลูกค้า", "Order status emails that did not reach the customer"),
+    summary: both("กล่องเตือนบนหน้าออร์เดอร์บอกว่าอีเมลฉบับใดส่งไม่สำเร็จ ไม่ทราบผล หรือค้างคิว และให้ส่งซ้ำได้", "The warning box on the orders page lists status emails that failed, have an unknown result, or are stuck in the queue, and lets you send them again."),
+    aliases: aliases(["ลูกค้าไม่ได้รับอีเมลสถานะ", "อีเมลออร์เดอร์ส่งไม่สำเร็จ", "ส่งอีเมลสถานะออร์เดอร์ซ้ำ", "อีเมลแจ้งจัดส่งไม่ถึงลูกค้า"], ["customer did not get the order email", "order status email failed", "resend order status email", "order email stuck in the queue"]),
+    requiredPermissions: ["order.view"],
+    prerequisites: lists(["ลูกค้าต้องมีอีเมลในระบบ ลูกค้าที่ไม่มีอีเมลจะไม่มีรายการ", "การส่งซ้ำต้องมีสิทธิ์ order.cancel"], ["The customer has an email address; nothing is listed for customers without one.", "Sending again needs the order.cancel permission."]),
+    steps: lists(["เปิดหน้าออร์เดอร์แล้วดูกล่องเตือนสีเหลือง", "อ่านผล: ส่งไม่สำเร็จ ไม่ทราบว่าลูกค้าได้รับหรือไม่ หรือค้างอยู่ในคิว", "ถ้าไม่ทราบผล ให้ถามลูกค้าก่อน", "กดส่งอีเมลซ้ำแล้วยืนยัน ถ้าไม่สำเร็จรายการจะกลับมาแสดงอีก"], ["Open the orders page and read the yellow warning box.", "Read the result: not sent, unknown, or still waiting in the queue.", "If the result is unknown, ask the customer first.", "Choose Send again and confirm. If it fails, the row comes back."]),
+    warnings: lists(["เมื่อไม่ทราบผล ลูกค้าอาจได้อีเมลซ้ำอีกฉบับ", "เกิน 24 ชั่วโมงหรือมีสถานะใหม่กว่าแล้วส่งซ้ำไม่ได้ ให้ติดต่อลูกค้าโดยตรง", "ส่งแล้วหมายถึงผู้ให้บริการรับไว้ ไม่ได้ยืนยันว่าถึงกล่องจดหมาย"], ["When the result is unknown, the customer may get a second copy.", "After 24 hours, or once the order has a newer status, it cannot be sent again; contact the customer directly.", "Sent means the mail provider accepted it, not that it reached the mailbox."]), relatedCapabilityIds: ["orders.lifecycle"],
+  },
   menuGuide({
     id: "orders.project-quotation", module: "orders", route: "/admin/quotations",
     title: ["ใบเสนอราคาโครงการ", "Project quotations"],

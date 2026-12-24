@@ -19,18 +19,21 @@ for (const [route, service, permission] of [
 ] as const) {
   test(`${route} REST checks branch and forwards the authenticated actor`, async () => {
     const calls: unknown[][] = [];
-    let allowed = false, authenticated = true;
+    let allowed = false, authenticated = true, refusal: Error | null = null;
+    class Refused extends Error {}
     const mocks: Record<string, unknown> = {
       "next/server": { NextResponse: { json: (body: unknown, options?: { status?: number }) =>
         ({ body, status: options?.status ?? 200 }) } },
       "@/lib/bms/orders": {
         canAccessOrderBranch: async (...args: unknown[]) => { calls.push(["branch", ...args]); return allowed; },
-        [service]: async (...args: unknown[]) => { calls.push(["service", ...args]); return true; },
+        [service]: async (...args: unknown[]) => { calls.push(["service", ...args]); if (refusal) throw refusal; return true; },
+        OrderCancelRefusedError: Refused,
       },
       "@/lib/bms/adminRouteAuth": { authorizeAdminRoute: async (requested: string) => {
         assert.equal(requested, permission);
         return authenticated ? { ok: true, tenantId: "tenant-a", adminId: "actor-a" } : { ok: false, status: 403 };
       } },
+      "@/lib/bms/restaurantPosErrors": { RestaurantCheckError: class extends Error {} },
       "@/lib/log/routeError": { withRouteErrorLog: (_name: string, handler: unknown) => handler },
     };
     const source = readFileSync(path.join(root, `apps/web/app/api/bms/order/[id]/${route}/route.ts`), "utf8");
@@ -71,6 +74,13 @@ for (const [route, service, permission] of [
     assert.equal((await post(request(), { params: { id: "order-a" } })).status, 200);
     assert.deepEqual(calls, [["branch", "tenant-a", "order-a", "actor-a"],
       ["service", "tenant-a", "order-a", "actor-a", ...(route === "retail-pickup-handover" ? ["ORDER_CODE"] : [])]]);
+    if (route === "cancel") {
+      refusal = new Refused("deposit held");
+      const answer = await post(request(), { params: { id: "order-a" } });
+      assert.deepEqual([answer.status, answer.body.error], [409, "deposit held"]);
+      refusal = new Error("SELECT secret");
+      await assert.rejects(post(request(), { params: { id: "order-a" } }), /SELECT secret/, "an unknown failure stays with the route logger");
+    }
   });
 }
 

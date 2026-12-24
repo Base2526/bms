@@ -1554,6 +1554,8 @@ export const typeDefs = /* GraphQL */ `
     bmsOrderLocations: [BmsLocation!]!
     bmsOrder(id: ID!): BmsOrder
     bmsOrderJourney(orderId: ID!): BmsOrderJourney
+    "Order status emails that will not be sent again by themselves (last 7 days, newest message per order)"
+    bmsHeldOrderEmails(limit: Int = 20): [BmsHeldOrderEmail!]!
     bmsGenerateInvoice(orderId: ID!): BmsBusinessDoc   # ใบแจ้งหนี้จากออร์เดอร์จริง (คำนวณสด ไม่ persist)
 
     # ===== BMS products & inventory (admin) =====
@@ -1916,6 +1918,16 @@ export const typeDefs = /* GraphQL */ `
     at: String!
     text: String!
     actorName: String
+  }
+  type BmsHeldOrderEmail {
+    id: ID!
+    orderId: ID!
+    statusKey: String!      # paid | packing | ready | shipped | completed | cancelled | returned
+    status: String!         # FAILED = not accepted, UNKNOWN = may already have been delivered
+    errorCode: String
+    attempts: Int!
+    createdAt: String!
+    canResend: Boolean!     # false = too old to be news
   }
   type BmsOrderJourney {
     orderId: ID!
@@ -5956,6 +5968,8 @@ export const typeDefs = /* GraphQL */ `
     bmsHandoverRetailPickup(id: ID!, confirmed: Boolean!, proofMethod: String!): Boolean! # verified order reference at handover
     bmsCompleteOrder(id: ID!): Boolean!   # SHIPPED → COMPLETED
     bmsCancelOrder(id: ID!, confirmed: Boolean!): Boolean!     # (PENDING/PAID/PACKING) → CANCELLED (คืน reserved)
+    "Sends a held status email again; the customer may get it twice. Returns QUEUED, NOT_HELD, EXPIRED or SUPERSEDED"
+    bmsResendOrderStatusEmail(orderId: ID!, emailId: ID!, expectedAttempts: Int!, confirmed: Boolean!): String!
     bmsReturnOrder(id: ID!, confirmed: Boolean!): Boolean!     # (SHIPPED/COMPLETED) → RETURNED (คืนสต็อก)
     bmsIssueCustomerReturnToken(orderId: ID!, conversationId: ID!, evidenceMessageId: ID!): JSON!
     bmsRevokeCustomerReturnTokens(orderId: ID!, confirmed: Boolean!): JSON!

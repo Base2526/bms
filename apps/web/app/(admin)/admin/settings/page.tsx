@@ -11,12 +11,21 @@ import EmergencyFacilitiesCard from "./EmergencyFacilitiesCard";
 import ReportSubscriptionCard from "./ReportSubscriptionCard";
 import { useI18n } from "@/lib/i18nContext";
 import GuideLinks from "@/components/learning/GuideLinks";
+import { useBusinessModules } from "@/app/hooks/useBusinessModules";
 
 const { Text, Paragraph, Title } = Typography;
 
 const Q = gql`
   query {
     bmsMyTenant { id name slug }
+    bmsAiConfig { has_key api_key_masked model provider }
+    bmsAiUsage { billingMode count limit remaining unlimited planCode planName }
+  }
+`;
+// Customer module only. Kept apart: a shop without it is refused these fields, and in one query that
+// refusal would take the store, AI and report settings down too.
+const Q_CHANNELS = gql`
+  query SettingsChannels {
     bmsChannels {
       channel active has_token has_secret has_verify_token external_account_id
       access_token_masked channel_secret_masked webhook_verify_token_masked
@@ -26,8 +35,6 @@ const Q = gql`
       last_error_at last_inbound_event_at last_outbound_success_at last_checked_at
     }
     bmsMessengerProfile { greeting starterPayloads status publishedAt lastError }
-    bmsAiConfig { has_key api_key_masked model provider }
-    bmsAiUsage { billingMode count limit remaining unlimited planCode planName }
   }
 `;
 const M = gql`
@@ -138,6 +145,12 @@ export default function Page() {
   const HEALTH_META = useHealthMeta(t);
   const searchParams = useSearchParams()!;
   const { data, loading, error, refetch } = useQuery(Q, { fetchPolicy: "cache-and-network" });
+  const { loading: modulesLoading, allows } = useBusinessModules();
+  const showChannels = allows("CRM");
+  const showReports = allows("POS", "ORDERS"); // the scheduled digest is a sales report
+  const { data: channelData, error: channelError, refetch: refetchChannels } = useQuery(Q_CHANNELS, {
+    fetchPolicy: "cache-and-network", skip: modulesLoading || !showChannels,
+  });
   const [origin, setOrigin] = useState("");
   useEffect(() => { setOrigin(window.location.origin); }, []);
   const focus = searchParams.get("focus");
@@ -169,8 +182,8 @@ export default function Page() {
   if (error) return <Alert closable type="error" message={t("admin_settings.load_error")} description={error.message} showIcon />;
 
   const tenant = data?.bmsMyTenant;
-  const channels: any[] = data?.bmsChannels || [];
-  const health: any[] = data?.bmsChannelHealth || [];
+  const channels: any[] = channelData?.bmsChannels || [];
+  const health: any[] = channelData?.bmsChannelHealth || [];
   const cfgOf = (k: string) => channels.find((c) => c.channel === k);
   const healthOf = (k: string) => health.find((h) => h.channel === k);
 
@@ -192,7 +205,7 @@ export default function Page() {
               {t("admin_settings.open_my_shop")}
             </Button>
           )}
-          <Button icon={<ReloadOutlined />} onClick={() => refetch()} loading={loading}>{t("admin_settings.refresh")}</Button>
+          <Button icon={<ReloadOutlined />} onClick={() => { void refetch(); if (showChannels) void refetchChannels(); }} loading={loading}>{t("admin_settings.refresh")}</Button>
         </Space>
       </Space>
 
@@ -204,7 +217,7 @@ export default function Page() {
       )}
 
       <Tabs
-        activeKey={activeTab}
+        activeKey={(activeTab === "channels" && !showChannels) || (activeTab === "reports" && !showReports) ? "store" : activeTab}
         onChange={setActiveTab}
         items={[
           {
@@ -212,7 +225,7 @@ export default function Page() {
             label: <span><ShopOutlined /> {t("admin_settings.tab_store")}</span>,
             children: <Space direction="vertical" size="large" style={{ width: "100%" }}><StoreProfileCard /><EmergencyFacilitiesCard /></Space>,
           },
-          {
+          ...(showChannels ? [{
             key: "channels",
             label: (
               <span>
@@ -222,7 +235,9 @@ export default function Page() {
                 )}
               </span>
             ),
-            children: (
+            children: channelError && !channelData ? (
+              <Alert closable type="error" message={t("admin_settings.load_error")} description={channelError.message} showIcon />
+            ) : (
               <div>
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(380px, 100%), 1fr))", gap: 16, marginBottom: 16, alignItems: "stretch" }}>
                   <Card size="small" title={t("admin_settings.steps_card_title")}>
@@ -289,8 +304,8 @@ export default function Page() {
                           tenantId={tenant?.id}
                           origin={origin}
                           focused={focused}
-                          messengerProfile={ch.key === "facebook" ? data?.bmsMessengerProfile : null}
-                          onSaved={refetch}
+                          messengerProfile={ch.key === "facebook" ? channelData?.bmsMessengerProfile : null}
+                          onSaved={refetchChannels}
                         />
                       ),
                     };
@@ -307,17 +322,17 @@ export default function Page() {
                 </div>
               </div>
             ),
-          },
+          }] : []),
           {
             key: "ai",
             label: <span><RobotOutlined /> {t("admin_settings.tab_ai")}</span>,
             children: <AiCard aiConfig={data?.bmsAiConfig} aiUsage={data?.bmsAiUsage} onSaved={refetch} />,
           },
-          {
+          ...(showReports ? [{
             key: "reports",
             label: <span><FileTextOutlined /> {t("admin_settings.tab_reports")}</span>,
             children: <ReportSubscriptionCard />,
-          },
+          }] : []),
         ]}
       />
     </div>

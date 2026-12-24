@@ -177,6 +177,7 @@ const OPS_TELEMETRY = [
   "bms_channel_health_log", "bms_channel_inbound_jobs", "bms_failure_incidents",
   "bms_fake_eval_cases", "bms_fake_eval_results", "bms_fake_eval_runs", "bms_job_runs",
   "bms_mail_log", "bms_onboarding_seed_runs", "bms_support_bundles",
+  "bms_order_status_emails", // Delivery outbox; the order itself publishes, and no screen lists these rows.
   "bms_ai_credit_ledger", "bms_ai_quality_reviews", "bms_ai_synonym_candidates",
   "bms_generated_reports", "bms_realtime_outbox", "bms_retention_cases",
   "bms_followup_history", "bms_followup_jobs", "bms_etax_submissions",

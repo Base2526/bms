@@ -2,11 +2,13 @@ import { NextRequest, NextResponse } from 'next/server';
 import { authenticateRestaurantMutation } from '../routeAuth';
 import { listRestaurantRequests, reviewRestaurantRequest } from '@/lib/bms/restaurantRequests';
 import { withRouteErrorLog } from '@/lib/log/routeError';
+import { readSmallJson } from '@/lib/bms/webhookBody';
 
 export const dynamic = 'force-dynamic';
 // This queue includes callback numbers, so even reads require a cashier PIN.
 async function handlePOST(req: NextRequest) {
-  const body = await req.json().catch(() => ({}));
+  const body = await readSmallJson(req) as Record<string, any> | null;
+  if (!body) return NextResponse.json({ error: "ข้อมูลที่ส่งมามีขนาดใหญ่เกินไป" }, { status: 413 });
   const auth = await authenticateRestaurantMutation(req,body,'pos.sell');
   if (!auth.ok) return NextResponse.json({error:auth.error},{status:auth.status});
   try {

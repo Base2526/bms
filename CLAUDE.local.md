@@ -23,7 +23,7 @@
   `node_modules` ค้าง Next 14 ทำ gate ล้มที่ typecheck) · ฐาน `bms_recheck_1123` (:5433, readiness ครบ) ใช้ clone เป็นฐานทดสอบได้ ·
   DB suite หลายไฟล์บังคับชื่อฐาน (`bms_realtime_test`, `bms_requisition_test`, `bms_operations_test`, `bms_freemium_test`,
   `bms_restaurant_readiness_test` :5547) และ flag `BMS_{AUDIT,INBOX,TEAM}_DISPOSABLE_DB=1` · dev server ต้อง `next dev --webpack`
-- **migration ล่าสุด = `10.180`** (ยกเลิกอัตราค่าจ้างที่ใส่ผิด) · `10.179` = สิทธิ์โมดูลแบบร้านเลือกเปิด + โปรไฟล์สาขาเดียวของ Retail Local ใหม่ · `10.178` = ต้นทุนบุฟเฟต์ · `10.177` = เริ่มจากสต็อกก่อน · `10.176` = RLS เติมสต็อก/โอน/นับ ย้ายเลขจาก `10.170` ที่ซ้ำ เนื้อ SQL เดิม · **เลขว่างถัดไป `10.181`** — ตรวจด้วยคำสั่งใน
+- **migration ล่าสุด = `10.183`** (มัดจำผูกกับกะที่รับเงิน; บน branch `claude/recheck-followup-20261223`) · `10.182` = index ของอีเมลที่ค้าง · `10.181` = คิวอีเมลสถานะออร์เดอร์ · `10.180` = ยกเลิกอัตราค่าจ้างที่ใส่ผิด · `10.179` = สิทธิ์โมดูลแบบร้านเลือกเปิด + โปรไฟล์สาขาเดียวของ Retail Local ใหม่ · `10.178` = ต้นทุนบุฟเฟต์ · `10.177` = เริ่มจากสต็อกก่อน · `10.176` = RLS เติมสต็อก/โอน/นับ ย้ายเลขจาก `10.170` ที่ซ้ำ เนื้อ SQL เดิม · **เลขว่างถัดไป `10.184`** — ตรวจด้วยคำสั่งใน
   กับดักข้อ 4 ก่อนตั้งเสมอ ·
   `10.122`/`10.123` โรงงานคงเดิม; audit ที่ชนเลขย้ายเป็น `10.131`/`10.132` และมีวิธีจัดการ
   ledger เก่าใน [audit traceability](docs/architecture/audit-traceability.md#verification-and-rollout) ·
@@ -79,8 +79,8 @@ node scripts/run-contract-tests.mjs pure <name-filter>   # ไฟล์เดี
 node scripts/run-contract-tests.mjs db <name-filter>     # ต้องมี POSTGRES_HOST/POSTGRES_DB ของเครื่องท้องถิ่น
 ```
 
-- นับ 2026-12-23: **677 ไฟล์ที่ตัวรันหยิบ** = pure **519** (480 ชั้นบนของ `scripts/` รวม
-  `retail-local-migration-checksum.test.mjs` + 37 ใน `ai-eval/` + 2 ใน `infra/`) + DB **158**
+- นับ 2026-12-23: **688 ไฟล์ที่ตัวรันหยิบ** = pure **522** (483 ชั้นบนของ `scripts/` รวม
+  `retail-local-migration-checksum.test.mjs` + 37 ใน `ai-eval/` + 2 ใน `infra/`) + DB **166**
   (`-db-contract` ทั้งหมดอยู่ชั้นบนของ `scripts/`) · นับใหม่ด้วย
   `node scripts/run-contract-tests.mjs pure --list` (และ `db --list`) — พิมพ์รายชื่อเป็น JSON
 - ผลรันจะถูกเขียนลง `.test-output/<mode>.tap` + `.test-output/<mode>.run.txt` — **ไฟล์ `.run.txt`
@@ -165,8 +165,8 @@ node scripts/run-contract-tests.mjs db <name-filter>     # ต้องมี PO
 - **ของที่ยังไม่พร้อม production** = รายการ 🧪 ใน [CLAUDE.md § Current status](CLAUDE.md) (ไม่คัดลอกมาซ้ำที่นี่)
 - **ราคา Retail Local ยังเป็นข้อเสนอ** (`retailLocalPricing.approved = false`) — หน้า `/retail-local` แสดง
   "รอเจ้าของอนุมัติ" · ห้ามอ้างเป็นราคาขายจริงก่อนเจ้าของอนุมัติ
-- **release feature manifest = baseline ที่ยังไม่ครบ** (`scope: baseline-in-progress`, registry เพิ่มเติม 56 รายการ, รวม 112) —
-  ยังไม่ได้ reconcile กับทุกแถวของ `docs/feature-inventory.md` ([release-feature-control.md](docs/release-feature-control.md))
+- **release feature manifest จับคู่กับ `docs/feature-inventory.md` ครบทุกแถวแล้ว** (`scope: reconciled`, รวม 202 ฟีเจอร์) — เพิ่มฟีเจอร์ใหม่ต้องเพิ่ม
+  ทั้งใน registry และแถวในเอกสารพร้อม ID ไม่งั้น gate ล้ม · หลักฐาน pilot/production ยังว่างทุกตัว ([release-feature-control.md](docs/release-feature-control.md))
 - **`schema-readiness` ตรวจ `10.99`, `10.103`, `10.104`, `10.108`, `10.109` แล้ว (เพิ่ม 2026-11-09)** —
   Action Center/ข่าวกรองการสั่งซื้อ, สร้าง/รับ PO, ช่องทางแชททุกช่อง (`getChannel()`), คิวข้อความ Meta และ
   การอัปโหลด/อ่านไฟล์ใช้คอลัมน์/ตารางของไฟล์เหล่านี้ทุกครั้ง · ตั้งใจ **ไม่ใส่** `10.100` (FK), `10.101` (ข้อมูล),
@@ -179,7 +179,7 @@ node scripts/run-contract-tests.mjs db <name-filter>     # ต้องมี PO
   รหัสผ่านไปทาง GraphQL `loginAdmin` ซึ่งมี `enforceAuthRateLimit` อยู่แล้ว
 - **CI รันเทส DB ทุก PR แล้ว (#501) แต่บนร้านสมมุติ** — ไม่พิสูจน์ว่า migration ผ่านกับข้อมูลเก่า; `freemium-restored` ยังต้องใช้ฐาน restore จริง
 - **cron ผ่าน GitHub Actions** (`.github/workflows/bms-cron.yml`) ต้องตั้ง variable `BMS_CRON_RUNNER=github` และ secret `BMS_APP_BASE_URL` +
-  `BMS_CRON_SECRET` (26 งาน) — ไม่มีบันทึกในรีโปว่าตั้งแล้ว ดูว่ายิงจริงไหมที่ `/admin/operations-schedule`
+  `BMS_CRON_SECRET` (27 งาน) — ไม่มีบันทึกในรีโปว่าตั้งแล้ว ดูว่ายิงจริงไหมที่ `/admin/operations-schedule`
   (ทางเลือก: Docker scheduler ที่ [docs/architecture/scheduler.md](docs/architecture/scheduler.md))
 
 ## ก่อน production (สรุป)
@@ -212,6 +212,9 @@ node scripts/run-contract-tests.mjs db <name-filter>     # ต้องมี PO
   → `10.178` (ต้นทุนบุฟเฟต์; เพิ่มตารางและให้สิทธิ์ `buffet.*` กับ Manager ทุกร้าน · อยู่ใน readiness — ไม่มีตาราง = `/admin/buffet` และขายบุฟเฟต์ที่ POS ล้ม ขายปกติไม่กระทบ)
   → `10.179` (สิทธิ์โมดูล; เพิ่มสองตาราง ไม่เปิดให้ร้านใดเอง อยู่ใน readiness — ไม่มีตาราง = ร้านเดิมทำงานเหมือนเดิม แต่ติดตั้ง Retail Local ใหม่ไม่สำเร็จ)
   → `10.180` (ยกเลิกอัตราค่าจ้าง; เพิ่มคอลัมน์ อยู่ใน readiness — `/admin/payroll` อ่านทุกครั้ง ต้อง apply ก่อน deploy)
+  → `10.181` (คิวอีเมลสถานะออร์เดอร์; เพิ่มตารางอย่างเดียว อยู่ใน readiness — ไม่มีตาราง = ออร์เดอร์ทำงานปกติแต่ลูกค้าไม่ได้อีเมลสถานะ)
+  → `10.182` (index อย่างเดียว รันซ้ำได้ ไม่อยู่ใน readiness — ไม่มี = หน้าออร์เดอร์ช้าลงเมื่ออีเมลเยอะ)
+  → `10.183` (กะที่รับมัดจำ; เพิ่มคอลัมน์และเติมให้มัดจำที่ยังเปิดอยู่ อยู่ใน readiness — **ปิดกะ/รายงานกะ/รับมัดจำอ่านทุกครั้ง** ต้อง apply ก่อน deploy)
 - **`10.107` ผูกกับโค้ด `develop` แล้ว** — `stockTransfers.ts` อ่าน `bms_stock_transfer_item_lots` และ
   readiness ระบุว่าการโอนทุกหน้าล้มถ้าไม่มีตาราง → deploy `develop` = ตัดสินใจ rollout `10.107` ไปด้วย
   ต้องได้การยืนยันก่อน

@@ -231,7 +231,9 @@ test("queue routes are device-authenticated; mutations need cashier PIN and pos.
   assert.match(QUEUE_ROUTE, /authenticateRestaurantRead\(req\)/);
   assert.match(QUEUE_ROUTE, /authenticateRestaurantMutation\(req, body, "pos\.sell"\)/);
   assert.match(QUEUE_ROUTE, /auth\.device\.locationId/);
-  assert.match(QUEUE_ROUTE, /typeof parsed !== "object" \|\| Array\.isArray\(parsed\)/);
+  // readSmallJson turns an array or a bare value into {}, and too large a body into null.
+  assert.match(QUEUE_ROUTE, /const body = await readSmallJson\(req\);\s*if \(!body\) return NextResponse\.json\([^;]*status: 413/);
+  assert.doesNotMatch(QUEUE_ROUTE, /req\.json\(\)/);
   assert.match(QUEUE_ROUTE, /UUID\.test\(orderId\)/);
   assert.match(QUEUE_ROUTE, /UUID\.test\(entryId\)/);
   assert.doesNotMatch(QUEUE_ROUTE, /body\.(tenantId|locationId|deviceId)/);

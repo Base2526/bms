@@ -19,6 +19,7 @@ import { issuePickupQueueAfterSale } from "@/lib/bms/pickupQueue";
 import { confirmRestaurantKioskPaymentTotal } from "@/lib/bms/restaurantKioskPayment";
 import { withRouteErrorLog } from "@/lib/log/routeError";
 import { authenticateRestaurantMutation, authenticateRestaurantRead } from "../../routeAuth";
+import { readSmallJson } from "@/lib/bms/webhookBody";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -34,7 +35,8 @@ async function handleGET(req: NextRequest, { params }: RouteContext) {
 }
 
 async function handlePOST(req: NextRequest, { params }: RouteContext) {
-  const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+  const body = await readSmallJson(req);
+  if (!body) return NextResponse.json({ error: "ข้อมูลที่ส่งมามีขนาดใหญ่เกินไป" }, { status: 413 });
   const action = String(body.action ?? "").trim().toLowerCase();
   // คนที่รับออร์เดอร์อยู่แล้วเป็นผู้เริ่มยกเลิกบิลได้ ไม่ต้องรอ Manager มาเป็น operator
   // ของคำขอ แต่บิลที่ส่งครัว/จอง stock แล้วจะยังต้องมีคนที่สองซึ่งถือ pos.void อนุมัติด้านล่าง

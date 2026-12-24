@@ -8,7 +8,7 @@ import {
 } from "@/lib/bms/commission";
 import { allowedLocationIdsForUser, listLocationsForUser } from "@/lib/bms/locations";
 import { commandStaffStockTransfer } from "@/lib/bms/staffStockTransfers";
-import { myPermissions, requirePermission } from "@/lib/bms/permissions";
+import { myPermissions, requireBusinessModules, requirePermission } from "@/lib/bms/permissions";
 import { getPosReturnAuditSummary, getPosReturnSummary } from "@/lib/bms/reports";
 import { listRestaurantRequests, reviewRestaurantRequest } from "@/lib/bms/restaurantRequests";
 import {
@@ -521,11 +521,13 @@ export const bmsMobileOperationsResolvers = {
     // for one branch and its PICK_BRANCH response when an explicit selection is required.
     async bmsPosReturnSummary(_parent: unknown, args: { from?: string | null; to?: string | null }, ctx: any) {
       await requirePermission(ctx, "report.view");
+      await requireBusinessModules(ctx, ["POS"], "report.view");
       return getPosReturnSummary(getTenantId(ctx), args.from ?? null, args.to ?? null, await scopedLocation(ctx, null));
     },
 
     async bmsPosReturnAuditSummary(_parent: unknown, args: { from?: string | null; to?: string | null }, ctx: any) {
       await requirePermission(ctx, "report.view");
+      await requireBusinessModules(ctx, ["POS"], "report.view");
       return getPosReturnAuditSummary(getTenantId(ctx), args.from ?? null, args.to ?? null, await scopedLocation(ctx, null));
     },
   },

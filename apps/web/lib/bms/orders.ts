@@ -30,7 +30,7 @@ import { isCarrier, type Carrier } from "./carriers/constants";
 import { quoteShipping, type ShippingFeeSource } from "./shippingRates";
 import type { PoolClient } from "pg";
 import { restaurantOrderItemsInTx, readRestaurantItemSnapshot, type RestaurantItemSnapshot } from "./restaurantItemSnapshots";
-import { notifyOrderStatusEmail } from "./orderNotify";
+import { deliverOrderStatusEmails, enqueueOrderStatusEmailInTx } from "./orderNotify";
 import { notifyOrderActionCommitted } from "./orderActionNotify";
 import { applyCouponInTx, releaseCouponForOrdersInTx, releaseCustomerCouponReservationsInTx, reserveCustomerCouponInTx } from "./coupons";
 import {
@@ -484,7 +484,8 @@ export async function recalculateOrderShipping(
     `SELECT o.id, o.total_amount, o.preferred_carrier
        FROM bms_orders o
       WHERE o.tenant_id = $1 AND o.customer_id = $2 AND o.status = 'PENDING'
-        AND o.fulfillment_type IS DISTINCT FROM 'PICKUP' AND o.channel <> 'pos'
+        AND COALESCE(o.retail_fulfillment_type, o.fulfillment_type) IS DISTINCT FROM 'PICKUP' AND o.channel <> 'pos'
+        AND o.shipping_fee_source IS DISTINCT FROM 'quote' -- ค่าส่งที่ตกลงในใบเสนอราคาแล้ว
         AND NOT EXISTS (
           SELECT 1 FROM bms_payments p
            WHERE p.tenant_id = o.tenant_id AND p.order_id = o.id
@@ -523,7 +524,8 @@ export async function recalculateOrderShipping(
       const locked = await client.query<{ total_amount: string; preferred_carrier: string | null }>(
         `SELECT total_amount, preferred_carrier FROM bms_orders
           WHERE tenant_id = $1 AND id = $2 AND customer_id = $3 AND status = 'PENDING'
-            AND fulfillment_type IS DISTINCT FROM 'PICKUP' AND channel <> 'pos'
+            AND COALESCE(retail_fulfillment_type, fulfillment_type) IS DISTINCT FROM 'PICKUP' AND channel <> 'pos'
+            AND shipping_fee_source IS DISTINCT FROM 'quote'
           FOR UPDATE`,
         [tenantId, row.id, customerId]
       );
@@ -2072,6 +2074,23 @@ export async function findCustomerPayableOrder(
   };
 }
 
+/** What was bought, as it was sold: the pack and options too. Prices are always today's. */
+export async function listReorderLines(tenantId: string, orderId: string) {
+  const res = await query<{
+    product_sku: string; size: string; qty: number;
+    pack_code: string | null; pack_qty: number | null; stock_modifier_codes: string[] | null;
+  }>(
+    `SELECT product_sku, size, qty, pack_code, pack_qty, stock_modifier_codes
+       FROM bms_order_items WHERE tenant_id = $1 AND order_id = $2 ORDER BY id`,
+    [tenantId, orderId]
+  );
+  return res.rows.map((r) => ({
+    sku: r.product_sku, size: r.size, qty: Number(r.qty),
+    packCode: r.pack_code, packQty: r.pack_qty == null ? null : Number(r.pack_qty),
+    modifierCodes: r.stock_modifier_codes ?? [],
+  }));
+}
+
 /**
  * "ซื้อซ้ำ" — สร้างออร์เดอร์ใหม่จากรายการสินค้าของออร์เดอร์เก่า (channel/customer เดิม)
  * ราคาตัดตามราคาปัจจุบันของสินค้า (snapshot ใหม่) ไม่ใช่ราคาย้อนหลัง · ใช้ createOrder() เดิมทั้งหมด
@@ -2084,17 +2103,14 @@ export async function reorderFromOrder(
   currentIdentity?: CustomerChannelIdentity | null,
   auditConversationId?: string | null
 ): Promise<ReorderResult> {
-  const src = await query<{ channel: Channel; customer_ref: string | null; preferred_carrier: string | null }>(
-    `SELECT channel, customer_ref, preferred_carrier FROM bms_orders WHERE tenant_id = $1 AND id = $2`,
+  const src = await query<{ channel: Channel; customer_ref: string | null; preferred_carrier: string | null; location_id: string | null }>(
+    `SELECT channel, customer_ref, preferred_carrier, location_id FROM bms_orders WHERE tenant_id = $1 AND id = $2`,
     [tenantId, orderId]
   );
   if (src.rowCount === 0) return { status: "SOURCE_NOT_FOUND" };
 
-  const itemsRes = await query<{ product_sku: string; size: string; qty: number }>(
-    `SELECT product_sku, size, qty FROM bms_order_items WHERE tenant_id = $1 AND order_id = $2`,
-    [tenantId, orderId]
-  );
-  if (itemsRes.rowCount === 0) return { status: "EMPTY" };
+  const items = await listReorderLines(tenantId, orderId);
+  if (items.length === 0) return { status: "EMPTY" };
 
   const targetIdentity = reorderTargetIdentity(
     { channel: src.rows[0].channel, customerRef: src.rows[0].customer_ref },
@@ -2105,8 +2121,10 @@ export async function reorderFromOrder(
     tenantId,
     channel: targetIdentity.channel as Channel,
     customerRef: targetIdentity.customerRef,
-    items: itemsRes.rows.map((r) => ({ sku: r.product_sku, size: r.size, qty: Number(r.qty) })),
+    items,
     editorId,
+    // Staff repeat it in the branch they opened it from, not in the shop's default branch.
+    locationId: editorId ? src.rows[0].location_id : null,
     auditSourceOrderId: orderId,
     auditConversationId,
     // Same customer reordering — keep the carrier they asked for last time.
@@ -2170,6 +2188,7 @@ export async function packOrder(tenantId: string, orderId: string, actor = "syst
       createdKitchenTickets = true;
     }
     await auditOrderTransitionInTx(client, tenantId, actor, "order.pack", orderId);
+    await enqueueOrderStatusEmailInTx(client, tenantId, orderId, "packing");
     await client.query("COMMIT");
   } catch (error) {
     try { await client.query("ROLLBACK"); } catch {}
@@ -2177,7 +2196,7 @@ export async function packOrder(tenantId: string, orderId: string, actor = "syst
   } finally {
     client.release();
   }
-  void notifyOrderStatusEmail(tenantId, orderId, "packing");
+  void deliverOrderStatusEmails(tenantId, orderId);
   if (createdKitchenTickets) {
     await notifyOrderActionCommitted({ tenantId, orderId, kind: "KITCHEN_TICKETS_CREATED" });
   }
@@ -2197,6 +2216,7 @@ export async function completeOrder(tenantId: string, orderId: string, actor = "
     ok = Boolean(updated.rowCount);
     if (!ok) { await client.query("ROLLBACK"); return false; }
     await auditOrderTransitionInTx(client, tenantId, actor, "order.complete", orderId);
+    await enqueueOrderStatusEmailInTx(client, tenantId, orderId, "completed");
     await client.query("COMMIT");
   } catch (error) {
     try { await client.query("ROLLBACK"); } catch {}
@@ -2204,7 +2224,7 @@ export async function completeOrder(tenantId: string, orderId: string, actor = "
   } finally {
     client.release();
   }
-  if (ok) void notifyOrderStatusEmail(tenantId, orderId, "completed");
+  if (ok) void deliverOrderStatusEmails(tenantId, orderId);
   return ok;
 }
 
@@ -2266,8 +2286,9 @@ export async function shipOrder(tenantId: string, orderId: string, actor = "syst
       await client.query("ROLLBACK");
       return false;
     }
+    await enqueueOrderStatusEmailInTx(client, tenantId, orderId, "shipped");
     await client.query("COMMIT");
-    void notifyOrderStatusEmail(tenantId, orderId, "shipped");
+    void deliverOrderStatusEmails(tenantId, orderId);
     return true;
   } catch (err) {
     try { await client.query("ROLLBACK"); } catch {}
@@ -2318,8 +2339,9 @@ export async function markRetailPickupReady(tenantId: string, orderId: string, a
        VALUES($1,$2,'order.retail_pickup_ready',$3,'{}'::jsonb,$4)`,
       [tenantId, actor, orderId, `order.retail_pickup_ready:${orderId}`]
     );
+    await enqueueOrderStatusEmailInTx(client, tenantId, orderId, "ready");
     await client.query("COMMIT");
-    void notifyOrderStatusEmail(tenantId, orderId, "ready");
+    void deliverOrderStatusEmails(tenantId, orderId);
     return true;
   } catch (error) {
     try { await client.query("ROLLBACK"); } catch {}
@@ -2366,8 +2388,9 @@ export async function handoverRetailPickup(tenantId: string, orderId: string, ac
        VALUES($1,$2,'order.retail_pickup_handover',$3,$4::jsonb,$5)`,
       [tenantId, actor, orderId, JSON.stringify({ proofMethod }), `order.retail_pickup_handover:${orderId}`]
     );
+    await enqueueOrderStatusEmailInTx(client, tenantId, orderId, "shipped");
     await client.query("COMMIT");
-    void notifyOrderStatusEmail(tenantId, orderId, "shipped");
+    void deliverOrderStatusEmails(tenantId, orderId);
     return true;
   } catch (error) {
     try { await client.query("ROLLBACK"); } catch {}
@@ -2432,10 +2455,11 @@ export async function returnOrder(tenantId: string, orderId: string, actor = "sy
     await reverseCreditForOrderInTx(client, tenantId, orderId);
     await reopenRestockSubscriptionsForOrders({ orderIds: [orderId], client });
     await auditOrderTransitionInTx(client, tenantId, actor, "order.return", orderId);
+    await enqueueOrderStatusEmailInTx(client, tenantId, orderId, "returned");
 
     await client.query("COMMIT");
     await markRestockSubscriptionsReadyForOrders([orderId]);
-    void notifyOrderStatusEmail(tenantId, orderId, "returned");
+    void deliverOrderStatusEmails(tenantId, orderId);
     return true;
   } catch (err) {
     try { await client.query("ROLLBACK"); } catch {}
@@ -2504,10 +2528,13 @@ export async function cancelOrderInTx(
     return true;
 }
 
-/** งานหลัง commit แยกไว้ให้ workflow ที่ยกเลิก order ใน transaction ใหญ่กว่าเรียกซ้ำได้ */
+/**
+ * งานหลัง commit แยกไว้ให้ workflow ที่ยกเลิก order ใน transaction ใหญ่กว่าเรียกซ้ำได้ ·
+ * ผู้เรียกต้อง enqueueOrderStatusEmailInTx(..., "cancelled") ก่อน COMMIT เอง ถ้าต้องแจ้งลูกค้า
+ */
 export async function afterOrderCancellationCommitted(tenantId: string, orderId: string): Promise<void> {
   await markRestockSubscriptionsReadyForOrders([orderId]);
-  void notifyOrderStatusEmail(tenantId, orderId, "cancelled");
+  void deliverOrderStatusEmails(tenantId, orderId);
 }
 
 /**
@@ -2518,6 +2545,8 @@ export async function afterOrderCancellationCommitted(tenantId: string, orderId:
  * ทางที่ถูกคือยกเลิกบิลที่เครื่องขาย (`cancelRestaurantCheck`) ซึ่งปิดตั๋วครัว คืนโต๊ะ
  * และเขียนเหตุผล + audit ให้ครบในทรานแซกชันเดียว
  */
+export class OrderCancelRefusedError extends Error {}
+
 export async function cancelOrder(tenantId: string, orderId: string, actor = "system"): Promise<boolean> {
   const client = await getClient();
   try {
@@ -2545,7 +2574,21 @@ export async function cancelOrder(tenantId: string, orderId: string, actor = "sy
       await client.query("ROLLBACK");
       return false;
     }
+    // Money is already in the drawer. Refunding or keeping it is the register's decision
+    // (closeDeposit, with its own permission and reason), which cancels this order itself. Read after
+    // the order row is locked, so a deposit taken at the same moment is seen.
+    const deposit = await client.query(
+      `SELECT 1 FROM bms_pos_deposits WHERE tenant_id = $1 AND order_id = $2 AND status = 'OPEN' LIMIT 1`,
+      [tenantId, orderId]
+    );
+    if (deposit.rowCount) {
+      await client.query("ROLLBACK");
+      throw new OrderCancelRefusedError(
+        "บิลนี้รับเงินมัดจำไว้แล้ว — ปิดมัดจำที่เครื่องขาย (คืนหรือยึดมัดจำ พร้อมเหตุผล) ระบบจะยกเลิกออร์เดอร์ให้เอง"
+      );
+    }
 
+    await enqueueOrderStatusEmailInTx(client, tenantId, orderId, "cancelled");
     await client.query("COMMIT");
     await afterOrderCancellationCommitted(tenantId, orderId);
     return true;
@@ -2606,12 +2649,19 @@ export async function releaseExpiredOrders(
           SELECT 1 FROM bms_pos_deposits d
            WHERE d.tenant_id = bms_orders.tenant_id AND d.order_id = bms_orders.id
         )
+        -- เงินที่ลูกค้าแจ้งโอนแล้ว (รอตรวจสลิป) หรือยืนยันแล้ว: คนต้องตัดสิน ไม่ใช่ cron
+        AND NOT EXISTS (
+          SELECT 1 FROM bms_payments p
+           WHERE p.tenant_id = bms_orders.tenant_id AND p.order_id = bms_orders.id
+             AND p.status IN ('PENDING','CONFIRMED')
+        )
         AND created_at < now() - make_interval(mins => $1)
         AND ($2::uuid IS NULL OR tenant_id = $2)`,
     [mins, tenantId ?? null]
   );
   const released: string[] = [];
   const failed: Array<{ orderId: string; reason: string }> = [];
+  const toNotify: Array<{ tenantId: string; orderId: string }> = [];
 
   for (const row of candidates.rows) {
     const client = await getClient();
@@ -2639,7 +2689,13 @@ export async function releaseExpiredOrders(
         `SELECT 1 FROM bms_pos_deposits WHERE tenant_id = $1 AND order_id = $2 LIMIT 1`,
         [row.tenant_id, row.id],
       );
-      if (deposit.rowCount) {
+      // Submitting a slip locks the same order, so one sent while this row waited is seen here.
+      const payment = deposit.rowCount ? deposit : await client.query(
+        `SELECT 1 FROM bms_payments WHERE tenant_id = $1 AND order_id = $2
+          AND status IN ('PENDING','CONFIRMED') LIMIT 1`,
+        [row.tenant_id, row.id],
+      );
+      if (payment.rowCount) {
         await client.query("ROLLBACK");
         continue;
       }
@@ -2672,6 +2728,9 @@ export async function releaseExpiredOrders(
       await recordOrderMovements(client, ids, "RELEASE", "system:auto-release");
       await releaseCouponForOrdersInTx(client, ids);
       await releaseCustomerCouponReservationsInTx(client, ids);
+      // Same as cancelOrderInTx(): points and store credit spent on an unpaid order go back.
+      await releasePointsForOrdersInTx(client, row.tenant_id, ids, "ออร์เดอร์หมดเวลาชำระ");
+      await reverseCreditForOrderInTx(client, row.tenant_id, row.id);
       await reopenRestockSubscriptionsForOrders({ orderIds: ids, client });
 
       await client.query(
@@ -2680,9 +2739,11 @@ export async function releaseExpiredOrders(
         [ids, row.tenant_id]
       );
       await auditOrderTransitionInTx(client, row.tenant_id, "system:auto-release", "order.cancel", row.id);
+      await enqueueOrderStatusEmailInTx(client, row.tenant_id, row.id, "cancelled");
 
       await client.query("COMMIT");
       released.push(row.id);
+      toNotify.push({ tenantId: row.tenant_id, orderId: row.id });
     } catch (error) {
       try { await client.query("ROLLBACK"); } catch {}
       failed.push({ orderId: row.id, reason: error instanceof Error ? error.message : String(error) });
@@ -2693,6 +2754,11 @@ export async function releaseExpiredOrders(
   }
 
   if (released.length > 0) await markRestockSubscriptionsReadyForOrders(released);
+  // One at a time: a sweep across every shop must not open one mail connection per order.
+  void toNotify.reduce(
+    (previous, { tenantId: owner, orderId }) => previous.then(() => deliverOrderStatusEmails(owner, orderId)).then(() => undefined),
+    Promise.resolve(),
+  ).catch((error) => console.error("[orders] expired-order email delivery failed", error));
   return { released: released.length, orderIds: released, failed };
 }
 

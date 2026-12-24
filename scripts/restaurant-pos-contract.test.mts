@@ -1873,9 +1873,15 @@ test("การแทนใบจองของบิลโต๊ะต้อ�
     "ห้ามเรียก cancelOrderInTx ตรง ๆ นอก helper อีก",
   );
   assert.equal(
-    (src.match(/if \(released === "RELEASED"\) releasedOrderId/g) ?? []).length,
+    (src.match(/if \(released === "RELEASED"\) \{\s*releasedOrderId = reservationId;\s*await enqueueOrderStatusEmailInTx\(client, input\.tenantId, reservationId, "cancelled"\);\s*\}/g) ?? []).length,
     1,
-    "งานหลัง commit ต้องทำเฉพาะใบที่รอบนี้เป็นคนยกเลิกเอง",
+    "งานหลัง commit และอีเมลแจ้งยกเลิกต้องทำเฉพาะใบที่รอบนี้เป็นคนยกเลิกเอง",
+  );
+  assert.equal((src.match(/releasedOrderId = reservationId/g) ?? []).length, 1);
+  assert.equal(
+    (src.match(/enqueueOrderStatusEmailInTx\(/g) ?? []).length,
+    1,
+    "การแทนใบจองตอนส่งครัว/แยก/รวมบิลเป็นเรื่องภายใน ห้ามส่งอีเมลแจ้งยกเลิก",
   );
 });
 

@@ -11,6 +11,7 @@ import type { NextRequest } from "next/server";
 import { createOrder, type OrderItemInput } from "@/lib/bms/orders";
 import type { Channel } from "@/lib/bms/pipeline";
 import { authorizeAdminRoute } from "@/lib/bms/adminRouteAuth";
+import { ORDER_BRANCH_MESSAGES, resolveReportLocationScope } from "@/lib/bms/locations";
 import { withRouteErrorLog } from "@/lib/log/routeError";
 
 export const runtime = "nodejs";
@@ -26,6 +27,7 @@ async function handlePOST(req: NextRequest) {
     customerRef?: unknown;
     items?: unknown;
     couponCode?: unknown;
+    locationId?: unknown;
   };
 
   const channel = CHANNELS.includes(body.channel as Channel)
@@ -46,7 +48,10 @@ async function handlePOST(req: NextRequest) {
   }
 
   const couponCode = typeof body.couponCode === "string" ? body.couponCode : null;
-  const result = await createOrder({ tenantId: auth.tenantId, channel, customerRef, items, couponCode,
+  const branch = await resolveReportLocationScope(auth.tenantId, String(auth.adminId),
+    typeof body.locationId === "string" ? body.locationId : null);
+  if (!branch.ok) return NextResponse.json({ error: ORDER_BRANCH_MESSAGES[branch.reason] }, { status: branch.reason === "PICK_BRANCH" ? 400 : 403 });
+  const result = await createOrder({ tenantId: auth.tenantId, channel, customerRef, items, couponCode, locationId: branch.locationId,
     editorId: auth.adminId, entryOrigin: "STAFF_BACKOFFICE" });
 
   const httpStatus =

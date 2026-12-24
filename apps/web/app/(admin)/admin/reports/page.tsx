@@ -306,9 +306,11 @@ export default function Page() {
   const showDashboardNote = fromDashboard && searchParams?.get("from") === from && searchParams?.get("to") === to;
 
   const reportQuery = fullManagementReport ? Q_REPORTS : showCommerce ? Q_REPORTS_COMMERCE : Q_REPORTS_STOCK;
-  const { data, loading, error, refetch } = useQuery(reportQuery, {
-    variables: { from, to, locationId }, fetchPolicy: "cache-and-network",
+  // Until the shop's modules are known, the full query would be sent first and refused.
+  const { data, loading: reportLoading, error, refetch } = useQuery(reportQuery, {
+    variables: { from, to, locationId }, fetchPolicy: "cache-and-network", skip: moduleState.loading,
   });
+  const loading = reportLoading || moduleState.loading;
   const needsBranch = error?.graphQLErrors?.some((item) =>
     item.extensions?.reason === "PICK_BRANCH" || item.extensions?.reason === "OUT_OF_SCOPE");
   const { data: locations, loading: loadingLocations, error: locationsError } = useQuery(Q_REPORT_BRANCHES, {

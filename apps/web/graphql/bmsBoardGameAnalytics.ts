@@ -1,7 +1,7 @@
 import { GraphQLError } from "graphql/error";
 import { requireAuth } from "@/lib/auth";
 import { getTenantId } from "@/lib/bms/tenant";
-import { loadPermissions, requirePermission } from "@/lib/bms/permissions";
+import { loadPermissions, requireBusinessModules, requirePermission } from "@/lib/bms/permissions";
 import {
   getBoardGameAnalytics,
   listBoardGameBranchHours,
@@ -121,6 +121,7 @@ export const bmsBoardGameAnalyticsResolvers = {
   Query: {
     async bmsBoardGameAnalytics(_parent: unknown, args: { input: BoardGameAnalyticsInput }, ctx: any) {
       await requirePermission(ctx, "report.view");
+      await requireBusinessModules(ctx, ["POS"], "report.view");
       const permissions = await loadPermissions(ctx);
       try {
         const report = await getBoardGameAnalytics(
@@ -135,6 +136,7 @@ export const bmsBoardGameAnalyticsResolvers = {
     },
     async bmsBoardGameBranchHours(_parent: unknown, args: { locationId: string }, ctx: any) {
       await requirePermission(ctx, "report.view");
+      await requireBusinessModules(ctx, ["POS"], "report.view");
       try { return { status: "OK", locationId: args.locationId, hours: await listBoardGameBranchHours(getTenantId(ctx), String(requireAuth(ctx).author_id), args.locationId) }; }
       catch (error) { return graphError(error); }
     },

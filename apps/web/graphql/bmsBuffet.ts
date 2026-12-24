@@ -19,7 +19,7 @@ const shaped = async (promise: Promise<{ status: string; field?: string } & Reco
 };
 /** Kitchen staff hold buffet.record only; they may open rounds and see quantities, never money. */
 const requireViewOrRecord = async (ctx: any) => {
-  if (!(await loadPermissions(ctx)).has("buffet.view")) await requirePermission(ctx, "buffet.record");
+  await requirePermission(ctx, (await loadPermissions(ctx)).has("buffet.view") ? "buffet.view" : "buffet.record");
 };
 const command = (perms: BmsPermission[], run: (tenantId: string, actorId: string, input: any) => Promise<any>) =>
   async (_parent: unknown, args: { input: any }, ctx: any) => {

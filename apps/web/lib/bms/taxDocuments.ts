@@ -23,6 +23,7 @@ import { getClient, query } from "@/lib/db";
 import { beginTenantTx } from "./tenant";
 import { bahtText, computeVat, unresolvedVatSkus, type VatCategory, type VatRounding, type VatSettings } from "./vat";
 import { cashRoundingDelta, isCashRounding, type CashRounding } from "@/lib/pos/cashRounding";
+import { readReturnFinancialSnapshot } from "./returnFinancialSnapshot";
 import { invalidateStoreProfileCache } from "./storeProfile";
 import { insertAuditInTx, type AuditActorInput } from "./audit";
 import { cancelQueuedTaxDocumentInTx, enqueueTaxDocument } from "./etax/queue";
@@ -863,9 +864,25 @@ export async function issueCreditNote(args: {
     // ถ้ารู้ว่าคืนรายการไหน ให้แยกจากของที่คืนจริง — คืนเฉพาะข้าวสาร (ยกเว้น VAT)
     // ต้องไม่ไปลด VAT ที่เคยแจ้งไว้ การเฉลี่ยตามสัดส่วนบิลจะลดผิด
     // ไม่รู้รายการ (เช่น คืนทั้งบิล) จึงค่อยเฉลี่ยตามสัดส่วน
+    //
+    // A POS return already froze its own split in the return's transaction: cumulative per bill, so
+    // every partial return adds up to the sale, with cash rounding kept out of the VAT base. Use it.
+    // Splitting again per line let rounding drift past the original and the last note was refused.
     let taxable: number;
     let exempt: number;
     let vat: number;
+    let rounding = 0;
+
+    const frozen = args.returnRef
+      ? (await client.query<{ financial_snapshot: unknown; refund_amount: string }>(
+          `SELECT financial_snapshot, refund_amount::text AS refund_amount FROM bms_pos_returns
+            WHERE tenant_id = $1 AND id::text = $2 AND order_id = $3`,
+          [tenantId, args.returnRef, orderId]
+        )).rows[0]
+      : undefined;
+    const split = frozen && Number(frozen.refund_amount) === amount
+      ? readReturnFinancialSnapshot(frozen.financial_snapshot, frozen.refund_amount)
+      : null;
 
     const itemIds = (args.returnedItems ?? []).map((i) => String(i.orderItemId));
     const byLine = itemIds.length > 0
@@ -879,7 +896,12 @@ export async function issueCreditNote(args: {
         )
       : null;
 
-    if (byLine && byLine.rowCount === itemIds.length) {
+    if (split?.tax && split.components) {
+      taxable = Number(split.tax.taxableGross);
+      exempt = Number(split.tax.exemptGross);
+      vat = Number(split.tax.vat);
+      rounding = Number(split.components.rounding);
+    } else if (byLine && byLine.rowCount === itemIds.length) {
       const catById = new Map(byLine.rows.map((r) => [String(r.id), r.vat_category]));
       let taxableGross = 0;
       for (const it of args.returnedItems ?? []) {
@@ -900,9 +922,24 @@ export async function issueCreditNote(args: {
       COALESCE(SUM(CASE WHEN doc_type='DEBIT_NOTE' THEN -grand_total ELSE grand_total END),0) AS total,
       COALESCE(SUM(CASE WHEN doc_type='DEBIT_NOTE' THEN -taxable_amount ELSE taxable_amount END),0) AS taxable,
       COALESCE(SUM(CASE WHEN doc_type='DEBIT_NOTE' THEN -exempt_amount ELSE exempt_amount END),0) AS exempt,
-      COALESCE(SUM(CASE WHEN doc_type='DEBIT_NOTE' THEN -vat_amount ELSE vat_amount END),0) AS vat
+      COALESCE(SUM(CASE WHEN doc_type='DEBIT_NOTE' THEN -vat_amount ELSE vat_amount END),0) AS vat,
+      COALESCE(SUM(CASE WHEN doc_type='DEBIT_NOTE' THEN -rounding_amount ELSE rounding_amount END),0) AS rounding
       FROM bms_tax_documents WHERE tenant_id=$1 AND references_document_id=$2 AND cancelled_at IS NULL`, [tenantId, original.id]);
     const prior = credited.rows[0];
+    const cents = (value: number) => Math.round(value * 100) / 100;
+    const left = {
+      taxable: cents(original.taxableAmount - Number(prior.taxable)),
+      exempt: cents(original.exemptAmount - Number(prior.exempt)),
+      vat: cents(original.vatAmount - Number(prior.vat)),
+      rounding: cents(original.roundingAmount - Number(prior.rounding)),
+    };
+    if (cents(amount + Number(prior.total)) === original.grandTotal && left.taxable >= 0 && left.exempt >= 0 && left.vat >= 0) {
+      // The bill is now credited in full: this note takes exactly what is left of each bucket, also
+      // when an earlier note was issued before returns froze their split.
+      ({ taxable, exempt, vat, rounding } = left);
+    } else if (vat > left.vat && left.vat >= 0 && taxable <= left.taxable) {
+      vat = left.vat; // rounding of many small notes, never more VAT than the invoice declared
+    }
     if (amount + Number(prior.total) > original.grandTotal + 0.01 || taxable + Number(prior.taxable) > original.taxableAmount + 0.01 || exempt + Number(prior.exempt) > original.exemptAmount + 0.01 || vat + Number(prior.vat) > original.vatAmount + 0.01) {
       await client.query("ROLLBACK");
       return { status: "BAD_AMOUNT", reason: "ยอดลดหนี้สะสมเกินยอดใบกำกับเดิม" };
@@ -924,9 +961,9 @@ export async function issueCreditNote(args: {
           credit_reason, original_total,
           buyer_name, buyer_tax_id, buyer_branch_code, buyer_address, buyer_phone,
           seller_name, seller_tax_id, seller_branch_code, seller_address, seller_phone,
-          taxable_amount, exempt_amount, vat_amount, grand_total, vat_rate, issued_by)
+          taxable_amount, exempt_amount, vat_amount, grand_total, vat_rate, issued_by, rounding_amount)
        VALUES ($1, $2, $3, 'CREDIT_NOTE', $4, $24::date, $5, $6, $7, $8, $9, $10, $11, $12,
-               $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
+               $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $25)
        RETURNING *`,
       [tenantId, original.locationId, orderId, docNo, original.id,
         args.returnRef ? `${args.reason} [${args.returnRef}]` : args.reason,
@@ -935,7 +972,7 @@ export async function issueCreditNote(args: {
         original.buyerAddress, original.buyerPhone,
         original.sellerName, original.sellerTaxId, original.sellerBranchCode,
         original.sellerAddress, original.sellerPhone,
-        taxable, exempt, vat, amount, original.vatRate, args.issuedBy ?? null, clock.isoDate]
+        taxable, exempt, vat, amount, original.vatRate, args.issuedBy ?? null, clock.isoDate, rounding]
     );
 
     const note = mapDoc(res.rows[0]);
@@ -1135,6 +1172,8 @@ export type CreditNoteView = {
   differenceBeforeVat: number;
   exemptAmount: number;
   vatAmount: number;
+  /** Cash rounding given back with this return; not part of the VAT base. */
+  roundingAmount: number;
   vatRate: number;
   amountText: string;
 };
@@ -1182,7 +1221,7 @@ export async function getCreditNoteView(
   );
   const d = res.rows[0];
   if (!d) return null;
-  if (d.print_snapshot) return { ...d.print_snapshot, cancelledAt: d.cancelled_at ? toISO(d.cancelled_at) : null, cancelledReason: d.cancelled_reason ?? null } as CreditNoteView;
+  if (d.print_snapshot) return { roundingAmount: 0, ...d.print_snapshot, cancelledAt: d.cancelled_at ? toISO(d.cancelled_at) : null, cancelledReason: d.cancelled_reason ?? null } as CreditNoteView;
 
   const { reason, returnRef } = parseCreditReason(d.credit_reason);
   // ผูกการคืนกับบิลของใบลดหนี้ด้วย — รหัสในเหตุผลเป็นข้อความ ไม่ใช่ FK
@@ -1269,6 +1308,7 @@ export async function getCreditNoteView(
     ...figures,
     exemptAmount: Number(d.exempt_amount),
     vatAmount: figures.differenceVat,
+    roundingAmount: Number(d.rounding_amount ?? 0),
     vatRate: Number(d.vat_rate),
     amountText: bahtText(figures.difference),
   };

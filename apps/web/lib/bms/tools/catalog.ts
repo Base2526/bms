@@ -61,6 +61,7 @@ import { shippingEstimateItems } from "./shippingEstimateInput";
 import {
   createOrder,
   recalculateOrderShipping,
+  listReorderLines,
   reorderFromOrder,
   getOrderJourney,
   listCustomerOrderStatuses,
@@ -119,7 +120,8 @@ import { getDashboard } from "../dashboard";
 import { explainInventoryRisk, findInventoryTransferOpportunities, getInventoryForecastAccuracy, getInventoryIntelligence } from "../inventoryIntelligence";
 import { getInventoryAnomalies } from "../inventoryAnomalies";
 import { getSupplierIntelligence } from "../supplierIntelligence";
-import { allowedLocationIdsForUser, getCustomerBranchParking, listLocationsForUser, REPORT_SCOPE_MESSAGES, resolveReportLocationScope, userCanAccessLocation, userHasLocationScope } from "../locations";
+import { canAccessRecordBranch, type BranchRecord } from "../recordBranch";
+import { allowedLocationIdsForUser, ORDER_BRANCH_MESSAGES, getCustomerBranchParking, listLocationsForUser, REPORT_SCOPE_MESSAGES, resolveReportLocationScope, userCanAccessLocation, userHasLocationScope } from "../locations";
 
 /** Staff report tools follow the user's branch scope; `null` location = the whole shop. */
 async function staffReportLocation(ec: ExecCtx): Promise<{ ok: true; locationId: string | null } | { ok: false; error: string }> {
@@ -164,7 +166,7 @@ import {
 } from "../branchRequisitions";
 import { productionWorkspace } from "../operationProductionReads";
 import { ChecklistError } from "../operationChecklistPolicy";
-import { loadPermissions } from "../permissions";
+import { hasBusinessModules, loadPermissions } from "../permissions";
 import {
   BMS_PRESALES_KNOWLEDGE,
   composeBmsPlanReply,
@@ -1502,7 +1504,7 @@ const getSalesSummaryTool: BmsTool = {
     "Sales summary for a date range (default: the last 30 days). Revenue is original merchandise receipts including returned orders; refundTotal is completed merchandise refunds on their event date; netRevenue is revenue less refundTotal. These are not cash receipts or net profit. " +
     "If 'all' could mean all time versus all rows, ask the user to clarify before calling; never silently choose the 30-day default.",
   surfaces: ["staff"],
-  permission: "report.view",
+  permission: "report.view", modules: ["POS", "ORDERS"],
   inputSchema: {
     type: "object",
     properties: {
@@ -1542,7 +1544,7 @@ const getSalesInsightsTool: BmsTool = {
     "Always state period, store time zone, branch scope and metric definitions. A null percentage means a zero previous base followed by a nonzero value, not zero growth. " +
     "Pairings include sample counts; small samples are marked limited. State when branchesTruncated, categoriesTruncated, pairsTruncated or topProductLowStockTruncated is true. The category-line and top-product bases do not reconcile to gross receipt totals. Do not claim causes, historical stockout duration, lost sales, profit, or customer identities from this brief.",
   surfaces: ["staff"],
-  permission: "report.view",
+  permission: "report.view", modules: ["POS", "ORDERS"],
   inputSchema: {
     type: "object",
     properties: {
@@ -1569,7 +1571,7 @@ const getSalesDiagnosticTool: BmsTool = {
     "Read an existing verified report for one topic: DISCOUNTS (observed discount and promotion counts, not causal lift), PROFIT (gross profit only when cost evidence is complete), or RETURNS (POS return counts, payment state and bounded recorded reason codes plus cancelled/returned order status counts). " +
     "Always state store-local date range and branch scope; a POS return request amount is not a completed cash refund. Never invent missing costs, causes, or a promotion's incremental effect.",
   surfaces: ["staff"],
-  permission: "report.view",
+  permission: "report.view", modules: ["POS", "ORDERS"],
   inputSchema: {
     type: "object",
     properties: {
@@ -1600,7 +1602,7 @@ const getTopProductsTool: BmsTool = {
     "Best-selling products for a date range (by revenue and units sold). This is a bounded ranking, not an unlimited sales ledger. " +
     "If 'all' could mean all time versus every product/order, ask the user to clarify before calling.",
   surfaces: ["staff"],
-  permission: "report.view",
+  permission: "report.view", modules: ["POS", "ORDERS"],
   inputSchema: {
     type: "object",
     properties: {
@@ -1637,7 +1639,7 @@ const getDashboardTool: BmsTool = {
   name: "get_dashboard",
   description:
     "Live-read store overview for the staff member's authorized branches: all-time and today's net merchandise sales after completed refunds, paid receipt sample count, order count, products running low, orders broken down by status, top products and anonymous customer ranks. " +
-    "State when restrictedToBranches is true. This is not cash received or profit. Returns fetchedAt, which is the time this tool read the data; it is not the last-change timestamp of every underlying record.",
+    "State when restrictedToBranches is true. A null figure means the shop has not opened that module, never zero. This is not cash received or profit. Returns fetchedAt, which is the time this tool read the data; it is not the last-change timestamp of every underlying record.",
   surfaces: ["staff"],
   permission: "report.view",
   inputSchema: { type: "object", properties: {} },
@@ -1647,12 +1649,17 @@ const getDashboardTool: BmsTool = {
     const allowedLocationIds = await allowedLocationIdsForUser(ec.tenantId, actorId);
     const data = await getDashboard(ec.tenantId, allowedLocationIds);
     const perms = await loadPermissions(ec.ctx);
+    // Same fields the dashboard screen closes for a shop without the module (BmsDashboard resolvers).
+    const sales = await hasBusinessModules(ec.ctx, ["POS", "ORDERS"]), crm = await hasBusinessModules(ec.ctx, ["CRM"]);
     return { ok: true, data: {
       ...data,
-      topCustomers: data.topCustomers.map((customer, index) => ({
+      ...(sales ? {} : { revenueTotal: null, revenueToday: null, orderCount: null, paidReceiptCount: null,
+        ordersByStatus: null, topProducts: null, salesDaily: null }),
+      customerCount: crm ? data.customerCount : null,
+      topCustomers: crm ? data.topCustomers.map((customer, index) => ({
         rank: index + 1, spent: customer.spent, orders: customer.orders,
-      })),
-      couponSummary: perms.has("coupon.view") ? {
+      })) : null,
+      couponSummary: crm && perms.has("coupon.view") ? {
         ...data.couponSummary,
         topCoupons: data.couponSummary.topCoupons.map((coupon) => ({ ...coupon, usages: [] })),
       } : null,
@@ -2260,6 +2267,11 @@ const customerOrdersTool: BmsTool = {
   },
 };
 
+/** Staff limited to some branches: the same guard the REST and GraphQL adapters use. */
+const OTHER_BRANCH: ToolResult = { ok: false, error: "ไม่พบรายการนี้ในสาขาที่คุณดูแล" };
+const staffId = (ec: ExecCtx) => String(ec.ctx?.admin?.id ?? "");
+const inStaffBranch = (ec: ExecCtx, record: BranchRecord) => canAccessRecordBranch(ec.tenantId, staffId(ec), record);
+
 const listShipmentsTool: BmsTool = {
   name: "list_shipments",
   description: "Search or list shipments (can be filtered by orderId or status).",
@@ -2275,6 +2287,7 @@ const listShipmentsTool: BmsTool = {
   },
   execute: async (args, ec): Promise<ToolResult> => {
     const rows = await listShipments(ec.tenantId, {
+      allowedLocationIds: await allowedLocationIdsForUser(ec.tenantId, staffId(ec)),
       search: optString(args, "keyword"),
       orderId: optString(args, "orderId"),
       status: enumVal(args, "status", SHIPMENT_STATUSES, false),
@@ -2295,7 +2308,9 @@ const getShipmentLabelTool: BmsTool = {
     required: ["shipmentId"],
   },
   execute: async (args, ec): Promise<ToolResult> => {
-    const label = await getShipmentLabel(ec.tenantId, reqString(args, "shipmentId"));
+    const shipmentId = reqString(args, "shipmentId");
+    if (!(await inStaffBranch(ec, { shipmentId }))) return OTHER_BRANCH;
+    const label = await getShipmentLabel(ec.tenantId, shipmentId);
     if (!label) return { ok: false, error: "ไม่พบการจัดส่ง" };
     return { ok: true, data: label };
   },
@@ -2316,6 +2331,7 @@ const listPaymentsTool: BmsTool = {
   },
   execute: async (args, ec): Promise<ToolResult> => {
     const rows = await listPayments(ec.tenantId, {
+      allowedLocationIds: await allowedLocationIdsForUser(ec.tenantId, staffId(ec)),
       search: optString(args, "keyword"),
       orderId: optString(args, "orderId"),
       status: optString(args, "status"),
@@ -2585,6 +2601,12 @@ const createOrderTool: BmsTool = {
       }
     }
 
+    let locationId = requestedLocationId;
+    if (ec.surface === "staff") {
+      const branch = await resolveReportLocationScope(ec.tenantId, staffId(ec) || null, requestedLocationId);
+      if (!branch.ok) return { ok: false, error: ORDER_BRANCH_MESSAGES[branch.reason] };
+      locationId = branch.locationId;
+    }
     const r = await createOrder({
       tenantId: ec.tenantId,
       channel,
@@ -2595,7 +2617,7 @@ const createOrderTool: BmsTool = {
       auditConversationId: ec.conversationId ?? null,
       couponCode: optString(args, "couponCode") ?? null,
       preferredCarrier: requestedCarrier ?? null,
-      locationId: requestedLocationId,
+      locationId,
       fulfillmentType: enumVal(args, "fulfillmentType", ["DELIVERY", "PICKUP"], false) as "DELIVERY" | "PICKUP" | undefined,
       promisedAt: optString(args, "promisedAt") ?? null,
     });
@@ -2801,6 +2823,7 @@ const submitPaymentTool: BmsTool = {
       if (!orderId) {
         return { ok: false, error: "ต้องระบุ orderId" };
       }
+      if (!(await inStaffBranch(ec, { orderId }))) return OTHER_BRANCH;
     }
     const amount = typeof args.amount === "number" ? args.amount : undefined;
     const submit = ec.surface === "customer" ? submitPaymentOnce : submitPayment;
@@ -2821,7 +2844,7 @@ const submitPaymentTool: BmsTool = {
 const reorderTool: BmsTool = {
   name: "reorder",
   description:
-    "Repeat a previous order (reserves stock again, at current prices). Use when the customer says to order the same as before. " +
+    "Repeat a previous order at current prices. Customer surface: writes nothing; the server shows the lines and waits for the customer's yes, like create_order. Use when the customer says to order the same as before. " +
     "Customer surface: never ask for or pass orderId — the customer's latest order is used automatically. Staff surface must pass orderId.",
   surfaces: ["customer", "staff"],
   permission: "order.create",
@@ -2859,18 +2882,21 @@ const reorderTool: BmsTool = {
     if (ec.surface === "customer" && !(await customerOwnsOrder(ec, orderId))) {
       return { ok: false, error: "ไม่พบออร์เดอร์นี้ในบัญชีของคุณ" };
     }
-    const r = await reorderFromOrder(
-      ec.tenantId,
-      orderId,
-      ec.surface === "staff" ? ec.ctx?.admin?.id ?? null : null,
-      ec.surface === "customer" && ec.channel && ec.customerRef
-        ? { channel: ec.channel, customerRef: ec.customerRef }
-        : null,
-      ec.conversationId ?? null
-    );
-    if ((r as any).status === "CREATED") {
-      if (ec.surface === "customer") ec.createdOrderId = (r as any).orderId;
+    // The customer must see the lines at today's prices before anything is written, so this only
+    // prepares the basket. create_order owns the summary, the confirmation and the write.
+    if (ec.surface === "customer") {
+      const lines = await listReorderLines(ec.tenantId, orderId);
+      if (!lines.length) return { ok: false, error: "ไม่พบรายการสินค้าในออร์เดอร์เดิม" };
+      return createOrderTool.execute({
+        items: lines.map((line) => ({
+          sku: line.sku, size: line.size, qty: line.packCode && line.packQty ? line.packQty : line.qty,
+          ...(line.packCode && line.packQty ? { packCode: line.packCode } : {}),
+          ...(line.modifierCodes.length ? { modifierCodes: line.modifierCodes } : {}),
+        })),
+      }, ec);
     }
+    if (!(await inStaffBranch(ec, { orderId }))) return OTHER_BRANCH;
+    const r = await reorderFromOrder(ec.tenantId, orderId, ec.ctx?.admin?.id ?? null, null, ec.conversationId ?? null);
     return { ok: true, data: r };
   },
 };
@@ -2894,6 +2920,7 @@ const createShipmentTool: BmsTool = {
   execute: async (args, ec): Promise<ToolResult> => {
     const orderId = reqString(args, "orderId");
     const carrier = enumVal(args, "carrier", CARRIERS)!;
+    if (!(await inStaffBranch(ec, { orderId }))) return OTHER_BRANCH;
     const r = await createShipment({
       tenantId: ec.tenantId,
       orderId,
@@ -2923,6 +2950,7 @@ const updateTrackingTool: BmsTool = {
   },
   execute: async (args, ec): Promise<ToolResult> => {
     const shipmentId = reqString(args, "shipmentId");
+    if (!(await inStaffBranch(ec, { shipmentId }))) return OTHER_BRANCH;
     const ok = await updateTracking(
       ec.tenantId,
       shipmentId,
@@ -2950,8 +2978,8 @@ const setShipmentStatusTool: BmsTool = {
   execute: async (args, ec): Promise<ToolResult> => {
     const shipmentId = reqString(args, "shipmentId");
     const status = enumVal(args, "status", SHIPMENT_STATUSES)!;
-    const ok = await setShipmentStatus(ec.tenantId, shipmentId, status);
-    if (ok) await auditWrite(ec, "shipping.update", shipmentId, { status });
+    if (!(await inStaffBranch(ec, { shipmentId }))) return OTHER_BRANCH;
+    const ok = await setShipmentStatus(ec.tenantId, shipmentId, status, ec.actor);
     return { ok: true, data: { updated: ok } };
   },
 };
@@ -3152,8 +3180,10 @@ const verifyPaymentSlipTool: BmsTool = {
     required: ["paymentId"],
   },
   execute: async (args, ec): Promise<ToolResult> => {
+    const paymentId = reqString(args, "paymentId");
+    if (!(await inStaffBranch(ec, { paymentId }))) return OTHER_BRANCH;
     const v = await verifyPaymentSlip(
-      ec.tenantId, reqString(args, "paymentId"), ec.ctx?.admin?.id ? String(ec.ctx.admin.id) : null
+      ec.tenantId, paymentId, ec.ctx?.admin?.id ? String(ec.ctx.admin.id) : null
     );
     if (!v) return { ok: false, error: "ไม่พบการชำระเงิน หรือไม่มีสลิปให้ตรวจ" };
     return { ok: true, data: v };
@@ -3657,7 +3687,7 @@ const getInventoryIntelligenceTool: BmsTool = {
     "Read branch-aware inventory intelligence from verified stock consumption, usable lots, confirmed demand, branch policy and allocated incoming supply. " +
     "Use it for low stock, stockout risk, reorder, slow/dead stock or expiry questions. Unallocated demand/incoming is reported separately and is never duplicated into every branch.",
   surfaces: ["staff"],
-  permission: "report.view",
+  permission: "report.view", modules: ["INSIGHTS"],
   inputSchema: {
     type: "object",
     properties: {
@@ -3688,7 +3718,7 @@ const explainInventoryRiskTool: BmsTool = {
   name: "explain_inventory_risk",
   description:
     "Explain exactly why one verified SKU/size is at risk or has a reorder suggestion, separated by permitted branch. Returns the backend formula and evidence; never recompute or invent a quantity.",
-  surfaces:["staff"],permission:"report.view",
+  surfaces:["staff"],permission:"report.view", modules: ["INSIGHTS"],
   inputSchema:{type:"object",properties:{sku:{type:"string"},size:{type:"string"},locationId:{type:"string"},windowDays:{type:"integer"},coverageDays:{type:"integer"}},required:["sku","size"],additionalProperties:false},
   execute:async(args,ec):Promise<ToolResult>=>{
     const locationId=optString(args,"locationId"); const scope=await inventoryToolScope(ec,locationId);

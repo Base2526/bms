@@ -4,6 +4,8 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import test from "node:test";
 
+import { readSmallJson } from "../apps/web/lib/bms/webhookBody.ts";
+
 const root = path.resolve(import.meta.dirname, "..");
 const require = createRequire(new URL("../apps/web/package.json", import.meta.url));
 const ts = require("typescript") as typeof import("typescript");
@@ -24,6 +26,7 @@ test("technical-spec REST authenticates and validates confirmation before using 
       stageTechnicalSpecs: async (...args: unknown[]) => { calls.push(["stage",...args]); return { status: "DRAFT", revisionNo: 1 }; },
       publishTechnicalSpecs: async (...args: unknown[]) => { calls.push(["publish",...args]); return { status: "PUBLISHED", revisionNo: 1 }; },
     },
+    "@/lib/bms/webhookBody": { readSmallJson },
     "@/lib/log/routeError": { withRouteErrorLog: (_name: string, handler: unknown) => handler },
   };
   const source = readFileSync(path.join(root,"apps/web/app/api/bms/product-specs/[sku]/route.ts"),"utf8");

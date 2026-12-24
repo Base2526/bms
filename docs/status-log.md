@@ -2,7 +2,7 @@
 
 Per-feature decision narrative moved out of [CLAUDE.md](../CLAUDE.md) on 2026-10-13 to keep the
 always-loaded agent context small. The moved text is unchanged; newest entries are at the end.
-Entries were brought up to date on 2026-12-23 (through PR #509 and migrations `10.179`–`10.180`). The
+Entries were brought up to date on 2026-12-23 (through migration `10.183`). The
 detailed 2026-11-16 boundary and log notes are in [feature-log.md](feature-log.md). The compact area index lives in CLAUDE.md
 § Current status; full
 per-domain rules live in [agent-invariants.md](agent-invariants.md).
@@ -1711,3 +1711,27 @@ what is unproven: [ai-log-diagnosis-2026-12-23.md](architecture/ai-log-diagnosis
 - Fifteen contract files used stubs or source patterns that did not know the module check. They were updated, and new checks cover
   sales and Kiosk reports, VAT files, web chat and the Administrator-only mutation.
 - Not checked on this branch: the production build, the browser smokes, a real shop.
+
+**Recheck follow-up (2026-12-23; branch `claude/recheck-followup-20261223`, `10.181`, not applied to production).** Each finding and its
+test: [full-system-recheck-2026-12-23.md § Follow-up](architecture/full-system-recheck-2026-12-23.md#follow-up-on-10179-and-the-release-inventory).
+- **Order status email (`10.181`):** saved in the same transaction as the status change and sent after it. Up to five attempts in 24 hours.
+  When the provider may already have accepted a message, it is held as `UNKNOWN` and never sent again. An email problem never undoes an
+  order. No email was sent through a real provider, and staff cannot see or resend a held message yet.
+- **Release checks:** three command-line safety checks did nothing, and still reported success, when started through a linked folder. Fixed.
+- **Module access (`10.179`):** writes, shop isolation, refusal, races and reruns are now proven on a real database.
+- **Release inventory:** 202 features. Every row of the feature inventory names its ID and the gate fails if the two lists drift. Pilot and
+  production evidence is separate and empty for every feature. SOP and work control was marked ready; it is a pilot.
+- **Stock-only shops:** Dashboard and Reports asked for reports the shop has not enabled while its modules were still loading. They now wait.
+- **Held order emails:** `/admin/orders` lists order status emails that will not be sent again by themselves and lets staff with `order.cancel` send one again after confirming. No migration beyond `10.181`; no real provider send.
+
+**Full-system recheck, round 2 (2026-12-23; branch `claude/recheck-followup-20261223`, `10.182`–`10.183`, not applied to production).**
+Each finding and its test: [full-system-recheck-2026-12-23-round2.md](architecture/full-system-recheck-2026-12-23-round2.md).
+- **Money:** deposit cash stays in the shift that took it, every partial return gets a credit note, and a mixed-payment return gives a
+  card only what the return took from it. An unreadable opening float is refused, not saved as 0.
+- **Orders:** an order with a slip, a deposit or a payment is no longer released or cancelled silently. Finished shipments stay finished.
+- **Chat:** "order the same again" now shows a summary and waits for the customer's yes, like every other order.
+- **Access:** staff limited to a branch no longer see or change payments and parcels of other branches. Reports and AI tools of a module
+  are closed for a shop that has not opened it, and a shop cannot opt in without the modules its records need.
+- **Restaurant:** a table with an unpaid split bill cannot take another party.
+- **Held order emails:** a late success is recorded, stuck messages show even when no scheduled job runs, and long lists open in steps.
+- **Reliability:** a Redis outage costs one short wait, not one per call; public requests have a size limit.

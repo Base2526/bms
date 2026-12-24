@@ -51,6 +51,24 @@ export async function readBoundedWebhookText(
   }
 }
 
+/**
+ * JSON object of a request whose sender is not known yet (public page, or a POS route that takes the
+ * PIN from the body). A missing or broken body is `{}`; null means it was larger than the limit.
+ */
+export async function readSmallJson(
+  request: { headers: Headers; body: ReadableStream<Uint8Array> | null },
+  maxBytes = 256 * 1024,
+): Promise<Record<string, unknown> | null> {
+  const result = await readBoundedWebhookText(request, maxBytes);
+  if (!result.ok) return result.status === 413 ? null : {};
+  try {
+    const value: unknown = JSON.parse(result.text);
+    return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+  } catch {
+    return {};
+  }
+}
+
 /** Parse multipart only after its entire request has passed a byte-accurate bound. */
 export async function readBoundedFormData(
   request: { headers: Headers; body: ReadableStream<Uint8Array> | null },

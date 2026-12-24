@@ -20,6 +20,7 @@ import {
 } from "@/lib/bms/payments";
 import { requirePermission } from "@/lib/bms/permissions";
 import { getTenantId } from "@/lib/bms/tenant";
+import { allowedBranches, assertBranchAccess, canAccessBranch } from "./branchGuard";
 import { audit } from "@/lib/bms/audit";
 import { requireAuth } from "@/lib/auth";
 import { GraphQLError } from "graphql/error";
@@ -43,11 +44,13 @@ export const bmsPaymentsResolvers = {
         status: args.status ?? null,
         limit: args.limit ?? 50,
         offset: args.offset ?? 0,
+        allowedLocationIds: await allowedBranches(ctx),
       });
     },
 
     async bmsPayment(_p: unknown, args: { id: string }, ctx: any) {
       await requirePermission(ctx, "payment.view");
+      if (!(await canAccessBranch(ctx, { paymentId: args.id }))) return null;
       return getPayment(getTenantId(ctx), args.id);
     },
   },
@@ -62,6 +65,7 @@ export const bmsPaymentsResolvers = {
       ctx: any
     ) {
       await requirePermission(ctx, "payment.submit");
+      await assertBranchAccess(ctx, { orderId: args.orderId });
       const res = await submitPayment({
         tenantId: getTenantId(ctx),
         orderId: args.orderId,
@@ -89,6 +93,7 @@ export const bmsPaymentsResolvers = {
       if (args.confirmed !== true) {
         throw new GraphQLError("ต้องยืนยันการรับชำระ", { extensions: { code: "BAD_USER_INPUT" } });
       }
+      await assertBranchAccess(ctx, { paymentId: args.id });
       const res = await confirmPayment(getTenantId(ctx), args.id, actorOf(ctx));
       if (res.status === "CONFIRMED") {
         return { status: "CONFIRMED", paymentId: args.id, message: res.orderPaid ? "ยืนยันแล้ว · ออร์เดอร์เป็น PAID" : "ยืนยันการชำระแล้ว" };
@@ -104,18 +109,21 @@ export const bmsPaymentsResolvers = {
 
     async bmsRejectPayment(_p: unknown, args: { id: string; note?: string }, ctx: any) {
       await requirePermission(ctx, "payment.confirm");
+      await assertBranchAccess(ctx, { paymentId: args.id });
       const ok = await rejectPayment(getTenantId(ctx), args.id, args.note ?? null, actorOf(ctx));
       return ok;
     },
 
     async bmsRefundPayment(_p: unknown, args: { id: string }, ctx: any) {
       await requirePermission(ctx, "payment.refund");
+      await assertBranchAccess(ctx, { paymentId: args.id });
       const ok = await refundPayment(getTenantId(ctx), args.id, actorOf(ctx));
       return ok;
     },
 
     async bmsVerifyPaymentSlip(_p: unknown, args: { id: string }, ctx: any) {
       await requirePermission(ctx, "payment.confirm");
+      await assertBranchAccess(ctx, { paymentId: args.id });
       const res = await verifyPaymentSlip(getTenantId(ctx), args.id, actorOf(ctx));
       if (!res) return null;
       return res;

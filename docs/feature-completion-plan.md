@@ -5,7 +5,7 @@ and pilot gates are tracked in the [2026-12-14 ledger](architecture/retail-growt
 The historical progress below is unchanged by source-only implementation.
 
 Status: implementation backlog, not a production certification. Rechecked against the repository
-on 2026-11-17. The release registry remains `baseline-in-progress`; a code status, a migration
+on 2026-11-17. The release registry was reconciled with the inventory on 2026-12-23; a code status, a migration
 filename, or a linked test does not prove tenant enablement or live-provider behavior.
 The current source audit and remaining verification gates are tracked in
 [full-feature-recheck-2026-12-10.md](architecture/full-feature-recheck-2026-12-10.md);
@@ -15,8 +15,8 @@ The 2026-12-08 POS+ flow closure work is tracked separately in the
 close the restored-DB or target-tenant release gates.
 The detailed work packages at the end of this document cover the 36 known gaps from the
 2026-11-17 recheck. They are a scoped backlog, not a promise that the registry is exhaustive.
-The 2026-12-07 registry check reports 96 known features and two without direct feature-level
-test links; the tracker below preserves the 2026-11-17 progress snapshot. New Kiosk source
+Run `npm run release:features:check` for the current feature count; every feature has a test
+link. The tracker below preserves the 2026-11-17 progress snapshot. New Kiosk source
 evidence and remaining physical gates are in the
 [connection/printer ledger](architecture/kiosk-backend-printer-recheck-2026-12-07.md).
 
@@ -32,7 +32,7 @@ closed.** “Repository progress” is the 2026-11-17 review snapshot; it is not
 | C | Money, stock and order integrity | Existing service and pure/DB contract suites identified; shipment audit moved into its transaction | Restored DB races, replay/rollback, backup restore and shipment-create idempotency policy |
 | D | Retail web cart and pickup | Server-reviewed variant/pack cart, branch pickup selection, staff ready/handover/email and signed checkout are in source | `10.160`–`10.161` DB/browser/provider proof, uncollected-order policy and end-to-end branch pilot |
 | E | Branch pricing | Base/pack branch overrides, promotion windows, return snapshots and `10.116` dated branch prices exist in source | Isolated DB/browser proof, cross-channel satang tests and target rollout |
-| F | Restaurant counter and notifications | Pickup email templates/queue code exist; report digest now dispatches hourly for local send hours | Apply migrations, durable status-email retry, printer/display tests and branch pilot |
+| F | Restaurant counter and notifications | Pickup email templates/queue code exist; report digest now dispatches hourly for local send hours | Apply migrations (status-email queue is `10.181`), live mail provider test, printer/display tests and branch pilot |
 | G | Mobile and desktop POS | Native suites exist; code and packaging work is active | Signed builds, reconnect/replay, device and OS hardware matrix |
 | H | External providers and delivery | Adapter scaffolds and capability gates exist | Contracts, verified signatures, sandbox/shadow/live reconciliation and carrier booking policy |
 | I | Tax, finance, pharmacy and operations | e-Tax cron now uses central auth/history and reports partial failure; regulated workflows remain gated | Isolated DB/clinical/finance checks, licensed pharmacist, real sender/provider and branch pilots |
@@ -105,8 +105,8 @@ gate passes. Keep each change small enough to review and release independently.
 
 ## Wave 0: release evidence
 
-- Reconcile every human inventory row and newer domain workflow to a stable registry ID or an
-  explicit planned-work entry. Do not publish registry counts as a total before this is complete.
+- Done 2026-12-23: every human inventory row has a stable registry ID or is an explicit planned
+  row, and the gate fails when they drift ([release-feature-control.md](release-feature-control.md)).
 - Link a test only if it exercises that feature's service, adapter or caller. A link identifies a
   suite; the manifest must not claim that it ran or passed. Keep `maxUnmappedTests` at the actual
   remaining baseline so unmapped evidence cannot silently grow.
@@ -145,9 +145,8 @@ credential pilot. Their remaining acceptance work stays in the detailed packages
 links the cron auth/history/partial-failure contract. Neither link proves payment rollback, e-Tax
 queue eligibility or live provider submission; those checks remain open.
 
-The remaining older inventory rows also need stable IDs or explicit planned-work entries before
-changing `baseline-in-progress` to `complete`. The 2 rows above are only the current registry's
-test-link debt.
+The older inventory rows received stable IDs or explicit planned rows on 2026-12-23, and the
+registry scope is now `reconciled`. No feature is without a test link.
 
 ## Wave 1: core business correctness
 
@@ -230,9 +229,10 @@ has code and migrations `10.112`–`10.113`:
 verify issuance after sale, same-number replay, kitchen ready/undo, void, public-board redaction,
 display windows and hardware. SMS/LINE queue calling is separate provider work.
 
-Order-status email is currently fire-and-forget after commit. A provider failure can lose a
-notification without retry; a durable outbox and replay/duplicate-send policy need design and DB
-tests before calling delivery reliable.
+Order-status email is queued with the status change since `10.181`, with bounded retry and no automatic
+resend after an uncertain result ([order.md](business/order.md)). It is tested on a throwaway database
+only: a live provider is still open. Staff can list held messages on `/admin/orders` and send one again
+after confirming (`order.cancel`).
 
 Exit: customer and operator can complete each workflow end to end on desktop and mobile browser
 widths, with DB race/rollback evidence and no invented payment or fulfillment state.
@@ -295,8 +295,7 @@ counter, `P3` depends on provider authority, `P4` is regulated, `P5` is pilot qu
 
 **[32] Complete the release inventory and tenant rollout record.**
 
-- Reconcile every row in `feature-inventory.md` and newer domain docs with a stable registry ID or
-  an explicit planned-work entry; correct dated contradictions such as retail cart, scheduled branch
+- Row-to-ID reconciliation is done (2026-12-23) and checked by the gate. Still correct dated contradictions such as retail cart, scheduled branch
   prices, pickup queue and the Desktop station-printer pilot. Add direct workflow tests for the two
   unmapped IDs listed above, without claiming that a link means the suite passed.
 - Generate a manifest from an exact clean commit. Store its artifact digest, applied target
@@ -426,8 +425,8 @@ counter, `P3` depends on provider authority, `P4` is regulated, `P5` is pilot qu
 
 **[22] Make status email durable and qualify tax-PDF/SMTP delivery.**
 
-- Convert fire-and-forget order-status email to a committed outbox with explicit retry and
-  uncertain-send reconciliation; define a stable message key and bounded backoff. Confirm all
+- Done in source (`10.181`): committed order-status outbox, bounded backoff, uncertain sends held.
+  Still open: a staff view or resend for `UNKNOWN`/`FAILED` messages (owner decision). Confirm all
   `10.114` pickup templates on the target before enabling the caller.
 - With a verified sender, exercise success, timeout, provider rejection, retry and duplicate
   prevention for status emails and `10.58` invoice PDFs; apply `10.59` before SMTP logging. Exit

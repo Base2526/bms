@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
-import { orderEmailTemplateKey, type OrderEmailKey } from "../apps/web/lib/bms/orderEmailPolicy.ts";
+import * as orderEmailPolicy from "../apps/web/lib/bms/orderEmailPolicy.ts";
 import { REQUIRED_PICKUP_EMAIL_TEMPLATES, missingPickupEmailTemplates } from "./orderEmailReadiness.mts";
 
+type OrderEmailKey = orderEmailPolicy.OrderEmailKey;
+const { orderEmailTemplateKey } = orderEmailPolicy;
 const read = (relative: string) => readFileSync(new URL(`../${relative}`, import.meta.url), "utf8");
 const require = createRequire(new URL("../apps/web/package.json", import.meta.url));
 const ts = require("typescript") as typeof import("typescript");
@@ -15,8 +17,17 @@ function emailHarness(fulfillmentType: string | null) {
   const source = ts.transpileModule(read("apps/web/lib/bms/orderNotify.ts"), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
+  let queued: { id: string; order_id: string; status_key: OrderEmailKey; attempts: number } | null = null;
+  const client = { release() {}, query: async (sql: string) => {
+    if (!sql.includes("FOR UPDATE OF e SKIP LOCKED")) return { rows: [], rowCount: 0 };
+    const rows = queued ? [queued] : [];
+    queued = null;
+    return { rows, rowCount: rows.length };
+  } };
   const mocks: Record<string, unknown> = {
-    "@/lib/db": { query: async (sql: string) => {
+    "./tenant": { beginTenantTx: async () => {} },
+    "./audit": { insertAuditInTx: async () => { throw new Error("automatic delivery is not a staff resend"); } },
+    "@/lib/db": { getClient: async () => client, query: async (sql: string) => {
       if (sql.includes("FROM bms_orders")) return { rows: [{ id: "12345678-order", total_amount: "100.00", shipping_fee: "0", fulfillment_type: fulfillmentType, pickup_location_name: "Main", customer_name: "Buyer", customer_email: "buyer@example.test", preferred_language: "en" }] };
       if (sql.includes("FROM bms_order_items")) return { rows: [] };
       if (sql.includes("FROM bms_shipments")) { calls.shipmentReads++; return { rows: [{ carrier: "Carrier", tracking_no: "TRACK" }] }; }
@@ -29,12 +40,15 @@ function emailHarness(fulfillmentType: string | null) {
     },
     "./storeProfile": { DEFAULT_EMAIL_THEME_COLOR: "#000000", getStoreProfile: async () => ({ currency: "THB", contactEmail: "shop@example.test" }) },
     "./platform": { getTenantName: async () => "Shop" },
-    "./orderEmailPolicy": { orderEmailTemplateKey },
+    "./orderEmailPolicy": orderEmailPolicy,
   };
   new Function("require", "module", "exports", source)(
     (key: string) => key in mocks ? mocks[key] : require(key), module, module.exports,
   );
-  return { calls, notify: module.exports.notifyOrderStatusEmail as (tenantId: string, orderId: string, status: OrderEmailKey) => Promise<void> };
+  return { calls, notify: async (tenantId: string, orderId: string, status: OrderEmailKey) => {
+    queued = { id: "email", order_id: orderId, status_key: status, attempts: 0 };
+    await module.exports.deliverOrderStatusEmails(tenantId, orderId);
+  } };
 }
 
 test("only persisted pickup fulfillment selects pickup-specific status mail", () => {
@@ -74,7 +88,7 @@ test("retail staff ready event sends bilingual pickup-ready mail only after comm
   assert.deepEqual(pickup.calls.templates, ["order.pickup.ready"]);
   assert.equal(pickup.calls.shipmentReads, 0);
   assert.equal(pickup.calls.messages.length, 1);
-  assert.match(service, /export async function markRetailPickupReady[\s\S]*await client\.query\("COMMIT"\);[\s\S]*notifyOrderStatusEmail\(tenantId, orderId, "ready"\)/);
+  assert.match(service, /export async function markRetailPickupReady[\s\S]*await enqueueOrderStatusEmailInTx\(client, tenantId, orderId, "ready"\);\n    await client\.query\("COMMIT"\);\n    void deliverOrderStatusEmails\(tenantId, orderId\);/);
   for (const locale of ["th", "en"]) assert.match(migration, new RegExp(`\\('order\\.pickup\\.ready', '${locale}', 1, true, true,`));
   assert.match(migration, /ON CONFLICT \(key, locale, version\) DO NOTHING/);
 });

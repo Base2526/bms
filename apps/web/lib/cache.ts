@@ -12,11 +12,22 @@ import Redis from "ioredis";
 
 const url = process.env.REDIS_URL || "redis://redis:6379";
 
+let down = false;
 const client = new Redis(url, {
   lazyConnect: true,
   maxRetriesPerRequest: 1,
-  retryStrategy: (times) => Math.min(times * 200, 2000),
+  retryStrategy: (times) => {
+    down = times > 3;
+    return Math.min(times * 200, 2000);
+  },
 });
+client.on("ready", () => { down = false; });
+
+// A command waits for the next reconnect attempt, up to 2 s. A short blip is worth waiting for (an
+// invalidation must not be lost); during an outage that wait was added to every order, many times over.
+function assertRedisUp() {
+  if (down) throw new Error("redis is down");
+}
 
 client.on("error", (err) => {
   console.error("[cache] redis error (ignored, falling back to source)", err?.message ?? err);
@@ -41,6 +52,7 @@ export async function getOrSetCache<T>(
   loader: () => Promise<T>
 ): Promise<T> {
   try {
+    assertRedisUp();
     const raw = await client.get(keyFor(key));
     if (raw !== null) return JSON.parse(raw) as T;
   } catch (err: any) {
@@ -50,6 +62,7 @@ export async function getOrSetCache<T>(
   const value = await loader();
 
   try {
+    assertRedisUp();
     await client.set(keyFor(key), JSON.stringify(value), "EX", ttlSeconds);
   } catch (err: any) {
     console.error("[cache] set failed (ignored)", key, err?.message ?? err);
@@ -61,6 +74,7 @@ export async function getOrSetCache<T>(
 /** Invalidate one exact key. Call this right after any write that changes what a cached read would return. */
 export async function invalidateCache(key: string): Promise<void> {
   try {
+    assertRedisUp();
     await client.del(keyFor(key));
   } catch (err: any) {
     console.error("[cache] invalidate failed (ignored)", key, err?.message ?? err);
@@ -70,6 +84,7 @@ export async function invalidateCache(key: string): Promise<void> {
 /** Invalidate every key matching `prefix*` — use sparingly (SCAN, not KEYS, so it won't block Redis on a big keyspace). */
 export async function invalidateCachePrefix(prefix: string): Promise<void> {
   try {
+    assertRedisUp();
     const pattern = `${keyFor(prefix)}*`;
     let cursor = "0";
     do {

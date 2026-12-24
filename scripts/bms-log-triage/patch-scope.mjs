@@ -6,6 +6,7 @@
 //   node scripts/bms-log-triage/patch-scope.mjs   → prints the files to commit, exit 1 on any other change
 // =============================================================
 import { execFileSync } from "node:child_process";
+import { realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 const ALLOWED = [
@@ -34,7 +35,9 @@ export function checkPatchScope(files) {
   return { ok: true, files };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+// Node resolves symlinks in import.meta.url but not in argv: without realpath a check started through
+// a linked folder (macOS /var, a linked release directory) exits 0 without checking anything.
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   const result = checkPatchScope(changedFiles(execFileSync("git", ["status", "--porcelain=v1", "-z", "--untracked-files=all"], { encoding: "utf8" })));
   if (!result.ok) { console.error(`triage patch refused: ${result.reason}`); process.exit(1); }
   if (result.files.length) console.log(result.files.join("\n"));

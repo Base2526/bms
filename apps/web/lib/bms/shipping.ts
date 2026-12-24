@@ -14,7 +14,7 @@
 import { getClient, query } from "@/lib/db";
 import { consumeReservedOrderStockInTx } from "./orderShippingStock";
 import { beginTenantTx } from "./tenant";
-import { notifyOrderStatusEmail } from "./orderNotify";
+import { deliverOrderStatusEmails, enqueueOrderStatusEmailInTx } from "./orderNotify";
 import { getCarrierClient } from "./carriers";
 import { runCarrierCall } from "./carriers/safeCall";
 import { buildTrackingSnapshot, getMasterCarrier } from "./shippingMaster";
@@ -554,6 +554,7 @@ export async function createShipment(input: CreateShipmentInput): Promise<Create
         ...(input.auditVia ? { via: input.auditVia } : {}),
       })]
     );
+    if (orderShipped) await enqueueOrderStatusEmailInTx(client, tenantId, input.orderId, "shipped");
 
     await client.query("COMMIT");
   } catch (err) {
@@ -563,7 +564,7 @@ export async function createShipment(input: CreateShipmentInput): Promise<Create
     client.release();
   }
 
-  if (orderShipped) void notifyOrderStatusEmail(tenantId, input.orderId, "shipped");
+  if (orderShipped) void deliverOrderStatusEmails(tenantId, input.orderId);
 
   // A supplied tracking number means staff already created the parcel externally.
   // Otherwise book only after the inventory transaction has committed and released its locks.
@@ -702,15 +703,35 @@ export async function updateTracking(
 }
 
 // ---- set status (DELIVERED → order COMPLETED) ----------------
+/** Staff may correct a parcel still on its way. A finished one only goes from delivered to returned. */
+function canSetShipmentStatus(current: ShipmentStatus, next: ShipmentStatus): boolean {
+  if (current === "DELIVERED") return next === "RETURNED";
+  return current !== "RETURNED" && current !== "CANCELLED";
+}
+
 export async function setShipmentStatus(
   tenantId: string,
   shipmentId: string,
-  status: ShipmentStatus
+  status: ShipmentStatus,
+  actor = "system"
 ): Promise<boolean> {
   if (!SHIPMENT_STATUSES.includes(status)) return false;
   const client = await getClient();
   try {
     await beginTenantTx(client, tenantId);
+
+    const current = (await client.query<{ status: ShipmentStatus }>(
+      `SELECT status FROM bms_shipments WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
+      [tenantId, shipmentId]
+    )).rows[0]?.status;
+    if (current === status) {
+      await client.query("ROLLBACK");
+      return true; // a repeated click: already so, nothing to write twice
+    }
+    if (!current || !canSetShipmentStatus(current, status)) {
+      await client.query("ROLLBACK");
+      return false;
+    }
 
     const ship = await client.query<{ order_id: string }>(
       `UPDATE bms_shipments
@@ -741,10 +762,16 @@ export async function setShipmentStatus(
         [tenantId, ship.rows[0].order_id]
       );
       orderCompleted = (ord.rowCount ?? 0) > 0;
+      if (orderCompleted) await enqueueOrderStatusEmailInTx(client, tenantId, ship.rows[0].order_id, "completed");
     }
 
+    await client.query(
+      `INSERT INTO bms_audit_log (tenant_id, actor, action, target, meta) VALUES ($1,$2,$3,$4,$5::jsonb)`,
+      [tenantId, actor, status === "CANCELLED" ? "shipping.cancel" : "shipping.set_status", shipmentId,
+        JSON.stringify({ from: current, status, orderCompleted })]
+    );
     await client.query("COMMIT");
-    if (orderCompleted) void notifyOrderStatusEmail(tenantId, ship.rows[0].order_id, "completed");
+    if (orderCompleted) void deliverOrderStatusEmails(tenantId, ship.rows[0].order_id);
     return true;
   } catch (err) {
     try { await client.query("ROLLBACK"); } catch {}
@@ -755,8 +782,8 @@ export async function setShipmentStatus(
 }
 
 /** ยกเลิก shipment (ไม่คืนสต็อก — ใช้ order return แทนถ้าต้องคืนของ) */
-export function cancelShipment(tenantId: string, shipmentId: string) {
-  return setShipmentStatus(tenantId, shipmentId, "CANCELLED");
+export function cancelShipment(tenantId: string, shipmentId: string, actor?: string) {
+  return setShipmentStatus(tenantId, shipmentId, "CANCELLED", actor);
 }
 
 // ---- read ----------------------------------------------------
@@ -777,7 +804,8 @@ export async function getShipment(tenantId: string, id: string) {
 
 export async function listShipments(
   tenantId: string,
-  opts: { search?: string | null; orderId?: string | null; status?: string | null; limit?: number; offset?: number } = {}
+  opts: { search?: string | null; orderId?: string | null; status?: string | null; limit?: number; offset?: number;
+    allowedLocationIds?: string[] | null } = {}
 ) {
   const limit = Math.min(Math.max(Number(opts.limit ?? 50), 1), 200);
   const offset = Math.max(Number(opts.offset ?? 0), 0);
@@ -802,9 +830,11 @@ export async function listShipments(
           OR COALESCE(tracking_no, '') ILIKE '%' || $6 || '%'
           OR COALESCE(note, '') ILIKE '%' || $6 || '%'
         )
+        AND ($7::uuid[] IS NULL OR EXISTS (SELECT 1 FROM bms_orders o WHERE o.tenant_id = bms_shipments.tenant_id
+          AND o.id = bms_shipments.order_id AND o.location_id = ANY($7)))
       ORDER BY created_at DESC
       LIMIT $4 OFFSET $5`,
-    [tenantId, opts.orderId ?? null, opts.status ?? null, limit, offset, search]
+    [tenantId, opts.orderId ?? null, opts.status ?? null, limit, offset, search, opts.allowedLocationIds ?? null]
   );
   return res.rows;
 }
@@ -926,6 +956,13 @@ export async function syncShipmentLive(tenantId: string, shipmentId: string): Pr
       );
     }
 
+    if (shipmentStatus !== current.status) {
+      await dbClient.query(
+        `INSERT INTO bms_audit_log (tenant_id, actor, action, target, meta)
+         VALUES ($1,'system:carrier-sync','shipping.set_status',$2,$3::jsonb)`,
+        [tenantId, shipmentId, JSON.stringify({ from: current.status, status: shipmentStatus, source: result.source })]
+      );
+    }
     if (shipmentStatus === "DELIVERED" && current.status !== "DELIVERED") {
       const order = await dbClient.query(
         `UPDATE bms_orders SET status = 'COMPLETED', updated_at = now()
@@ -933,7 +970,10 @@ export async function syncShipmentLive(tenantId: string, shipmentId: string): Pr
         [tenantId, current.order_id]
       );
       completedOrder = (order.rowCount ?? 0) > 0;
-      if (completedOrder) completedOrderId = current.order_id;
+      if (completedOrder) {
+        completedOrderId = current.order_id;
+        await enqueueOrderStatusEmailInTx(dbClient, tenantId, current.order_id, "completed");
+      }
     }
     await dbClient.query("COMMIT");
   } catch (error) {
@@ -943,7 +983,7 @@ export async function syncShipmentLive(tenantId: string, shipmentId: string): Pr
     dbClient.release();
   }
 
-  if (completedOrderId) void notifyOrderStatusEmail(tenantId, completedOrderId, "completed");
+  if (completedOrderId) void deliverOrderStatusEmails(tenantId, completedOrderId);
 
   return {
     status: "SYNCED",

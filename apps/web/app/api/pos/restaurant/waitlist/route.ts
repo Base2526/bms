@@ -9,6 +9,7 @@ import {
 } from "@/lib/bms/restaurantWaitlist";
 import { withRouteErrorLog } from "@/lib/log/routeError";
 import { authenticateRestaurantMutation, authenticateRestaurantRead } from "../routeAuth";
+import { readSmallJson } from "@/lib/bms/webhookBody";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -20,7 +21,8 @@ async function handleGET(req: NextRequest) {
 }
 
 async function handlePOST(req: NextRequest) {
-  const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+  const body = await readSmallJson(req);
+  if (!body) return NextResponse.json({ error: "ข้อมูลที่ส่งมามีขนาดใหญ่เกินไป" }, { status: 413 });
   // คิว/จองใช้ `pos.sell` เหมือนการเปิดโต๊ะ — ไม่มี action ไหนขยับเงินหรือสต็อก และจังหวะ
   // ที่ขยับจริง (เปิดบิลตอนพาไปนั่ง) เดินผ่านด่านเดียวกับหน้าผังโต๊ะอยู่แล้ว
   const auth = await authenticateRestaurantMutation(req, body, "pos.sell");

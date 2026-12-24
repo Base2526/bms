@@ -29,6 +29,7 @@ export async function withCostingFixture(work: (f: Awaited<ReturnType<typeof cre
         "bms_buffet_runs", "bms_buffet_plan_versions", "bms_buffet_plans", "bms_buffet_package_versions", "bms_buffet_packages",
         "bms_restaurant_launch_requests", "bms_restaurant_launch_scenario_versions", "bms_restaurant_launch_scenarios", "bms_restaurant_launch_plans",
         "bms_inventory_wastage", "bms_stock_transfers", "bms_purchase_orders", "bms_suppliers",
+        "bms_pos_deposits", "bms_shipments", "bms_store_credit_ledger", "bms_store_credits",
         "bms_pos_refund_allocations", "bms_pos_return_items", "bms_pos_returns", "bms_tax_documents",
         "bms_payments", "bms_pos_cash_movements", "bms_kitchen_tickets", "bms_order_item_lots", "bms_order_items",
         "bms_order_discounts", "bms_order_extra_lines", "bms_orders", "bms_restaurant_checks", "bms_pos_expenses",
