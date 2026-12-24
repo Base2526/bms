@@ -58,8 +58,9 @@ async function requireBranch(client: PoolClient, tenantId: string, locationId: s
   if (!found.rowCount) throw new RetailKioskError("UNAVAILABLE", "สาขาหรือประเภทร้านไม่พร้อมใช้งาน");
 }
 
+/** `ownOrderId`: the proposal's own PENDING bill, whose reservation is stock this quote may use. */
 async function quote(client: PoolClient, scope: Pick<Scope, "tenantId" | "locationId">,
-  lines: RetailKioskLine[]): Promise<Quote> {
+  lines: RetailKioskLine[], ownOrderId: string | null = null): Promise<Quote> {
   const skus = [...new Set(lines.map((line) => line.sku))];
   const allowed = await client.query<{ product_sku: string }>(
     `SELECT kp.product_sku FROM bms_retail_kiosk_products kp
@@ -109,9 +110,18 @@ async function quote(client: PoolClient, scope: Pick<Scope, "tenantId" | "locati
   }
   for (const need of stockNeeds.values()) {
     const stock = await client.query<{ available: string | null }>(
-      `SELECT ${usableStockSql("i")}::text AS available FROM bms_inventory i
-        WHERE i.tenant_id=$1 AND i.location_id=$2 AND i.product_sku=$3 AND i.size=$4`,
-      [scope.tenantId, scope.locationId, need.sku, need.size]);
+      `SELECT ${usableStockSql("i")}::text AS available
+         FROM (SELECT inv.tenant_id, inv.location_id, inv.product_sku, inv.size, inv.current_stock,
+                      inv.reserved_stock - COALESCE((
+                        SELECT SUM(own.qty) FROM bms_order_stock_lines own
+                          JOIN bms_orders o ON o.tenant_id=own.tenant_id AND o.id=own.order_id
+                           AND o.status='PENDING'
+                         WHERE own.tenant_id=inv.tenant_id AND own.order_id=$5::uuid
+                           AND own.location_id=inv.location_id AND own.product_sku=inv.product_sku
+                           AND own.size=inv.size), 0) AS reserved_stock
+                 FROM bms_inventory inv
+                WHERE inv.tenant_id=$1 AND inv.location_id=$2 AND inv.product_sku=$3 AND inv.size=$4) i`,
+      [scope.tenantId, scope.locationId, need.sku, need.size, ownOrderId]);
     if (Number(stock.rows[0]?.available ?? 0) < need.qty)
       throw new RetailKioskError("CONFLICT", "สต็อกสาขานี้ไม่พอ กรุณาให้พนักงานตรวจที่ POS");
   }
@@ -399,8 +409,8 @@ export async function acceptedRetailKioskSale(tenantId: string, locationId: stri
     if (!row || !["ACCEPTED", "SOLD"].includes(row.status))
       throw new RetailKioskError("CONFLICT", "คำขอนี้ยังไม่พร้อมขาย");
     if (row.status === "SOLD") return { status: "SOLD" as const, orderId: row.order_id };
-    const pendingOrder = await client.query<{ pos_device_id: string; pos_shift_id: string; status: string }>(
-      `SELECT pos_device_id,pos_shift_id,status FROM bms_orders
+    const pendingOrder = await client.query<{ id: string; pos_device_id: string; pos_shift_id: string; status: string }>(
+      `SELECT id,pos_device_id,pos_shift_id,status FROM bms_orders
         WHERE tenant_id=$1 AND idempotency_key=$2 AND channel='pos' LIMIT 1`,
       [tenantId, `retail-kiosk:${submissionId}`]);
     if (pendingOrder.rows[0] && (pendingOrder.rows[0].pos_device_id !== deviceId ||
@@ -408,7 +418,7 @@ export async function acceptedRetailKioskSale(tenantId: string, locationId: stri
       throw new RetailKioskError("CONFLICT", "คำขอนี้มีบิลค้างบนเครื่องหรือกะอื่น ให้พนักงานตรวจบิลก่อนขายต่อ");
     if (pendingOrder.rows[0] && pendingOrder.rows[0].status !== "PENDING")
       throw new RetailKioskError("CONFLICT", "คีย์คำขอนี้ถูกใช้กับบิลสถานะอื่น ให้พนักงานตรวจบิลก่อนขายต่อ");
-    const current = await quote(client, { tenantId, locationId }, row.items);
+    const current = await quote(client, { tenantId, locationId }, row.items, pendingOrder.rows[0]?.id ?? null);
     if (pendingOrder.rows[0]?.status === "PENDING" &&
       current.fingerprint !== row.accepted_fingerprint) {
       throw new RetailKioskError("CONFLICT",
