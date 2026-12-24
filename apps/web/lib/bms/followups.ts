@@ -360,7 +360,9 @@ export async function classifyConversationIntent(
 
 const INTENT_STALE_MS = 24 * 60 * 60 * 1000; // reclassify if the latest intent row is older than this
 
-async function getOrClassifyIntent(tenantId: string, conversationId: string): Promise<FollowupIntent> {
+async function getOrClassifyIntent(
+  tenantId: string, conversationId: string, lastCustomerAt: Date | string,
+): Promise<FollowupIntent> {
   const latest = await query<{ intent: string; detected_at: Date | string }>(
     `SELECT intent, detected_at FROM bms_conversation_intents
       WHERE conversation_id = $1 AND tenant_id = $2 ORDER BY detected_at DESC LIMIT 1`,
@@ -368,8 +370,10 @@ async function getOrClassifyIntent(tenantId: string, conversationId: string): Pr
   );
   const row = latest.rows[0];
   if (row) {
-    const age = Date.now() - new Date(row.detected_at).getTime();
-    if (age < INTENT_STALE_MS) return row.intent as FollowupIntent;
+    // Nothing new from the customer means nothing new to classify. The candidate query uses the same rule.
+    const detectedAt = new Date(row.detected_at).getTime();
+    if (detectedAt >= new Date(lastCustomerAt).getTime()
+      || Date.now() - detectedAt < INTENT_STALE_MS) return row.intent as FollowupIntent;
   }
   const fresh = await classifyConversationIntent(tenantId, conversationId);
   return fresh.intent;
@@ -521,6 +525,9 @@ async function generateFollowupMessage(
 
 const CANDIDATE_BATCH = 200;
 const DUE_JOB_BATCH = 100;
+/** Fleet runs only: the most one shop can take from a batch, so a busy shop never holds up the rest. */
+const CANDIDATES_PER_TENANT = 50;
+const DUE_JOBS_PER_TENANT = 25;
 /**
  * นานแค่ไหนที่งานหนึ่งใบถือว่า "มีคนกำลังทำอยู่" หลังถูกเคลม — ต้องยาวกว่าเวลาที่ใช้สร้างข้อความ
  * ด้วย AI + ส่งออก channel จริง แต่สั้นพอให้งานที่ค้างเพราะ process ตายกลับมาทำใหม่ได้ไว
@@ -674,17 +681,32 @@ function computeQueueScore(args: {
   return { score: clampScore(score), reasons };
 }
 
-async function scheduleNewJobs(tenantId?: string): Promise<number> {
-  // conversations with no PENDING job at all, still open, and not last-answered by staff
-  // (staff already engaged — don't auto-follow-up over a human)
+async function scheduleNewJobs(tenantId?: string): Promise<{ created: number; failed: number }> {
+  // Open conversations not last answered by staff (don't auto-follow-up over a human), only in shops
+  // with an enabled rule: a shop without rules must not pay for AI classification. A conversation
+  // already classified to an intent without a rule, or whose rule already has a waiting job, is left
+  // out, otherwise the oldest ones would fill every batch and newer ones would never be looked at.
   const candidates = await query<{ id: string; tenant_id: string; last_message_at: Date | string;
     last_customer_at: Date | string }>(
-    `SELECT c.id, c.tenant_id, c.last_message_at, inbound.last_customer_at
+    `WITH candidate AS (
+     SELECT c.id, c.tenant_id, c.last_message_at, inbound.last_customer_at,
+            row_number() OVER (PARTITION BY c.tenant_id ORDER BY c.last_message_at, c.id) AS shop_turn
        FROM bms_conversations c
        JOIN LATERAL (
          SELECT MAX(m.created_at) AS last_customer_at FROM bms_messages m
           WHERE m.tenant_id=c.tenant_id AND m.conversation_id=c.id AND m.direction='IN'
        ) inbound ON inbound.last_customer_at IS NOT NULL
+       LEFT JOIN LATERAL (
+         SELECT i.intent, i.detected_at FROM bms_conversation_intents i
+          WHERE i.tenant_id=c.tenant_id AND i.conversation_id=c.id
+          ORDER BY i.detected_at DESC LIMIT 1
+       ) known ON known.detected_at >= inbound.last_customer_at
+               OR known.detected_at > now() - ($3 || ' milliseconds')::interval
+       LEFT JOIN LATERAL (
+         SELECT r.id FROM bms_followup_rules r
+          WHERE r.tenant_id=c.tenant_id AND r.intent=known.intent AND r.enabled
+          ORDER BY r.priority DESC, r.created_at ASC LIMIT 1
+       ) matched ON TRUE
       WHERE c.status IN ('OPEN', 'PENDING')
         AND c.channel = ANY($2::text[])
         AND c.last_sender_type IS NOT NULL
@@ -693,40 +715,60 @@ async function scheduleNewJobs(tenantId?: string): Promise<number> {
         AND NOT EXISTS (SELECT 1 FROM bms_followup_jobs j
           WHERE j.conversation_id = c.id AND j.tenant_id = c.tenant_id
             AND j.created_at >= inbound.last_customer_at)
-      ORDER BY c.last_message_at ASC
+        AND EXISTS (SELECT 1 FROM bms_followup_rules r WHERE r.tenant_id=c.tenant_id AND r.enabled)
+        AND (known.intent IS NULL OR (matched.id IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM bms_followup_jobs waiting
+            WHERE waiting.tenant_id=c.tenant_id AND waiting.conversation_id=c.id
+              AND waiting.rule_id=matched.id AND waiting.status='PENDING')))
+     )
+     SELECT id, tenant_id, last_message_at, last_customer_at FROM candidate
+      WHERE shop_turn <= $4
+      ORDER BY shop_turn, last_message_at, id
       LIMIT ${CANDIDATE_BATCH}`,
-    [tenantId ?? null, [...OUTBOUND_PUSH_CHANNELS]]
+    [tenantId ?? null, [...OUTBOUND_PUSH_CHANNELS], String(INTENT_STALE_MS),
+      tenantId ? CANDIDATE_BATCH : CANDIDATES_PER_TENANT]
   );
 
   let created = 0;
+  let failed = 0;
   for (const c of candidates.rows) {
-    const intent = await getOrClassifyIntent(c.tenant_id, c.id);
-    const rule = await matchRule(c.tenant_id, intent);
-    if (!rule) continue; // no matching enabled rule — never invent one
-
-    const client = await getClient();
     try {
-      await beginTenantTx(client, c.tenant_id);
-      const res = await client.query(
-        `INSERT INTO bms_followup_jobs (tenant_id, conversation_id, rule_id, next_run_at)
-         SELECT $1, $2, $3, $4::timestamptz + ($5 || ' minutes')::interval
-          WHERE NOT EXISTS (SELECT 1 FROM bms_followup_jobs
-            WHERE tenant_id=$1 AND conversation_id=$2 AND rule_id=$3
-              AND created_at >= $6::timestamptz)
-         ON CONFLICT (conversation_id, rule_id) WHERE status = 'PENDING' DO NOTHING
-         RETURNING id`,
-        [c.tenant_id, c.id, rule.id, c.last_message_at, rule.delayMinutes, c.last_customer_at]
-      );
-      await client.query("COMMIT");
-      if (res.rowCount) created += 1;
+      if (await scheduleJobFor(c)) created += 1;
     } catch (error) {
-      await client.query("ROLLBACK").catch(() => undefined);
-      throw error;
-    } finally {
-      client.release();
+      failed += 1;
+      console.error("[BMS] followup scheduling failed:", { tenantId: c.tenant_id, conversationId: c.id }, error);
     }
   }
-  return created;
+  return { created, failed };
+}
+
+async function scheduleJobFor(c: { id: string; tenant_id: string; last_message_at: Date | string;
+  last_customer_at: Date | string }): Promise<boolean> {
+  const intent = await getOrClassifyIntent(c.tenant_id, c.id, c.last_customer_at);
+  const rule = await matchRule(c.tenant_id, intent);
+  if (!rule) return false; // no matching enabled rule — never invent one
+
+  const client = await getClient();
+  try {
+    await beginTenantTx(client, c.tenant_id);
+    const res = await client.query(
+      `INSERT INTO bms_followup_jobs (tenant_id, conversation_id, rule_id, next_run_at)
+       SELECT $1, $2, $3, $4::timestamptz + ($5 || ' minutes')::interval
+        WHERE NOT EXISTS (SELECT 1 FROM bms_followup_jobs
+          WHERE tenant_id=$1 AND conversation_id=$2 AND rule_id=$3
+            AND created_at >= $6::timestamptz)
+       ON CONFLICT (conversation_id, rule_id) WHERE status = 'PENDING' DO NOTHING
+       RETURNING id`,
+      [c.tenant_id, c.id, rule.id, c.last_message_at, rule.delayMinutes, c.last_customer_at]
+    );
+    await client.query("COMMIT");
+    return Boolean(res.rowCount);
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 type DueFollowupJob = {
@@ -738,7 +780,7 @@ type DueFollowupJob = {
   job_created_at: Date | string;
 };
 
-async function claimDueJobs(tenantId?: string): Promise<DueFollowupJob[]> {
+async function claimDueJobs(tenantId?: string): Promise<{ jobs: DueFollowupJob[]; failed: number }> {
   // The fleet cron discovers tenants globally, then each write runs with a
   // tenant GUC. Manual runs use only the caller's tenant.
   const tenants = tenantId ? [tenantId] : (await query<{ tenant_id: string }>(
@@ -747,8 +789,13 @@ async function claimDueJobs(tenantId?: string): Promise<DueFollowupJob[]> {
       GROUP BY tenant_id ORDER BY MIN(next_run_at), tenant_id LIMIT ${DUE_JOB_BATCH}`
   )).rows.map(row => row.tenant_id);
   const claimed: DueFollowupJob[] = [];
-  for (const scopedTenantId of tenants) {
-    const remaining = DUE_JOB_BATCH - claimed.length;
+  let failed = 0;
+  // First a turn for every shop, then whatever room is left for shops that still have due jobs.
+  const turns = tenantId ? tenants.map((id) => ({ id, share: DUE_JOB_BATCH }))
+    : tenants.map((id) => ({ id, share: DUE_JOBS_PER_TENANT }));
+  while (turns.length) {
+    const { id: scopedTenantId, share } = turns.shift()!;
+    const remaining = Math.min(share, DUE_JOB_BATCH - claimed.length);
     if (remaining <= 0) break;
     const client = await getClient();
     try {
@@ -767,14 +814,19 @@ async function claimDueJobs(tenantId?: string): Promise<DueFollowupJob[]> {
       );
       await client.query("COMMIT");
       claimed.push(...due.rows);
+      if (!tenantId && share === DUE_JOBS_PER_TENANT && due.rows.length === share) {
+        turns.push({ id: scopedTenantId, share: DUE_JOB_BATCH });
+      }
     } catch (error) {
       await client.query("ROLLBACK").catch(() => undefined);
-      throw error;
+      if (tenantId) throw error;
+      failed += 1;
+      console.error("[BMS] followup claim failed:", { tenantId: scopedTenantId }, error);
     } finally {
       client.release();
     }
   }
-  return claimed;
+  return { jobs: claimed, failed };
 }
 
 type FollowupOutcome = "SENT" | "SKIPPED" | "FAILED";
@@ -842,113 +894,124 @@ async function recordFollowupOutcome(
 }
 
 async function processDueJobs(tenantId?: string): Promise<RunSummary> {
-  const summary: RunSummary = { scanned: 0, sent: 0, skipped: 0, failed: 0 };
-
   const due = await claimDueJobs(tenantId);
+  const summary: RunSummary = { scanned: 0, sent: 0, skipped: 0, failed: due.failed };
 
-  for (const job of due) {
+  let firstError: unknown = null;
+  for (const job of due.jobs) {
     summary.scanned += 1;
-
-    const [rule, convRow] = await Promise.all([
-      query(`SELECT * FROM bms_followup_rules WHERE id = $1 AND tenant_id = $2`,
-        [job.rule_id, job.tenant_id]).then((r) => (r.rowCount ? mapRule(r.rows[0]) : null)),
-      query<{ channel: string; status: string; last_sender_type: string | null; last_message_at: Date | string;
-        customer_id: string | null; last_customer_at: Date | string | null }>(
-        `SELECT c.channel, c.status, c.last_sender_type, c.last_message_at, c.customer_id,
-                (SELECT MAX(m.created_at) FROM bms_messages m
-                  WHERE m.tenant_id=c.tenant_id AND m.conversation_id=c.id
-                    AND m.direction='IN') AS last_customer_at
-           FROM bms_conversations c WHERE c.id = $1 AND c.tenant_id = $2`,
-        [job.conversation_id, job.tenant_id]
-      ).then((r) => r.rows[0] ?? null),
-    ]);
-
-    const stop = async (reason: string) => {
-      if (await recordFollowupOutcome(job, "SKIPPED", { reason, goal: rule?.messageGoal,
-        hasConversation: Boolean(convRow), hasRule: Boolean(rule) })) summary.skipped += 1;
-    };
-
-    if (!convRow) {
-      await stop("conversation_not_found");
-      continue;
-    }
-    if (!rule || !rule.enabled) {
-      await stop("rule_disabled");
-      continue;
-    }
-    if (!channelSupportsPush(convRow.channel)) {
-      await stop("channel_no_outbound");
-      continue;
-    }
-    if (convRow.status === "CLOSED") {
-      await stop("conversation_closed");
-      continue;
-    }
-    const repliedSince = new Date(convRow.last_message_at).getTime() > new Date(job.job_created_at).getTime();
-    if (convRow.last_customer_at &&
-        new Date(convRow.last_customer_at).getTime() > new Date(job.job_created_at).getTime()) {
-      await stop("customer_replied");
-      continue;
-    }
-    if (repliedSince && convRow.last_sender_type === "staff") {
-      await stop("staff_replied");
-      continue;
-    }
-    if (convRow.customer_id) {
-      const optOut = await query<{ followup_opt_out: boolean }>(
-        `SELECT followup_opt_out FROM bms_customers WHERE id = $1 AND tenant_id = $2`,
-        [convRow.customer_id, job.tenant_id]
-      );
-      if (optOut.rows[0]?.followup_opt_out) {
-        await stop("opted_out");
-        continue;
-      }
-    }
-    if (job.retry_count >= rule.maxRetry) {
-      await stop("max_retry_exceeded");
-      continue;
-    }
-    if (rule.businessHoursOnly && !isWithinBusinessHours()) {
-      // just wait — doesn't consume a retry, doesn't log a skip
-      continue;
-    }
-
     try {
-      const text = await generateFollowupMessage(job.tenant_id, job.conversation_id, rule, job.retry_count);
-      const sendResult = await sendFollowupMessage(job.tenant_id, job.conversation_id, text, {
-        ruleId: job.rule_id,
-        jobId: job.job_id,
-        retryIndex: job.retry_count,
-        goal: rule.messageGoal,
-      });
-      if (sendResult.status !== "SENT" ||
-          (!sendResult.delivered && !sendResult.uncertain && !sendResult.partial)) {
-        if (await recordFollowupOutcome(job, "FAILED", { reason: sendResult.status !== "SENT"
-          ? sendResult.status : "delivery_failed",
-          goal: rule.messageGoal })) summary.failed += 1;
-        continue;
-      }
-
-      const nextRetryCount = job.retry_count + 1;
-      // A timeout, partial acceptance or unconfirmed status needs human review; never
-      // schedule another automatic follow-up to the same customer.
-      const done = nextRetryCount >= rule.maxRetry || Boolean(sendResult.uncertain || sendResult.partial || sendResult.statusUnconfirmed);
-      if (await recordFollowupOutcome(job, "SENT", {
-        nextRetryCount, done, delayMinutes: rule.delayMinutes,
-        reason: sendResult.statusUnconfirmed ? "delivery_status_unconfirmed" :
-          sendResult.uncertain ? "delivery_unknown" : sendResult.partial ? "partial_delivery" : "sent",
-        messageBody: sendResult.messageBody ?? text, goal: rule.messageGoal,
-      })) summary.sent += 1;
-    } catch (err) {
-      console.error("[BMS] followup job failed:", err);
-      if (await recordFollowupOutcome(job, "FAILED", {
-        reason: "exception",
-        goal: rule?.messageGoal,
-      })) summary.failed += 1;
+      await processDueJob(job, summary);
+    } catch (error) {
+      // The job keeps its lease and is tried again; the send itself is deduplicated per round.
+      firstError ??= error;
+      summary.failed += 1;
+      console.error("[BMS] followup job not recorded:", { tenantId: job.tenant_id, jobId: job.job_id }, error);
     }
   }
-
+  // Staff pressed "run now" for their own shop and must see that it failed.
+  if (tenantId && firstError) throw firstError;
   return summary;
+}
+
+async function processDueJob(job: DueFollowupJob, summary: RunSummary): Promise<void> {
+  const [rule, convRow] = await Promise.all([
+    query(`SELECT * FROM bms_followup_rules WHERE id = $1 AND tenant_id = $2`,
+      [job.rule_id, job.tenant_id]).then((r) => (r.rowCount ? mapRule(r.rows[0]) : null)),
+    query<{ channel: string; status: string; last_sender_type: string | null; last_message_at: Date | string;
+      customer_id: string | null; last_customer_at: Date | string | null }>(
+      `SELECT c.channel, c.status, c.last_sender_type, c.last_message_at, c.customer_id,
+              (SELECT MAX(m.created_at) FROM bms_messages m
+                WHERE m.tenant_id=c.tenant_id AND m.conversation_id=c.id
+                  AND m.direction='IN') AS last_customer_at
+         FROM bms_conversations c WHERE c.id = $1 AND c.tenant_id = $2`,
+      [job.conversation_id, job.tenant_id]
+    ).then((r) => r.rows[0] ?? null),
+  ]);
+
+  const stop = async (reason: string) => {
+    if (await recordFollowupOutcome(job, "SKIPPED", { reason, goal: rule?.messageGoal,
+      hasConversation: Boolean(convRow), hasRule: Boolean(rule) })) summary.skipped += 1;
+  };
+
+  if (!convRow) {
+    await stop("conversation_not_found");
+    return;
+  }
+  if (!rule || !rule.enabled) {
+    await stop("rule_disabled");
+    return;
+  }
+  if (!channelSupportsPush(convRow.channel)) {
+    await stop("channel_no_outbound");
+    return;
+  }
+  if (convRow.status === "CLOSED") {
+    await stop("conversation_closed");
+    return;
+  }
+  const repliedSince = new Date(convRow.last_message_at).getTime() > new Date(job.job_created_at).getTime();
+  if (convRow.last_customer_at &&
+      new Date(convRow.last_customer_at).getTime() > new Date(job.job_created_at).getTime()) {
+    await stop("customer_replied");
+    return;
+  }
+  if (repliedSince && convRow.last_sender_type === "staff") {
+    await stop("staff_replied");
+    return;
+  }
+  if (convRow.customer_id) {
+    const optOut = await query<{ followup_opt_out: boolean }>(
+      `SELECT followup_opt_out FROM bms_customers WHERE id = $1 AND tenant_id = $2`,
+      [convRow.customer_id, job.tenant_id]
+    );
+    if (optOut.rows[0]?.followup_opt_out) {
+      await stop("opted_out");
+      return;
+    }
+  }
+  if (job.retry_count >= rule.maxRetry) {
+    await stop("max_retry_exceeded");
+    return;
+  }
+  if (rule.businessHoursOnly && !isWithinBusinessHours()) {
+    // just wait — doesn't consume a retry, doesn't log a skip
+    return;
+  }
+
+  try {
+    const text = await generateFollowupMessage(job.tenant_id, job.conversation_id, rule, job.retry_count);
+    const sendResult = await sendFollowupMessage(job.tenant_id, job.conversation_id, text, {
+      ruleId: job.rule_id,
+      jobId: job.job_id,
+      retryIndex: job.retry_count,
+      goal: rule.messageGoal,
+    });
+    if (sendResult.status !== "SENT" ||
+        (!sendResult.delivered && !sendResult.uncertain && !sendResult.partial)) {
+      if (await recordFollowupOutcome(job, "FAILED", { reason: sendResult.status !== "SENT"
+        ? sendResult.status : "delivery_failed",
+        goal: rule.messageGoal })) summary.failed += 1;
+      return;
+    }
+
+    const nextRetryCount = job.retry_count + 1;
+    // A timeout, partial acceptance or unconfirmed status needs human review; never
+    // schedule another automatic follow-up to the same customer.
+    const done = nextRetryCount >= rule.maxRetry || Boolean(sendResult.uncertain || sendResult.partial || sendResult.statusUnconfirmed);
+    if (await recordFollowupOutcome(job, "SENT", {
+      nextRetryCount, done, delayMinutes: rule.delayMinutes,
+      reason: sendResult.statusUnconfirmed ? "delivery_status_unconfirmed" :
+        sendResult.uncertain ? "delivery_unknown" : sendResult.partial ? "partial_delivery" : "sent",
+      messageBody: sendResult.messageBody ?? text, goal: rule.messageGoal,
+    })) summary.sent += 1;
+  } catch (err) {
+    console.error("[BMS] followup job failed:", err);
+    if (await recordFollowupOutcome(job, "FAILED", {
+      reason: "exception",
+      goal: rule?.messageGoal,
+    })) summary.failed += 1;
+  }
 }
 
 export async function listFollowupQueue(tenantId: string, limit = 50): Promise<FollowupQueueEntry[]> {
@@ -1320,6 +1383,15 @@ export async function getFollowupAnalytics(tenantId: string, windowDays = 30): P
  * can't trigger (or observe side effects on) another tenant's conversations.
  */
 export async function runDueFollowups(tenantId?: string): Promise<RunSummary> {
-  await scheduleNewJobs(tenantId);
-  return processDueJobs(tenantId);
+  // Messages already due must go out even when no new job can be created.
+  let scheduled = { created: 0, failed: 0 };
+  let schedulingError: unknown = null;
+  try {
+    scheduled = await scheduleNewJobs(tenantId);
+  } catch (error) {
+    schedulingError = error;
+  }
+  const summary = await processDueJobs(tenantId);
+  if (schedulingError) throw schedulingError;
+  return { ...summary, failed: summary.failed + scheduled.failed };
 }
