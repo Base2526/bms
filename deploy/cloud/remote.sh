@@ -9,7 +9,8 @@
 # with the same job name again never starts it twice; it only shows the log and the result.
 #
 # It never builds, never applies a migration, never touches Postgres/Redis containers, and never
-# deletes an image or a backup. The only file it removes is the archive deploy.sh uploaded.
+# deletes a backup. After a successful switch it removes older images and uploads, but only those
+# with a name this script gives, and never the running release or the one to roll back to.
 set -euo pipefail
 umask 077
 
@@ -25,6 +26,7 @@ container() { compose ps -q "$1" </dev/null; }
 # printenv reads the process environment, so a value here is what the running code sees.
 commit_of() { local id; id=$(container "$1"); [ -n "$id" ] && docker exec "$id" printenv BMS_SOURCE_COMMIT </dev/null 2>/dev/null || echo unknown; }
 revision_of() { docker image inspect "$1" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' 2>/dev/null || true; }
+arch_of() { docker image inspect "$1" --format '{{.Architecture}}'; }
 free_mb() { df -Pm "$1" | awk 'NR==2 {print $4}'; }
 building() { pgrep -f 'docker.*compose.*(--build| build )|next build' >/dev/null; }
 
@@ -97,6 +99,8 @@ prepare_now() {
   fi
   for service in web ws; do
     [ "$(revision_of "myapp-$service:$SHORT")" = "$COMMIT" ] || die "image $service ไม่ตรงกับ commit $SHORT"
+    # An image for another processor would load and then fail to start.
+    [ "$(arch_of "myapp-$service:$SHORT")" = "$(arch_of "myapp-$service:rollback-$STAMP")" ] || die "image $service สร้างมาสำหรับชิปคนละแบบกับเซิร์ฟเวอร์"
   done
   printf '%s\n' "$COMMIT rollback-$STAMP" >"$STATE/prepared"
   finish "PREPARED-$SHORT"
@@ -121,13 +125,35 @@ healthy() {
 
 finish() { echo "$1" >"$STATE/last-result"; echo "RESULT=$1"; }
 
+# Plain "docker rmi" by name: no -f and no prune, so an image in use or named by hand stays.
+cleanup() { # rollback-tag
+  local image
+  for image in "myapp-web:$1" "myapp-ws:$1" "myapp-web:$SHORT" "myapp-ws:$SHORT"; do
+    docker image inspect "$image" >/dev/null 2>&1 || { echo "ไม่ลบ image เก่า เพราะไม่พบ $image"; return; }
+  done
+  # After a switch that stopped halfway, the "previous" release can be the new one. Keep the older ones then.
+  if [ "$(revision_of "myapp-web:$1")" = "$COMMIT" ] || [ "$(revision_of "myapp-ws:$1")" = "$COMMIT" ]; then
+    echo "ไม่ลบ image เก่า เพราะ $1 เป็นรุ่นเดียวกับรุ่นใหม่"; return
+  fi
+  docker image ls --format '{{.Repository}}:{{.Tag}}' \
+    | { grep -E '^myapp-(web|ws):([0-9a-f]{9}|rollback-[0-9]{8}-[0-9]{6})$' || true; } \
+    | { grep -vE ":($SHORT|$1)$" || true; } \
+    | while read -r image; do
+        if docker rmi "$image" </dev/null >/dev/null; then echo "ลบ image เก่า $image"; else echo "ลบไม่ได้ $image"; fi
+      done
+  # Another machine may be sending its archive right now, so leave recent files alone.
+  find "$HOME" -maxdepth 1 -type f -mmin +120 -regextype posix-extended -regex '.*/bms-[0-9a-f]{9}-[0-9a-f]{12}\.tar\.gz' -delete -printf 'ลบไฟล์ส่งค้าง %f\n'
+}
+
 switch_now() {
   local prepared tag
   read -r prepared tag <"$STATE/prepared" || die "ยังไม่ได้เตรียม"
   [ "$prepared" = "$COMMIT" ] || die "สิ่งที่เตรียมไว้ไม่ใช่ $SHORT"
   if recreate "$SHORT" && healthy && [ "$(commit_of web)" = "$COMMIT" ] && [ "$(commit_of ws)" = "$COMMIT" ]; then
     echo "$tag" >"$STATE/rollback-tag"; rm -f "$STATE/prepared"
-    finish "OK-$SHORT"; return 0
+    finish "OK-$SHORT"
+    cleanup "$tag" || echo "เก็บกวาดไม่ครบ รุ่นใหม่ใช้งานได้ตามปกติ"
+    return 0
   fi
   echo "รุ่นใหม่ไม่พร้อมใช้งาน log ล่าสุดของ web:"
   docker logs --tail 30 "$(compose ps -aq web </dev/null)" 2>&1 || true

@@ -21,11 +21,11 @@ function inOrder(text: string, ...steps: string[]) {
   }
 }
 
-test("the server never builds, migrates, deletes images or touches other containers", () => {
+test("the server never builds, migrates, prunes or touches other containers", () => {
   const ups = remote.match(/compose up .*/g) ?? [];
   assert.equal(ups.length, 1);
   assert.match(ups[0], /^compose up -d --no-build --no-deps web ws /);
-  assert.doesNotMatch(remote, /compose build|docker build|remove-orphans|docker (?:rmi|image rm)|prune|compose (?:down|restart|stop)|db\/migrations/);
+  assert.doesNotMatch(remote, /compose build|docker build|remove-orphans|docker image rm|docker rmi -|prune|compose (?:down|restart|stop)|db\/migrations/);
   assert.deepEqual(remote.match(/\brm -\S+ .*?(?=;|$)/gm), ['rm -f "$STATE"/*.dump.partial', 'rm -f "$archive"', 'rm -f "$archive"', 'rm -f "$STATE/prepared"']);
 });
 
@@ -36,6 +36,28 @@ test("the running images and a verified backup exist before the new images are l
 
 test("a new release that does not answer is replaced by the previous images", () => {
   inOrder(body("switch_now"), 'recreate "$SHORT" && healthy', "return 0", 'recreate "$tag" && healthy', "return 1");
+});
+
+test("cleanup runs only after a good switch and keeps the running and the previous release", () => {
+  const cleanup = body("cleanup");
+  inOrder(cleanup, '"myapp-web:$1" "myapp-ws:$1"', "docker image inspect", "return", '= "$COMMIT" ]', "return", "[0-9a-f]{9}|rollback-[0-9]{8}-[0-9]{6}", '":($SHORT|$1)$"', 'docker rmi "$image"');
+  assert.doesNotMatch(cleanup, /\.dump/);
+  assert.equal(remote.match(/docker rmi/g)?.length, 1);
+  assert.equal(remote.match(/\bcleanup "\$tag"/g)?.length, 1);
+  inOrder(body("switch_now"), 'recreate "$SHORT" && healthy', 'finish "OK-$SHORT"', 'cleanup "$tag" ||', "return 0", 'recreate "$tag"');
+  // On the PC: archives go once the server has the images, older images only at the very end.
+  inOrder(local, "job prepare", "rm -f .test-output/deploy/bms-*.tar.gz", "job switch", 'tidy_here "$SHORT" || true');
+  assert.doesNotMatch(local, /prune|docker rmi -|volume rm/);
+});
+
+test("a Mac can deploy: no GNU-only command, and never an image for another processor", () => {
+  assert.doesNotMatch(local, /base64 -w|\bstat -c|readlink -f|sed -i|date -d|mapfile|declare -A|\$\{\w+,,\}/);
+  assert.doesNotMatch(local.replace(/^sha256\(\).*$/m, ""), /sha256sum/);
+  // bash 3.2 can read a Thai letter right after $name as part of the name.
+  assert.doesNotMatch(local, /\$\w+[^\x00-\x7f]/);
+  inOrder(local, "export DOCKER_DEFAULT_PLATFORM=linux/amd64", "compose build", '"amd64 $COMMIT"', "docker save");
+  inOrder(body("prepare_now"), "docker load", "arch_of", "$STATE/prepared");
+  assert.match(body("cleanup"), /find .*-mmin \+120 .*-delete/);
 });
 
 test("a dropped connection stops neither the backup nor the switch, and never starts them twice", () => {
