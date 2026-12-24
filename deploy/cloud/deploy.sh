@@ -53,10 +53,13 @@ pace() {
   date +%s >"$LAST_SSH"
 }
 
+# Named in the server's deployment history.
+FROM=$(hostname 2>/dev/null | cut -d. -f1 | tr -cd 'A-Za-z0-9-') || true
+
 remote() { # action commit [archive-sha] [job]
   pace
   { [ "$1" != status ] || echo "READINESS_B64='$(base64 <db/checks/schema-readiness.sql | tr -d '\n')'"
-    cat deploy/cloud/remote.sh; } | ssh "${SSH_OPTIONS[@]}" "$HOST" "bash -s -- $1 $DIR ${2:-none} ${3:-none} ${4:-}"
+    cat deploy/cloud/remote.sh; } | ssh "${SSH_OPTIONS[@]}" "$HOST" "bash -s -- $1 $DIR ${2:-none} ${3:-none} ${4:+$4 ${FROM:-unknown}}"
 }
 
 # The server finishes the work even if SSH drops (ssh then exits 255). Asking again with the same
@@ -78,8 +81,11 @@ job() { # action [commit] [archive-sha]
 upload() { # local-file remote-name
   local size try server
   size=$(wc -c <"$1" | tr -d ' ')
+  # The server removes the file by itself 30 minutes after the last byte, because after a lost
+  # connection nobody else can. A finished upload is loaded and removed long before that.
   # reput needs an existing file and refuses a complete one, so create it, or drop its last byte.
   server="umask 077; touch $2; [ \$(wc -c <$2) -lt $size ] || truncate -s $((size - 1)) $2
+    setsid sh -c 'while sleep 60 && [ -f $2 ]; do find $2 -mmin +30 -delete; done' >/dev/null 2>&1 </dev/null &
     (while sleep 10 && kill -0 \$\$ 2>/dev/null; do echo \"  ส่งแล้ว \$((\$(wc -c <$2) / 1048576)) จาก $((size / 1048576)) MB\" >&2; done) >/dev/null </dev/null &
     exec /usr/lib/openssh/sftp-server"
   for try in 1 2 3 4 5 6; do
@@ -119,6 +125,8 @@ grep -qx READINESS_DONE <<<"$STATUS" || stop "ผลตรวจ migration ไ�
 RUNNING=$(value RUNNING_WEB)
 echo "กำลังรัน web ${RUNNING:0:9} · ws $(value RUNNING_WS | cut -c1-9) · ผล deploy ล่าสุด $(value LAST_RESULT)"
 echo "ดิสก์ว่าง: ที่เก็บไฟล์สำรอง $(value BACKUP_FREE_MB) MB · Docker $(value DOCKER_FREE_MB) MB"
+HISTORY=$(sed -n 's/^HISTORY /    /p' <<<"$STATUS")
+[ -z "$HISTORY" ] || printf 'ประวัติ deploy ล่าสุด:\n%s\n' "$HISTORY"
 
 BLOCKED=
 block() { BLOCKED=yes; echo "✗ $*"; }
@@ -150,13 +158,41 @@ if [ -n "$NEW" ]; then
   [ "$MIGRATIONS_DONE" = yes ] || block "อ่านหัวไฟล์เหล่านี้และรันบนฐานก่อน แล้วเรียกใหม่พร้อม --migrations-done"
 fi
 
-if [ "$MODE" = check ]; then
-  [ -z "$BLOCKED" ] || stop "ยัง deploy ไม่ได้ แก้รายการ ✗ ก่อน"
-  [ "$RUNNING" != "$COMMIT" ] || { say "เซิร์ฟเวอร์ใช้ $SHORT อยู่แล้ว"; exit 0; }
-  say "พร้อม deploy $SHORT"; exit 0
+[ -z "$BLOCKED" ] || stop "ยัง deploy ไม่ได้ แก้รายการ ✗ ก่อน"
+
+SEEN=$(sed -n 's/^SEEN //p' <<<"$STATUS"); SINCE="อยู่แล้ว"; TROUBLE=
+case "$SEEN" in
+  *"  สำเร็จ  $SHORT  "*|*"  ย้อนกลับ  $SHORT  "*) SINCE="อยู่แล้ว ตั้งแต่ ${SEEN:0:16}" ;;
+  ?*) TROUBLE=$SEEN ;;
+esac
+RUNNING_WS=$(value RUNNING_WS)
+if [ "$RUNNING" = "$COMMIT" ] && [ "$RUNNING_WS" = "$COMMIT" ]; then
+  say "ไม่ต้อง deploy ซ้ำ: production ใช้ $SHORT $SINCE"
+  echo "ถ้าแก้ NEXT_PUBLIC_* ใน .env.prod ต้องมี commit ใหม่ใน develop ก่อน จึงจะ build ค่าใหม่เข้าไป"
+  exit 0
 fi
-[ -z "$BLOCKED" ] || stop "ยังไม่ได้เปลี่ยนอะไรบนเซิร์ฟเวอร์"
-if [ "$RUNNING" = "$COMMIT" ] && [ "$(value RUNNING_WS)" = "$COMMIT" ]; then say "เซิร์ฟเวอร์ใช้ $SHORT อยู่แล้ว"; exit 0; fi
+
+# A new commit does not mean a new app: compare what the two Dockerfiles copy into the images.
+SAME_APP=
+if [ "$RUNNING" != "$RUNNING_WS" ]; then
+  echo "web กับ ws เป็นคนละรุ่น การ deploy จะทำให้ตรงกัน"
+elif git cat-file -e "$RUNNING^{commit}" 2>/dev/null && git diff --quiet "$RUNNING" "$COMMIT" -- apps/web apps/ws packages db; then
+  SAME_APP=yes
+  echo "⚠ โค้ดแอปเหมือนรุ่น ${RUNNING:0:9} ที่รันอยู่ จึงไม่จำเป็นต้อง deploy"
+  echo "  ถ้าทำต่อ เว็บจะหลุดช่วงสั้น ๆ และรุ่นย้อนกลับเดิมจะถูกแทนด้วยรุ่นที่รันอยู่ ทำต่อเฉพาะเมื่อแก้ NEXT_PUBLIC_* หรือ docker-compose"
+  git diff --quiet "$RUNNING" "$COMMIT" -- docker-compose.yml docker-compose.prod.yml \
+    || echo "  docker-compose เปลี่ยนด้วย และจะมีผลเมื่อสลับ ดูด้วย git diff ${RUNNING:0:9} -- docker-compose.yml docker-compose.prod.yml"
+fi
+[ -z "$TROUBLE" ] || printf '⚠ รุ่นนี้เคยใช้แล้วต้องย้อนกลับ:\n    %s\n' "$TROUBLE"
+
+if [ "$MODE" = check ]; then
+  if [ -n "$SAME_APP" ]; then say "ไม่จำเป็นต้อง deploy $SHORT"
+  elif [ -n "$TROUBLE" ]; then say "deploy $SHORT ได้ แต่ให้อ่านคำเตือน ⚠ ก่อน"
+  else say "พร้อม deploy $SHORT"; fi
+  exit 0
+fi
+[ -z "$SAME_APP$TROUBLE" ] || confirm "อ่านคำเตือน ⚠ ข้างบนก่อน ตอนนี้ยังไม่ได้ build หรือเปลี่ยนอะไรบนเซิร์ฟเวอร์" \
+  || stop "ยกเลิกแล้ว ไม่มีอะไรเปลี่ยน"
 
 ARCHIVE_SHA=loaded
 if [ "$(value HAS_IMAGES)" = yes ]; then
@@ -175,16 +211,19 @@ else
   done
   say "4/6 ส่งไปเซิร์ฟเวอร์"
   ARCHIVE=.test-output/deploy/bms-$SHORT.tar.gz; mkdir -p .test-output/deploy
+  # It is made again on every run, so a kept copy has no use. The first line also clears earlier runs.
+  rm -f .test-output/deploy/bms-*.tar.gz || true
+  trap 'rm -f "$ARCHIVE"' EXIT
   # Only version tags go in the archive, so loading it cannot move the server's "latest".
   docker save "myapp-web:$SHORT" "myapp-ws:$SHORT" | gzip -1 >"$ARCHIVE"
   ARCHIVE_SHA=$(sha256 "$ARCHIVE" | cut -c1-64)
   # Named by content, so a resumed upload never mixes two different archives.
-  upload "$ARCHIVE" "bms-$SHORT-${ARCHIVE_SHA:0:12}.tar.gz" || stop "ส่งไฟล์ไม่สำเร็จ เรียกคำสั่งเดิมซ้ำได้ จะส่งต่อจากที่ค้าง"
+  upload "$ARCHIVE" "bms-$SHORT-${ARCHIVE_SHA:0:12}.tar.gz" || stop "ส่งไฟล์ไม่สำเร็จ เรียกคำสั่งเดิมซ้ำได้ เซิร์ฟเวอร์จะลบไฟล์ที่ค้างเองใน 30 นาที"
 fi
 
 say "5/6 สำรองฐานและเตรียมรุ่นใหม่ (เว็บยังเป็นรุ่นเดิม)"
 job prepare "$COMMIT" "$ARCHIVE_SHA" || stop "เตรียมไม่สำเร็จ หรือต่อ SSH ไม่ได้ เว็บยังเป็นรุ่นเดิม เรียกคำสั่งเดิมซ้ำได้"
-# The server has the images now; the archives can be made again from the images on this PC.
+# The server has the images now, so do not keep the archive while waiting for the answer.
 rm -f .test-output/deploy/bms-*.tar.gz || true
 
 confirm "พร้อมสลับ production เป็น $SHORT เว็บและ POS จะหลุดช่วงสั้น ๆ ควรทำนอกช่วงขาย" \
