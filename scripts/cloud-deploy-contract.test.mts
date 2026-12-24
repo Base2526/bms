@@ -59,7 +59,9 @@ test("nothing is sent before the checks pass, and the switch needs a typed yes",
 });
 
 test("a dropped upload continues, and both halves name the archive by its checksum", () => {
-  assert.match(local, /'progress\\nreput %s %s\\n' "\$1" "\$2" \| sftp /);
+  assert.match(local, /'reput %s %s\\n' "\$1" "\$2" \| sftp /);
+  // The meter's timer damaged uploads from Git for Windows, so sftp must not show progress itself.
+  assert.doesNotMatch(local, /\bprogress\b/);
   assert.ok(local.includes('"bms-$SHORT-${ARCHIVE_SHA:0:12}.tar.gz"'));
   assert.ok(remote.includes('"$HOME/bms-$SHORT-${ARCHIVE_SHA:0:12}.tar.gz"'));
 });
