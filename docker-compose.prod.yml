@@ -5,7 +5,15 @@ services:
       BMS_CRON_SECRET: ${BMS_CRON_SECRET:-}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379}
 
+  # Come back after a reboot or a crash. A container stopped by hand stays stopped.
+  postgres:
+    restart: unless-stopped
+
+  redis:
+    restart: unless-stopped
+
   ws:
+    restart: unless-stopped
     build:
       context: .
       dockerfile: ./apps/ws/Dockerfile
@@ -65,6 +73,7 @@ services:
           - ws_b
 
   web:
+    restart: unless-stopped
     build:
       context: .
       dockerfile: ./apps/web/Dockerfile
