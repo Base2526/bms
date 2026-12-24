@@ -7,6 +7,7 @@
 // =============================================================
 
 import { requirePermission } from "@/lib/bms/permissions";
+import { allowedBranches } from "./branchGuard";
 import { getTenantId } from "@/lib/bms/tenant";
 import { query } from "@/lib/db";
 import {
@@ -79,17 +80,18 @@ export const bmsCustomer360Resolvers = {
         channel,
         customerRef,
         restrictedUserId,
+        allowedLocationIds: await allowedBranches(ctx),
       });
     },
 
     async bmsCustomerTimeline(_p: unknown, args: { customerId: string }, ctx: any) {
       await requirePermission(ctx, "customer.view");
-      return getCustomerTimeline(getTenantId(ctx), args.customerId, readScope(ctx));
+      return getCustomerTimeline(getTenantId(ctx), args.customerId, readScope(ctx), await allowedBranches(ctx));
     },
 
     async bmsCustomerInsights(_p: unknown, args: { customerId: string }, ctx: any) {
       await requirePermission(ctx, "customer.view");
-      return getCustomerInsights(getTenantId(ctx), args.customerId);
+      return getCustomerInsights(getTenantId(ctx), args.customerId, await allowedBranches(ctx));
     },
   },
 };

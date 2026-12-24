@@ -319,7 +319,7 @@ test("Sales reads customer notes, the customer timeline and follow-up history on
     "./coupons": { listCustomerCouponWallet: async () => [] } }));
   const ctx = (id: string, role: string) => ({ admin: { id, role, tenant_id: tenantId } });
   const guard = { requirePermission: async () => {}, getTenantId: (value: any) => value.admin.tenant_id };
-  const c360 = loadWithStubs("apps/web/graphql/bmsCustomer360.ts", { "@/lib/db": db, "@/lib/bms/permissions": guard,
+  const c360 = loadWithStubs("apps/web/graphql/bmsCustomer360.ts", { "@/lib/db": db, "./branchGuard": { allowedBranches: async () => null }, "@/lib/bms/permissions": guard,
     "@/lib/bms/tenant": guard, "@/lib/bms/customer360": service, "@/lib/bms/inbox": inbox }).bmsCustomer360Resolvers.Query;
   const followups = loadWithStubs("apps/web/graphql/bmsFollowups.ts", others({ "@/lib/db": db,
     "@/lib/bms/permissions": guard, "@/lib/bms/tenant": guard, "@/lib/bms/inbox": inbox })).bmsFollowupsResolvers.Query;

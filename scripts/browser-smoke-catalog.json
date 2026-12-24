@@ -299,6 +299,20 @@
       "fixture": "Playwright synthetic HTTP/WebSocket fixture"
     },
     {
+      "file": "scripts/delivery-partial-statement-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://127.0.0.1:3100",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
       "file": "scripts/desktop-checkout-summary-browser-smoke.mjs",
       "group": "pr",
       "server": "web-next",

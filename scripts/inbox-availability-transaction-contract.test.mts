@@ -54,6 +54,7 @@ test("GraphQL availability mutation requires Inbox permission and derives actor 
   for (const allowed of [false, true]) {
     const calls: unknown[][] = [];
     const resolvers = loadWithStubs("apps/web/graphql/bmsInbox.ts", {
+    "./branchGuard": { allowedBranches: async () => null },
       "@/lib/bms/inboxMedia": { safeInboxAttachmentUrl: (url: unknown) => typeof url === "string" ? url : null },
       "@/lib/bms/inbox": { setUserAvailability: async (...args: unknown[]) => {
         calls.push(args); return true;

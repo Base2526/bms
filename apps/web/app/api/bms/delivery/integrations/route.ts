@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 
 import { authorizeAdminRoute } from "@/lib/bms/adminRouteAuth";
 import { listDeliveryIntegrations, testDeliveryIntegration, upsertDeliveryIntegration } from "@/lib/bms/deliveryIntegrations";
+import { SHOP_WIDE_SETTINGS_MESSAGE, userHasLocationScope } from "@/lib/bms/locations";
 import { withRouteErrorLog } from "@/lib/log/routeError";
 
 export const runtime = "nodejs";
@@ -17,6 +18,9 @@ async function handleGET() {
 async function handlePOST(req: NextRequest) {
   const auth = await authorizeAdminRoute("delivery.integration.manage");
   if (!auth.ok) return NextResponse.json({ error: "UNAUTHORIZED" }, { status: auth.status });
+  if (await userHasLocationScope(auth.tenantId, String(auth.adminId))) {
+    return NextResponse.json({ error: SHOP_WIDE_SETTINGS_MESSAGE, code: "SHOP_WIDE_SETTING" }, { status: 403 });
+  }
   const body = await req.json().catch(() => null) as Record<string, unknown> | null;
   if (!body) return NextResponse.json({ error: "INVALID_JSON" }, { status: 400 });
   try {

@@ -4,6 +4,7 @@ import { loadWithStubs } from "./testing/webhookHarness.mts";
 
 function sendResult(serviceResult: Record<string, unknown>) {
   const resolver = loadWithStubs("apps/web/graphql/bmsInbox.ts", {
+    "./branchGuard": { allowedBranches: async () => null },
     "@/lib/bms/inbox": { sendStaffMessage: async () => serviceResult },
     "@/lib/bms/inboxMedia": { safeInboxAttachmentUrl: (url: unknown) => typeof url === "string" ? url : null },
     "@/lib/bms/permissions": { requirePermission: async () => {} },

@@ -110,6 +110,7 @@ test("GraphQL denies customer writes before service and passes session tenant an
   let allowed = false;
   const calls: unknown[][] = [];
   const resolvers = loadWithStubs("apps/web/graphql/bmsCustomers.ts", {
+    "./branchGuard": { allowedBranches: async () => null },
     "graphql/error": { GraphQLError: Error },
     "@/lib/bms/customers": {
       upsertCustomer: async (...args: unknown[]) => { calls.push(args); return { id: customerId }; },
