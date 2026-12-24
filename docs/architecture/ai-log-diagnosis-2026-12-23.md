@@ -130,7 +130,24 @@ the character position of the fault in the SQL, a plain number that could be sto
 
 ## Suites
 
-RESULT_SUITES
+One Windows machine, 2026-12-23. `gate` steps were run separately on the merged code (`develop` at `74d42c71f`, with #508 and #509, plus the
+dashboard fix below), the browser smokes in three queues.
+
+| Suite | Result |
+| --- | --- |
+| Release features, regression inventory, typecheck, production build | passed |
+| Pure contracts | 4,515 passed, 0 failed, 6 skipped |
+| DB contracts, throwaway database with synthetic shops | 157 files: 1,408 passed, 0 failed, 3 skipped; `freemium-restored` not run |
+| PR browser smokes | 95 of 95 |
+| Desktop POS · Mobile POS | 209 · 575 passed, before #508/#509 were merged in |
+| Kiosk Windows · Android JVM | 41 · 74 passed, before the same merge |
+
+Earlier runs of the same day were not green. The first gate stopped because the Kiosk event route was missing from the public-route
+list. The next browser runs failed on `dashboard-actions`: #509 hid the low-stock, out-of-stock and expiring-lot cards from shops that had
+only chosen a Stock-only menu, and its query had six fields the test did not mock. Both are fixed.
+`operation-checklists` failed once while the machine was at full load and passed the next three runs; no cause was found.
+
+Not run: the triage workflow on GitHub, Docker images, Android instrumentation.
 
 ## Not covered here
 
