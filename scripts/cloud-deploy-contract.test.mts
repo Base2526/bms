@@ -102,6 +102,16 @@ test("production services come back after a reboot, also after the next deployme
   }
 });
 
+test("the guide keeps Windows and Mac apart, each with every command", () => {
+  const guide = read("docs/architecture/cloud-deploy.md");
+  const windows = guide.slice(guide.indexOf("\n## Windows\n"), guide.indexOf("\n## Mac\n"));
+  const mac = guide.slice(guide.indexOf("\n## Mac\n"), guide.indexOf("\n## เมื่อใช้มากกว่าหนึ่งเครื่อง\n"));
+  for (const option of ["", " -Check", " -Rollback", " -MigrationsDone"]) assert.match(windows, new RegExp(`deploy\\.ps1${option}$`, "m"));
+  for (const option of ["", " --check", " --rollback", " --migrations-done"]) assert.match(mac, new RegExp(`deploy\\.sh${option}$`, "m"));
+  assert.doesNotMatch(windows, /deploy\.sh|```bash/);
+  assert.doesNotMatch(mac, /deploy\.ps1|powershell/i);
+});
+
 test("documentation does not send an operator back to building on the server", () => {
   // Building is fine with the dev override, never with the production one.
   for (const file of ["README.md", "README-prod.md"]) {
