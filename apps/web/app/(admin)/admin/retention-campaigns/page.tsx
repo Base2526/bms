@@ -81,7 +81,7 @@ export default function RetentionCampaignsPage() {
     <Card title={en ? "Current audience" : "กลุ่มเป้าหมายรอบนี้"} loading={loading} style={{ marginBottom: 16 }}>
       <Space wrap><span>{en ? "Treatment" : "กลุ่มติดต่อ"}: {audience?.treatmentCount ?? "–"}</span><span>{en ? "Holdout" : "กลุ่มพักไว้"}: {audience?.holdoutCount ?? "–"}</span><span>{en ? "Eligible" : "ส่งได้"}: {audience?.eligibleCount ?? "–"}</span><span>{en ? "Suppressed" : "ถูกระงับ"}: {audience?.suppressedCount ?? "–"}</span></Space>
       {audience?.truncated && <Alert closable type="warning" showIcon message={en ? "Audience preview was truncated" : "ตัวอย่างกลุ่มเป้าหมายแสดงไม่ครบ"} />}
-      <Table size="small" rowKey="caseId" pagination={{ pageSize: 10 }} dataSource={audience?.decisions ?? []} columns={[
+      <Table size="small" scroll={{ x: "max-content" }} rowKey="caseId" pagination={{ pageSize: 10 }} dataSource={audience?.decisions ?? []} columns={[
         { title: en ? "Customer ID" : "รหัสลูกค้า", dataIndex: "customerId", ellipsis: true },
         { title: en ? "RFM segment" : "กลุ่ม RFM", dataIndex: "segment" },
         { title: en ? "Decision" : "ผลตรวจ", render: (_: unknown, row: any) => row.eligible ? <Tag color="green">{en ? "Eligible" : "ส่งได้"}</Tag> : <Tag color="red" style={{ whiteSpace: "normal" }}>{campaignLabel(row.reason, lang)}</Tag> },
@@ -161,7 +161,7 @@ export default function RetentionCampaignsPage() {
       </Form>
     </Card>}
     <Card title={en ? "Campaign review" : "ตรวจแคมเปญ"} style={{ marginBottom: 16 }}>
-      <Table rowKey="id" dataSource={data?.bmsRetentionCampaigns ?? []} columns={[
+      <Table scroll={{ x: "max-content" }} rowKey="id" dataSource={data?.bmsRetentionCampaigns ?? []} columns={[
         { title: en ? "Campaign" : "แคมเปญ", dataIndex: "title" },
         { title: en ? "Status" : "สถานะ", dataIndex: "status", render: (value: string) => campaignLabel(value, lang) },
         { title: en ? "Plan metadata" : "ข้อมูลแผน", render: (_: unknown, row: any) => <Typography.Text>{en ? "Budget (minor): " : "งบ (หน่วยย่อย): "}{row.plannedBudgetMinor ?? (en ? "Unknown" : "ไม่ทราบ")}<br />{en ? "Window: " : "ช่วงเวลา: "}{row.scheduledStartAt ?? "—"} → {row.scheduledEndAt ?? "—"}<br />{en ? "RFM segments: " : "กลุ่ม RFM: "}{(row.targetSegments ?? []).join(", ") || "—"}<br />{en ? "Loyalty tier IDs: " : "รหัสชั้นสมาชิก: "}{(row.targetMembershipTierIds ?? []).join(", ") || (en ? "All" : "ทุกคน")}<br />{en ? "Coupon: " : "คูปอง: "}{coupons.data?.bmsCoupons?.find((coupon: any) => coupon.id === row.linkedCouponId)?.code ?? "—"}<br />{en ? "Product promotions: " : "โปรโมชันสินค้า: "}{(row.linkedPromotionIds ?? []).map((id: string) => promotions.data?.bmsProductPromotions?.find((promo: any) => promo.id === id)?.productSku ?? id).join(", ") || "—"}<br />{en ? "Planned channels: " : "ช่องทางตามแผน: "}{(row.plannedChannels ?? []).join(", ")}</Typography.Text> },
@@ -175,7 +175,7 @@ export default function RetentionCampaignsPage() {
     </Card>
     {selected && <Card title={en ? "Recipient decisions and observed outcomes" : "สถานะผู้รับและผลที่สังเกตได้"} style={{ marginBottom: 16 }}>
       <Typography.Paragraph>{data?.bmsRetentionCampaigns?.find((row: any) => row.id === selected)?.messageBody}</Typography.Paragraph>
-      <Table rowKey="id" dataSource={detail.data?.bmsRetentionCampaignRecipients ?? []} loading={detail.loading} columns={[
+      <Table scroll={{ x: "max-content" }} rowKey="id" dataSource={detail.data?.bmsRetentionCampaignRecipients ?? []} loading={detail.loading} columns={[
         { title: en ? "Customer ID" : "รหัสลูกค้า", dataIndex: "customerId", ellipsis: true },
         { title: en ? "Status" : "สถานะ", render: (_: unknown, row: any) => <>{campaignLabel(row.status, lang)}{row.suppressionReason && ` (${campaignLabel(row.suppressionReason, lang)})`}</> },
         { title: en ? "Provider reference" : "รหัสผู้ให้บริการ", dataIndex: "providerMessageId", ellipsis: true },
@@ -195,7 +195,7 @@ export default function RetentionCampaignsPage() {
           <Descriptions.Item label={en ? "Coupons issued" : "คูปองที่แจก"}>{(a.couponIssues ?? []).map((c: any) => `${campaignLabel(c.status, lang)}: ${c.count}`).join(", ") || "—"}</Descriptions.Item>
         </Descriptions>); })()}
       {detail.data?.bmsRetentionCampaignAttribution && <Typography.Paragraph type="secondary">{en ? detail.data.bmsRetentionCampaignAttribution.caveat : "นับเฉพาะผู้รับที่ผู้ให้บริการรับข้อความแล้ว ภายใน 30 วันหลังส่ง การรับจากผู้ให้บริการไม่ใช่หลักฐานว่าลูกค้าได้รับหรืออ่าน กลุ่มพักไว้คือกลุ่มเปรียบเทียบในช่วงเดียวกัน ความต่างเป็นข้อสังเกต ไม่ใช่ข้อพิสูจน์ว่าแคมเปญเป็นสาเหตุ"}</Typography.Paragraph>}
-      <Table rowKey="cohort" pagination={false} dataSource={detail.data?.bmsRetentionCampaignOutcome?.cohorts ?? []} columns={[
+      <Table scroll={{ x: "max-content" }} rowKey="cohort" pagination={false} dataSource={detail.data?.bmsRetentionCampaignOutcome?.cohorts ?? []} columns={[
         { title: en ? "Cohort" : "กลุ่ม", dataIndex: "cohort", render: (value: string) => campaignLabel(value, lang) }, { title: en ? "Cases" : "เคส", dataIndex: "cases" },
         { title: en ? "Conversions" : "กลับมาซื้อ", dataIndex: "conversions" }, { title: en ? "Gross" : "ยอดขาย", dataIndex: "gross" },
         { title: en ? "Completed refunds" : "คืนเงินที่สำเร็จ", dataIndex: "knownCompletedRefunds" },
