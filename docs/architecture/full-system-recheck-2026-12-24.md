@@ -120,13 +120,13 @@ part of `retentionCampaigns.ts` in depth. Mobile has no staff chat operations.
 
 ## Final checks
 
-Run on `fd072faea`, the last commit that changes code or tests. Only this record was added after it.
+Run on `fa638d9bc`, the last commit that changes code or tests. Only this record was added after it.
 
 | Check | Result |
 | --- | --- |
 | `npm run gate` | exit 0 · pure 4,564 tests: 4,554 passed, 0 failed, 10 skipped · production build · 100 of 100 browser smokes |
 | `npm run test:db:suite` | exit 0 · 175 files, 1,566 passed, 0 failed, 3 skipped; `freemium-restored` is left out |
-| Mobile · Desktop · Kiosk Desktop | exit 0 each · 575, 209 and 41 passed; run on `785203353`, after which only the web Inbox page and its smoke changed |
+| Mobile · Desktop · Kiosk Desktop | exit 0 each · 575, 209 and 41 passed; run on `785203353`; later commits changed only the web Inbox page, its smoke, `10.183`/`10.185` and their test |
 | Changed pages in a browser | Inbox, POS shift, POS receipt address, board-game tables, campaigns and the report schedule at 1280 and 390 px in Thai and English. Order, delivery and tax pages were checked by their existing smokes only |
 | Migration numbers, `schema.graphql`, readiness file, `git diff --check`, secret scan of the branch | no duplicate, no difference, clean |
 
