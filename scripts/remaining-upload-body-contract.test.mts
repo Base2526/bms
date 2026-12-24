@@ -131,6 +131,22 @@ test("no route reads an unlimited JSON body before it knows the caller", () => {
   assert.deepEqual(files.filter((file) => readsBeforeKnowingTheCaller(readFileSync(path.join(api, file), "utf8"))), []);
 });
 
+test("every POS route bounds its JSON body, and the money routes still take a full-size bill", async () => {
+  const pos = path.join(import.meta.dirname, "../apps/web/app/api/pos");
+  const files = (readdirSync(pos, { recursive: true }) as string[]).filter((file) => file.endsWith("route.ts"));
+  assert.ok(files.length > 40, `only ${files.length} POS routes were found`);
+  const code = (file: string) => readFileSync(path.join(pos, file), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^[ \t]*\/\/.*$/gm, "");
+  assert.deepEqual(files.filter((file) => /\b(?:req|request)\.json\(\)/.test(code(file))), []);
+  for (const file of files.filter((name) => /readSmallJson\(/.test(code(name))))
+    assert.match(code(file), /status: 413|, 413\)/, `${file} must say that the request was too large`);
+  const bill = JSON.stringify({ lines: Array.from({ length: 500 }, (_, i) => ({ sku: `SKU-${i}`, size: "BASE", packQty: 1, note: "ก".repeat(120) })) });
+  assert.ok(Buffer.byteLength(bill) < 1024 * 1024);
+  for (const file of ["sale", "park", "return", "blind-return", "purchase"])
+    assert.match(code(`${file}/route.ts`), /readSmallJson\(req, 1024 \* 1024\)/, file);
+  const parsed = await readSmallJson(new Request("http://localhost/", { method: "POST", body: bill }), 1024 * 1024);
+  assert.equal((parsed?.lines as unknown[]).length, 500);
+});
+
 test("a small JSON body is read, a broken one is empty and an oversized one is refused", async () => {
   const send = (body: string, headers: Record<string, string> = {}) =>
     readSmallJson(new Request("http://localhost/", { method: "POST", body, headers }), 64);

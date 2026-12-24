@@ -21,6 +21,7 @@ import {
   type ReceiveInput,
 } from "@/lib/bms/purchase";
 import { withRouteErrorLog } from "@/lib/log/routeError";
+import { readSmallJson } from "@/lib/bms/webhookBody";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -37,7 +38,8 @@ async function handlePOST(req: NextRequest) {
   const device = await authenticatePosDevice(req.headers.get("x-pos-device-token") ?? "");
   if (!device) return NextResponse.json({ error: "device token ไม่ถูกต้องหรือถูกยกเลิกแล้ว" }, { status: 401 });
 
-  const body = ((await req.json().catch(() => ({}))) ?? {}) as Record<string, unknown>;
+  const body = await readSmallJson(req, 1024 * 1024);
+  if (!body) return NextResponse.json({ error: "ข้อมูลที่ส่งมามีขนาดใหญ่เกินไป" }, { status: 413 });
   const action = typeof body.action === "string" ? body.action : "";
   const cashierUserId = typeof body.cashierUserId === "string" ? body.cashierUserId.trim() : "";
   const pin = typeof body.pin === "string" ? body.pin : "";

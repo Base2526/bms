@@ -19,6 +19,7 @@ import {
 import { updateKitchenTicketsStatus } from "@/lib/bms/kitchen";
 import { dropKitchenCancelledLineInTx } from "@/lib/bms/restaurantPos";
 import { withRouteErrorLog } from "@/lib/log/routeError";
+import { readSmallJson } from "@/lib/bms/webhookBody";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -29,7 +30,8 @@ async function handlePOST(req: NextRequest) {
     return NextResponse.json({ error: "device token ไม่ถูกต้องหรือถูกยกเลิกแล้ว" }, { status: 401 });
   }
 
-  const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+  const body = await readSmallJson(req);
+  if (!body) return NextResponse.json({ error: "ข้อมูลที่ส่งมามีขนาดใหญ่เกินไป" }, { status: 413 });
   const userId = typeof body.userId === "string" ? body.userId.trim() : "";
   const pin = typeof body.pin === "string" ? body.pin : "";
   const status = typeof body.status === "string" ? body.status.trim().toUpperCase() : "";

@@ -22,6 +22,7 @@ import {
 } from "@/lib/bms/pos";
 import { isDistinctPosApprover } from "@/lib/bms/posRouteHelpers";
 import { withRouteErrorLog } from "@/lib/log/routeError";
+import { readSmallJson } from "@/lib/bms/webhookBody";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -40,7 +41,8 @@ async function handlePOST(req: NextRequest) {
   const shift = await getOpenPosShift(device.tenantId, device.id);
   if (!shift) return NextResponse.json({ error: "ยังไม่ได้เปิดกะ" }, { status: 409 });
 
-  const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+  const body = await readSmallJson(req);
+  if (!body) return NextResponse.json({ error: "ข้อมูลที่ส่งมามีขนาดใหญ่เกินไป" }, { status: 413 });
   const direction = body.direction === "OUT" ? "OUT" : body.direction === "IN" ? "IN" : null;
   if (!direction) return NextResponse.json({ error: "direction ต้องเป็น IN หรือ OUT" }, { status: 400 });
 
