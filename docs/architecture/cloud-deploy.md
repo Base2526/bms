@@ -5,170 +5,15 @@
 
 สคริปต์ build บนเครื่องนักพัฒนา ส่ง image ขึ้นไป แล้วสลับเฉพาะ `web` กับ `ws`
 
-**เลือกเครื่องที่ใช้ แล้วทำตามส่วนนั้นส่วนเดียว:** [Windows](#windows) · [Mac](#mac) ส่วนที่เหลือของหน้านี้ใช้ร่วมกันทั้งสองเครื่อง
+## เลือกคู่มือตามเครื่องที่ใช้
 
-| | Windows | Mac |
-| --- | --- | --- |
-| โปรแกรมที่ใช้พิมพ์คำสั่ง | PowerShell | Terminal |
-| ไฟล์ที่รัน | `deploy/cloud/deploy.ps1` | `deploy/cloud/deploy.sh` |
-| แรมของเครื่อง | 16 GB ขึ้นไป | 16 GB ขึ้นไป (8 GB ใช้ได้เฉพาะตรวจและย้อนกลับ) |
+| เครื่อง | คู่มือทีละขั้น พร้อมตัวอย่างหน้าจอ |
+| --- | --- |
+| **Windows** | [docs/manual/cloud-deploy-windows.md](../manual/cloud-deploy-windows.md) |
+| **Mac** | [docs/manual/cloud-deploy-mac.md](../manual/cloud-deploy-mac.md) |
 
-ทุกคำสั่งรันที่โฟลเดอร์หลักของโปรเจกต์ **บนเครื่องของคุณ ไม่ใช่บนเซิร์ฟเวอร์** แทน `<user>@<server>` ด้วยค่า `BMS_DEPLOY_HOST`
-
-## Windows
-
-### เตรียมครั้งแรก (Windows)
-
-1. ติดตั้ง Git for Windows และ Docker Desktop ให้ Docker ใช้แรมได้อย่างน้อย 8 GB
-2. มี SSH key ที่เข้าเซิร์ฟเวอร์ได้ และเคยต่อ SSH จากเครื่องนี้แล้วหนึ่งครั้ง
-3. มี `.env.prod` ที่โฟลเดอร์หลักของโปรเจกต์
-4. สร้าง `.env.deploy` แล้วเปิดแก้ที่อยู่เซิร์ฟเวอร์กับโฟลเดอร์:
-
-   ```powershell
-   Copy-Item deploy/cloud/deploy.env.example .env.deploy
-   ```
-
-   ```powershell
-   notepad .env.deploy
-   ```
-
-### Deploy (Windows)
-
-1. เปิด Docker Desktop แล้วดึงโค้ด:
-
-   ```powershell
-   git pull --ff-only
-   ```
-
-2. ตรวจอย่างเดียว ไม่เปลี่ยนอะไรบนเซิร์ฟเวอร์:
-
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File deploy/cloud/deploy.ps1 -Check
-   ```
-
-3. deploy จริง พิมพ์ `yes` เมื่อถูกถาม:
-
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File deploy/cloud/deploy.ps1
-   ```
-
-4. ลอง login และขายหนึ่งบิล ถ้ามีปัญหาให้ย้อนกลับ:
-
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File deploy/cloud/deploy.ps1 -Rollback
-   ```
-
-ถ้าหยุดเพราะมี migration ใหม่ ให้[รัน migration](#สิ่งที่สคริปต์ไม่ทำ) ก่อน แล้ว deploy ด้วย:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File deploy/cloud/deploy.ps1 -MigrationsDone
-```
-
-## Mac
-
-### เตรียมครั้งแรก (Mac)
-
-1. **เครื่อง:** เปิด FileVault เพราะเครื่องนี้จะเก็บค่าลับของ production
-2. **Docker Desktop:** Settings → Resources ให้แรมอย่างน้อย 8 GB · ถ้าเป็นชิป M ให้เปิด Rosetta ใน Settings → General
-   (สคริปต์สร้าง image ให้ตรงกับเซิร์ฟเวอร์เอง แต่จะช้ากว่าปกติ)
-3. **โปรเจกต์:** clone จาก GitHub แล้วเข้าโฟลเดอร์และใช้ branch `develop`:
-
-   ```bash
-   git switch develop
-   ```
-
-4. **สร้าง SSH key ของ Mac เอง** อย่าคัดลอกจาก Windows ถ้าเครื่องหายจะได้ถอนเฉพาะเครื่องนั้น
-   ตั้งรหัสให้ key และถ้าถามว่าจะเขียนทับ (`Overwrite`) ให้ตอบ `n` แล้วใช้ key เดิมของ Mac:
-
-   ```bash
-   ssh-keygen -t ed25519
-   ```
-
-   ```bash
-   ssh-add --apple-use-keychain ~/.ssh/id_ed25519
-   ```
-
-   เพิ่มสามบรรทัดนี้ใน `~/.ssh/config` เพื่อให้ใช้ได้หลังเปิดเครื่องใหม่:
-
-   ```text
-   Host *
-     AddKeysToAgent yes
-     UseKeychain yes
-   ```
-
-5. **อนุญาต key นี้บนเซิร์ฟเวอร์** แสดง public key บน Mac แล้วคัดลอกทั้งบรรทัด (ไฟล์ที่ลงท้าย `.pub` เท่านั้น):
-
-   ```bash
-   cat ~/.ssh/id_ed25519.pub
-   ```
-
-   เข้าเซิร์ฟเวอร์จากเครื่องที่เข้าได้อยู่แล้ว สำรองไฟล์เดิม แล้วเพิ่มบรรทัดใหม่:
-
-   ```bash
-   cp -p ~/.ssh/authorized_keys ~/.ssh/authorized_keys.bak
-   ```
-
-   ```bash
-   printf '\n%s\n' '<วาง public key ที่นี่>' >> ~/.ssh/authorized_keys
-   ```
-
-6. **ต่อครั้งแรกจาก Mac** เทียบ fingerprint ที่แสดงกับเครื่อง Windows (`ssh-keygen -l -F <server>`) ตรงกันจึงตอบ `yes`:
-
-   ```bash
-   ssh <user>@<server> hostname
-   ```
-
-7. **ไฟล์ตั้งค่า:** รอ 2 นาทีแล้วดึง `.env.prod` จากเซิร์ฟเวอร์ผ่าน SSH อย่าส่งทางแชทหรืออีเมล:
-
-   ```bash
-   scp <user>@<server>:<โฟลเดอร์โปรเจกต์บนเซิร์ฟเวอร์>/.env.prod .env.prod
-   ```
-
-   ```bash
-   cp deploy/cloud/deploy.env.example .env.deploy
-   ```
-
-   ```bash
-   chmod 600 .env.prod .env.deploy
-   ```
-
-   ```bash
-   open -e .env.deploy
-   ```
-
-   ใส่ที่อยู่เซิร์ฟเวอร์กับโฟลเดอร์ให้เหมือนเครื่อง Windows
-
-### Deploy (Mac)
-
-1. เปิด Docker Desktop แล้วดึงโค้ด:
-
-   ```bash
-   git pull --ff-only
-   ```
-
-2. ตรวจอย่างเดียว ไม่เปลี่ยนอะไรบนเซิร์ฟเวอร์:
-
-   ```bash
-   deploy/cloud/deploy.sh --check
-   ```
-
-3. deploy จริง พิมพ์ `yes` เมื่อถูกถาม:
-
-   ```bash
-   deploy/cloud/deploy.sh
-   ```
-
-4. ลอง login และขายหนึ่งบิล ถ้ามีปัญหาให้ย้อนกลับ:
-
-   ```bash
-   deploy/cloud/deploy.sh --rollback
-   ```
-
-ถ้าหยุดเพราะมี migration ใหม่ ให้[รัน migration](#สิ่งที่สคริปต์ไม่ทำ) ก่อน แล้ว deploy ด้วย:
-
-```bash
-deploy/cloud/deploy.sh --migrations-done
-```
+แต่ละเล่มมีครบตั้งแต่เตรียมเครื่อง deploy ย้อนกลับ จนถึงกรณีมี migration หน้านี้เก็บเรื่องที่ใช้ร่วมกันทั้งสองเครื่อง
+**รันจากเครื่องของคุณเสมอ ไม่ใช่บนเซิร์ฟเวอร์**
 
 ## เมื่อใช้มากกว่าหนึ่งเครื่อง
 
@@ -188,6 +33,31 @@ deploy/cloud/deploy.sh --migrations-done
 
 ขั้น 5, 6 และการย้อนกลับทำงานต่อบนเซิร์ฟเวอร์แม้ SSH หลุด สคริปต์จะต่อกลับไปดูผลเองสูงสุด 10 ครั้ง และไม่เริ่มงานเดิมซ้ำ
 ถ้ายังต่อไม่ได้ ดูผลภายหลังด้วยคำสั่งตรวจ (บรรทัด "ผล deploy ล่าสุด") log อยู่ใน `~/bms-deploy/`
+
+## ตารางแก้ปัญหา
+
+ข้อความหลัง `หยุด:` หรือ `✗` บอกสาเหตุ เรียกคำสั่งเดิมซ้ำได้เสมอหลังแก้ ชื่อตัวเลือกบน Windows คือ `-Check`, `-Rollback`, `-MigrationsDone`
+ส่วน Mac คือ `--check`, `--rollback`, `--migrations-done`
+
+| ข้อความ | สาเหตุ | ทำอย่างไร |
+| --- | --- | --- |
+| `ไม่มีไฟล์ .env.deploy` หรือ `ไม่มีไฟล์ .env.prod` | ยังเตรียมเครื่องไม่ครบ หรืออยู่ผิดโฟลเดอร์ | ทำส่วนที่ 1 ของคู่มือ |
+| `ต้องอยู่ที่ branch develop` | อยู่ branch อื่น | `git switch develop` |
+| `มีไฟล์ที่ยังไม่ commit` | มีงานค้างในโฟลเดอร์ | ดูด้วย `git status` แล้ว commit หรือย้ายออก อย่าลบถ้าไม่รู้ว่าเป็นของใคร |
+| `develop ในเครื่องไม่ตรงกับ origin/develop` | ยังไม่ได้ดึงโค้ด หรือมี commit ที่ยังไม่ได้ push | `git pull --ff-only` |
+| `ตรวจเซิร์ฟเวอร์ไม่ได้` | ต่อ SSH ไม่ได้ | ดูหัวข้อ SSH ถัดไป |
+| `ใน .env.prod ของเครื่องนี้ไม่ตรงกับเซิร์ฟเวอร์` | ค่า `NEXT_PUBLIC_*` สองที่ต่างกัน | หาก่อนว่าค่าไหนถูก แล้วแก้ฝั่งที่ผิด |
+| `พื้นที่ Docker เหลือน้อยกว่า 6 GB` | image เก่าหรือไฟล์อื่นบนเซิร์ฟเวอร์เยอะ | ดูด้วย `docker images` แล้วลบทีละชื่อ ห้ามใช้ `prune` |
+| `พื้นที่สำหรับไฟล์สำรองเหลือน้อยกว่า 2 GB` | ไฟล์ `.dump` เก่าเยอะ | คัดลอกออกไปเก็บก่อน แล้วลบไฟล์เก่า |
+| `งานสำรองฐานหรือสลับรุ่นรอบก่อนยังทำงานอยู่` | รอบก่อนยังไม่จบ | รอ 5 นาทีแล้วใช้คำสั่งตรวจ |
+| `Docker ต้องมีแรมอย่างน้อย 7.5 GB` | Docker Desktop ได้แรมน้อย | เพิ่มแรมตามส่วนที่ 1 ของคู่มือ |
+| `หรือไม่ใช่ amd64` | image ในเครื่องไม่ตรงรุ่นหรือไม่ตรงชิป | เรียกคำสั่งเดิมอีกครั้ง ถ้ายังเป็นให้ส่งข้อความเต็มให้ผู้ดูแล |
+| `ส่งไฟล์ไม่สำเร็จ` | เน็ตหลุดหลายครั้ง | เรียกคำสั่งเดิม จะส่งต่อจากที่ค้าง |
+| `ไฟล์ image ที่ส่งมาไม่ถูกต้อง` | ไฟล์เสียระหว่างส่ง | เรียกคำสั่งเดิม สคริปต์ส่งใหม่ เว็บยังเป็นรุ่นเดิม |
+| `ไฟล์ที่ git ติดตามบนเซิร์ฟเวอร์ถูกแก้ไว้` | มีคนแก้โค้ดบนเซิร์ฟเวอร์ตรง ๆ | ดู `git diff` บนเซิร์ฟเวอร์ และถามก่อนทิ้ง |
+| `รุ่นใหม่ไม่พร้อมใช้งาน` แล้ว `กำลังย้อนกลับไปรุ่นเดิม` | รุ่นใหม่เปิดไม่ขึ้น | สคริปต์ย้อนให้เอง เก็บ log ที่แสดงส่งให้ผู้พัฒนา |
+| `RESULT=ROLLBACK-FAILED-` | ย้อนกลับเองไม่สำเร็จ **เว็บอาจล่ม** | ใช้คำสั่งย้อนกลับทันที ถ้าไม่ได้ให้ทำข้อ 4 ของหัวข้อถัดไป |
+| `เปิดจากภายนอกไม่ได้` | รุ่นใหม่รันแล้วแต่เข้าจากอินเทอร์เน็ตไม่ได้ | เปิดเว็บเองดูก่อน ถ้าไม่ได้จริงให้ย้อนกลับ |
 
 ## ถ้า SSH ขึ้น `Connection timed out`
 
@@ -226,15 +96,59 @@ ssh -N -L 15433:127.0.0.1:5433 <user>@<server>
 
 เปิดค้างไว้แล้วต่อที่ `127.0.0.1:15433` ควรใช้ user แบบอ่านอย่างเดียว
 
+## ตัวอย่างรัน migration
+
+migration เปลี่ยนฐานข้อมูลจริง และการย้อนรุ่นเว็บไม่ย้อนฐานให้ ทำนอกช่วงขาย ทีละไฟล์ตามเลข ตัวอย่างใช้ `10.186__bms_example.sql`
+ทุกคำสั่งในหัวข้อนี้รัน**บนเซิร์ฟเวอร์** ในโฟลเดอร์โปรเจกต์
+
+1. ดึงไฟล์ migration ลงเซิร์ฟเวอร์ ขั้นนี้ไม่เปลี่ยนเว็บที่รันอยู่:
+
+   ```bash
+   git pull --ff-only
+   ```
+
+2. อ่านหัวไฟล์ ดูว่าต้องมีอะไรก่อน แก้หรือลบข้อมูลไหม และรันซ้ำได้หรือไม่:
+
+   ```bash
+   head -40 db/migrations/10.186__bms_example.sql
+   ```
+
+3. สำรองฐาน:
+
+   ```bash
+   (umask 077; docker compose --env-file .env.prod -f docker-compose.yml -f docker-compose.prod.yml exec -T postgres \
+     sh -c 'exec pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > ~/bms-before-10.186.dump)
+   ```
+
+4. อ่านไฟล์สำรองจนจบ ต้องขึ้น `BACKUP-OK` ถ้าไม่ขึ้นหรือมี error **ห้ามทำต่อ**:
+
+   ```bash
+   docker compose --env-file .env.prod -f docker-compose.yml -f docker-compose.prod.yml exec -T postgres \
+     pg_restore -f /dev/null < ~/bms-before-10.186.dump && echo BACKUP-OK
+   ```
+
+5. ถ้าหัวไฟล์มีคำสั่ง `BEFORE (read-only)` ให้รันใน `psql` เพื่อดูค่าก่อนเปลี่ยน ออกด้วย `\q`:
+
+   ```bash
+   docker compose --env-file .env.prod -f docker-compose.yml -f docker-compose.prod.yml exec postgres \
+     sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+   ```
+
+6. รัน migration หนึ่งไฟล์:
+
+   ```bash
+   docker compose --env-file .env.prod -f docker-compose.yml -f docker-compose.prod.yml exec -T postgres \
+     sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < db/migrations/10.186__bms_example.sql
+   ```
+
+   ผลที่ปกติคือคำอย่าง `BEGIN`, `ALTER TABLE`, `CREATE INDEX`, `COMMIT` ถ้าเห็น `ERROR:` ให้หยุด อย่ารันไฟล์ถัดไปหรือ deploy
+   เก็บข้อความทั้งหมดไว้ แล้วถามผู้พัฒนาก่อนลองซ้ำ
+
+7. รันคำสั่ง `VERIFY` ท้ายไฟล์แบบเดียวกับข้อ 5 แล้วกลับไป deploy จากเครื่องของคุณ (ส่วนที่ 4 ของคู่มือ)
+
 ## สิ่งที่สคริปต์ไม่ทำ
 
-- **ไม่รัน migration ให้** สำรองฐานก่อน แล้วรันทีละไฟล์ตามเลขในโฟลเดอร์โปรเจกต์บนเซิร์ฟเวอร์ (หลัง `git pull --ff-only`):
-
-  ```bash
-  docker compose --env-file .env.prod -f docker-compose.yml -f docker-compose.prod.yml exec -T postgres \
-    sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < db/migrations/<ไฟล์>
-  ```
-
+- **ไม่รัน migration ให้** ต้องรันเองตาม[ตัวอย่างข้างบน](#ตัวอย่างรัน-migration)
 - **การย้อนกลับไม่ย้อนฐานข้อมูล** อ่านส่วน ROLLBACK ในไฟล์ migration ก่อน
 - ไม่ลบไฟล์สำรอง ให้ลบเองเมื่อแน่ใจ ไฟล์สำรองมีข้อมูลลูกค้าและอยู่เครื่องเดียวกับฐาน จึงต้องคัดลอกออกไปเก็บที่ปลอดภัยด้วย
 - ไม่ทดสอบ login หรือการขาย ต้องลองเองทุกครั้งหลัง deploy
