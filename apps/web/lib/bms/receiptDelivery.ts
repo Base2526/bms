@@ -36,10 +36,14 @@ export type ReceiptDeliveryResult =
   | { status: "SENT"; channel: ReceiptDeliveryChannel; to: string }
   | { status: "NO_RECIPIENT"; reason: string }
   | { status: "NOT_FOUND" }
+  /** The bill is not a finished sale, so a receipt would be evidence of something that did not happen. */
+  | { status: "NOT_SENDABLE"; reason: string }
   | { status: "FAILED"; reason: string };
 
 type ReceiptData = {
   orderId: string;
+  /** Same rule as the Mobile receipt screen: only a completed sale that was not voided or fully returned. */
+  refusal: string | null;
   taxRequestUrl: string | null;
   docNo: string | null;
   soldAt: string;
@@ -55,6 +59,13 @@ type ReceiptData = {
   customerName: string | null;
   languageMode: ReceiptLanguageMode;
 };
+
+function receiptRefusal(status: string, voided: boolean): string | null {
+  if (voided) return "บิลนี้ถูกยกเลิกแล้ว ส่งสำเนาใบเสร็จไม่ได้";
+  if (status === "RETURNED") return "บิลนี้คืนสินค้าทั้งบิลแล้ว ส่งสำเนาใบเสร็จขายไม่ได้";
+  if (status !== "COMPLETED") return "บิลนี้ยังขายไม่เสร็จ รับชำระเงินให้ครบก่อนส่งใบเสร็จ";
+  return null;
+}
 
 async function loadReceipt(tenantId: string, orderId: string): Promise<ReceiptData | null> {
   const head = await query<any>(
@@ -90,9 +101,17 @@ async function loadReceipt(tenantId: string, orderId: string): Promise<ReceiptDa
   if (!r) return null;
 
   const items = await query<any>(
-    `SELECT product_name, size, qty, unit_price, receipt_unit_price, pack_qty, pack_unit_price
+    `SELECT product_name, size,
+            -- A weighed line has one rounded price per gram; only line_amount is what was charged.
+            CASE WHEN pricing_snapshot ? 'weightedKg' THEN line_amount
+                 ELSE receipt_unit_price * COALESCE(pack_qty, qty) END AS receipt_amount,
+            qty, pack_qty
        FROM bms_order_items WHERE tenant_id = $1 AND order_id = $2 ORDER BY id`,
     [tenantId, orderId]
+  );
+  const extraLines = await query<any>(
+    `SELECT label,qty,qty * unit_amount AS line_amount FROM bms_order_extra_lines
+      WHERE tenant_id=$1 AND order_id=$2 ORDER BY id`, [tenantId, orderId]
   );
   const openItems = await query<any>(
     `SELECT label,qty,line_amount FROM bms_order_open_items
@@ -100,7 +119,7 @@ async function loadReceipt(tenantId: string, orderId: string): Promise<ReceiptDa
   );
 
   const receiptGross = items.rows.reduce((sum: number, item: any) =>
-    sum + Number(item.receipt_unit_price) * Number(item.pack_qty ?? item.qty), 0);
+    sum + Number(item.receipt_amount), 0);
   const productTotalBeforeOrderDiscount = Number(r.total_amount)
     + Number(r.discount_amount ?? 0)
     - Number(r.extra_total ?? 0)
@@ -111,6 +130,7 @@ async function loadReceipt(tenantId: string, orderId: string): Promise<ReceiptDa
 
   return {
     orderId: r.id,
+    refusal: receiptRefusal(r.status, Boolean(r.voided_at)),
     taxRequestUrl: r.doc_no && r.status === "COMPLETED" && !r.voided_at && !r.has_return ? taxRequestUrl(tenantId, orderId) : null,
     docNo: r.doc_no ?? null,
     soldAt: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
@@ -133,8 +153,8 @@ async function loadReceipt(tenantId: string, orderId: string): Promise<ReceiptDa
       name: i.product_name,
       size: i.size && i.size !== "-" ? i.size : null,
       qty: Number(i.pack_qty ?? i.qty),
-      amount: Number(i.receipt_unit_price) * Number(i.pack_qty ?? i.qty),
-    })), ...openItems.rows.map((i: any) => ({
+      amount: Number(i.receipt_amount),
+    })), ...[...extraLines.rows, ...openItems.rows].map((i: any) => ({
       name: i.label, size: null, qty: Number(i.qty), amount: Number(i.line_amount),
     }))],
     customerEmail: r.customer_email ?? null,
@@ -226,9 +246,10 @@ export async function sendReceipt(input: {
   orderId: string;
   channel: ReceiptDeliveryChannel;
   to?: string | null;
-}): Promise<ReceiptDeliveryResult> {
+}, delivery = { email: sendEmail, line: deliverToChannel }): Promise<ReceiptDeliveryResult> {
   const data = await loadReceipt(input.tenantId, input.orderId);
   if (!data) return { status: "NOT_FOUND" };
+  if (data.refusal) return { status: "NOT_SENDABLE", reason: data.refusal };
 
   const explicit = (input.to ?? "").trim();
 
@@ -239,7 +260,7 @@ export async function sendReceipt(input: {
       return { status: "NO_RECIPIENT", reason: "รูปแบบอีเมลไม่ถูกต้อง" };
     }
     try {
-      await sendEmail(
+      await delivery.email(
         {
           to,
           subject: data.docNo
@@ -263,7 +284,7 @@ export async function sendReceipt(input: {
 
   const to = explicit || data.customerLineId || "";
   if (!to) return { status: "NO_RECIPIENT", reason: "ลูกค้ารายนี้ยังไม่ได้ผูก LINE กับร้าน" };
-  const ok = await deliverToChannel(input.tenantId, "line", to, receiptText(data));
+  const ok = await delivery.line(input.tenantId, "line", to, receiptText(data));
   return ok
     ? { status: "SENT", channel: "line", to }
     : { status: "FAILED", reason: "ส่ง LINE ไม่สำเร็จ — ตรวจการเชื่อมต่อ LINE ของร้าน" };

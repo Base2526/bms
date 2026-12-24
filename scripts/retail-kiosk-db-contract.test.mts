@@ -226,3 +226,28 @@ test("legacy unpaid kiosk reservations require staff recovery without losing sto
     assert.equal(await audits(submissionId, "retail.kiosk.cancel_accepted"), 1);
   }
 });
+
+test("a corrected tender for the last units is not refused by the proposal's own reservation", {
+  skip: !enabled && "requires kiosk fixture DB" }, async () => {
+  // Exactly two free units are left, and this proposal's own PENDING bill reserves both.
+  await query(`UPDATE bms_inventory SET current_stock=reserved_stock+2
+    WHERE tenant_id=$1 AND location_id=$2 AND product_sku=$3 AND size='M'`, [tenantId, branch, SKU]);
+  const submitAccepted = async (suffix: string) => {
+    const { submissionId } = await submitRetailKiosk({ token, idempotencyKey: `${tag}-${suffix}`,
+      items: [{ sku: SKU, size: "M", qty: 2 }] });
+    await reviewRetailKiosk({ tenantId, locationId: branch, submissionId, actorUserId: actor, action: "accept" });
+    return submissionId;
+  };
+  const own = await submitAccepted("last-units");
+  const other = await submitAccepted("last-units-other");
+  const first = await acceptedRetailKioskSale(tenantId, branch, own, deviceId, shiftId);
+  assert.ok(first.status === "ACCEPTED" && !first.quoteChanged);
+  assert.equal((await sale(own, 1)).status, "PAYMENT_MISMATCH");
+
+  const retry = await acceptedRetailKioskSale(tenantId, branch, own, deviceId, shiftId);
+  assert.ok(retry.status === "ACCEPTED" && !retry.quoteChanged);
+  // The reservation counts for its own bill only: nobody else may take the same two units.
+  await rejectsWith(acceptedRetailKioskSale(tenantId, branch, other, deviceId, shiftId), "CONFLICT");
+  if (retry.status !== "ACCEPTED") return;
+  assert.equal((await sale(own, retry.currentAmount)).status, "SOLD");
+});
