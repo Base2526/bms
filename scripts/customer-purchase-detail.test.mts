@@ -32,7 +32,7 @@ test("detail reads saved money and units with customer/tenant scope, not current
     sql = text; params = args; return { rows: [row] };
   } };
   assert.equal(await customerOrderDetailInTx(client as any, "FAKE-tenant", "FAKE-customer", "FAKE-order"), row);
-  assert.deepEqual(params, ["FAKE-tenant", "FAKE-customer", "FAKE-order"]);
+  assert.deepEqual(params, ["FAKE-tenant", "FAKE-customer", "FAKE-order", null]);
   assert.match(sql, /o.tenant_id = \$1 AND o.customer_id = \$2 AND o.id = \$3/);
   assert.match(sql, /c.deleted_at IS NULL/);
   assert.match(sql, /'lineAmount', i.line_amount/);
@@ -75,5 +75,5 @@ test("purchase detail is permission-gated, scoped to the authenticated tenant an
   assert.match(detail, /requirePermission\(ctx, "customer.view"\)/);
   assert.match(detail, /UUID_RE.test\(args.customerId\)/);
   assert.match(detail, /UUID_RE.test\(args.orderId\)/);
-  assert.match(detail, /customerOrderDetail\(getTenantId\(ctx\), args.customerId, args.orderId\)/);
+  assert.match(detail, /customerOrderDetail\(getTenantId\(ctx\), args.customerId, args.orderId, await allowedBranches\(ctx\)\)/);
 });

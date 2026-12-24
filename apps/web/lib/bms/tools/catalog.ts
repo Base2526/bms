@@ -2210,7 +2210,7 @@ const getCustomerTool: BmsTool = {
   },
   execute: async (args, ec): Promise<ToolResult> => {
     const id = reqString(args, "customerId");
-    const c = await getCustomer(ec.tenantId, id);
+    const c = await getCustomer(ec.tenantId, id, await allowedLocationIdsForUser(ec.tenantId, staffId(ec)));
     if (!c) return { ok: false, error: "ไม่พบลูกค้า" };
     return { ok: true, data: c };
   },
@@ -2224,7 +2224,7 @@ const listCustomersTool: BmsTool = {
   inputSchema: { type: "object", properties: { keyword: { type: "string" } } },
   execute: async (args, ec): Promise<ToolResult> => {
     const search = optString(args, "keyword") ?? "";
-    const rows = await listCustomers(ec.tenantId, search, 20, 0);
+    const rows = await listCustomers(ec.tenantId, search, 20, 0, null, await allowedLocationIdsForUser(ec.tenantId, staffId(ec)));
     return { ok: true, data: { customers: rows } };
   },
 };
@@ -2253,7 +2253,8 @@ const customerOrdersTool: BmsTool = {
       ec.tenantId,
       id,
       optInt(args, "limit", 1, 10) ?? 5,
-      optInt(args, "offset", 0, 10_000) ?? 0
+      optInt(args, "offset", 0, 10_000) ?? 0,
+      await allowedLocationIdsForUser(ec.tenantId, staffId(ec))
     );
     return { ok: true, data: history };
   },

@@ -26,6 +26,7 @@ import { getTenantId } from "@/lib/bms/tenant";
 import { audit } from "@/lib/bms/audit";
 import { listLocationsForUser } from "@/lib/bms/locations";
 import { requireAuth } from "@/lib/auth";
+import { allowedBranches } from "./branchGuard";
 import { previewCustomerMerge, type CustomerMergeReview } from "@/lib/bms/customerMergeReview";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{12}$/i;
@@ -61,7 +62,8 @@ export const bmsCustomersResolvers = {
         args.search ?? "",
         args.limit ?? 50,
         args.offset ?? 0,
-        enrolledLocationId
+        enrolledLocationId,
+        await allowedBranches(ctx)
       );
     },
     async bmsCustomerLocations(_p: unknown, _a: unknown, ctx: any) {
@@ -71,14 +73,14 @@ export const bmsCustomersResolvers = {
     },
     async bmsCustomer(_p: unknown, args: { id: string }, ctx: any) {
       await requirePermission(ctx, "customer.view");
-      return getCustomer(getTenantId(ctx), args.id);
+      return getCustomer(getTenantId(ctx), args.id, await allowedBranches(ctx));
     },
     async bmsCustomerOrderDetail(_p: unknown, args: { customerId: string; orderId: string }, ctx: any) {
       await requirePermission(ctx, "customer.view");
       if (!UUID_RE.test(args.customerId) || !UUID_RE.test(args.orderId)) {
         throw new GraphQLError("Invalid customer or order ID", { extensions: { code: "BAD_USER_INPUT" } });
       }
-      return customerOrderDetail(getTenantId(ctx), args.customerId, args.orderId);
+      return customerOrderDetail(getTenantId(ctx), args.customerId, args.orderId, await allowedBranches(ctx));
     },
   },
 
@@ -154,7 +156,7 @@ export const bmsCustomersResolvers = {
     tags: (p: any) => p.tags ?? [],
     addresses: (p: any) => customerAddresses(p.tenant_id, p.id),
     identities: (p: any) => customerIdentities(p.tenant_id, p.id),
-    orders: (p: any) => customerOrders(p.tenant_id, p.id),
+    orders: async (p: any, _a: unknown, ctx: any) => customerOrders(p.tenant_id, p.id, await allowedBranches(ctx)),
     coupons: (p: any) => listCustomerCouponWallet(p.tenant_id, { customerId: p.id }),
     // สมาชิก/แต้มอยู่ที่นี่ด้วย (7.96) — คนดูข้อมูลลูกค้าไม่ควรต้องเดาว่าต้องไป
     // อีกหน้า (/admin/loyalty) เพื่อรู้ว่าลูกค้าคนนี้เป็นสมาชิกและมีแต้มเท่าไร

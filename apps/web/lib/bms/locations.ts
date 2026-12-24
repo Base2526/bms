@@ -142,6 +142,9 @@ export async function userHasLocationScope(tenantId: string, userId: string): Pr
   return Boolean(res.rows[0]?.scoped);
 }
 
+/** Channel and delivery accounts serve every branch, so staff limited to branches may not change them. */
+export const SHOP_WIDE_SETTINGS_MESSAGE = "การเชื่อมต่อนี้ใช้ร่วมกันทุกสาขา บัญชีที่จำกัดสาขาแก้ไขหรือทดสอบไม่ได้";
+
 export async function listLocationsForUser(tenantId: string, userId: string): Promise<BmsLocation[]> {
   if (!(await userHasLocationScope(tenantId, userId))) return listLocations(tenantId);
   const res = await query(

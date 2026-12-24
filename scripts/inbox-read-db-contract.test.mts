@@ -124,6 +124,7 @@ test("disposable DB: Inbox list, detail and nested reads preserve types and tena
     assert.ok((await inbox.getTimeline(tenantA, owned, 10, owner)).length > 0);
 
     const loaded = loadWithStubs("apps/web/graphql/bmsInbox.ts", {
+    "./branchGuard": { allowedBranches: async () => null },
       "@/lib/bms/inbox": { ...inbox, isImageMime: () => false, channelSupportsPush: () => false,
         outboundStatus: () => "SENT" },
       "@/lib/bms/inboxMedia": { safeInboxAttachmentUrl: (url: unknown) => typeof url === "string" ? url : null },
