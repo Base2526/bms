@@ -2,7 +2,7 @@
 # Server half of deploy/cloud/deploy.sh. Do not run by hand; deploy.sh sends it over SSH.
 #
 #   status            read-only: what runs, free disk, migrations the database is missing
-#   prepare           back up the database, keep the running images, load the new ones
+#   prepare           keep the running images, load the new ones, back up the database
 #   switch, rollback  recreate web and ws
 #
 # The last three keep working on the server if the SSH connection drops. Sending the same action
@@ -11,12 +11,15 @@
 # It never builds, never applies a migration, never touches Postgres/Redis containers, and never
 # deletes a backup. After a successful switch it removes older images and uploads, but only those
 # with a name this script gives, and never the running release or the one to roll back to.
+# An upload never outlives the round it was sent for. history.log gets one line per result.
 set -euo pipefail
 umask 077
 
 ACTION=${1:-}; DIR=${2:-}; COMMIT=${3:-}; ARCHIVE_SHA=${4:-none}
 JOB=${5:-$ACTION-$(date +%Y%m%d-%H%M%S)}
+FROM=${6:-server}
 SHORT=${COMMIT:0:9}
+ARCHIVE="$HOME/bms-$SHORT-${ARCHIVE_SHA:0:12}.tar.gz"
 STATE="$HOME/bms-deploy"
 WAIT_SECONDS=${BMS_DEPLOY_WAIT_SECONDS:-120}
 
@@ -43,6 +46,7 @@ status() {
   # "running" without the lock means the server stopped halfway; it must not block for ever.
   if [ "$last" = running ] && flock -n "$STATE/lock" true; then last=interrupted; fi
   echo "LAST_RESULT=$last"
+  tail -n 5 "$STATE/history.log" 2>/dev/null | sed 's/^/HISTORY /' || true
   # Baked into the browser bundle at build time, so both .env.prod files must agree. Digests only.
   compose config web </dev/null | grep -E '^ {8}NEXT_PUBLIC_[A-Z0-9_]+:' | sort | while IFS= read -r line; do
     name=${line%%:*}; echo "ARG ${name// /} $(printf '%s' "$line" | sha256sum | cut -c1-16)"
@@ -78,8 +82,21 @@ update_code() {
   [ "$(git rev-parse HEAD)" = "$COMMIT" ] || die "โค้ดบนเซิร์ฟเวอร์ไม่ใช่ $SHORT"
 }
 
+# Uploads that nobody finished. Another machine may be sending one right now, so not the recent ones.
+sweep() {
+  find "$HOME" -maxdepth 1 -type f -mmin +30 ! -path "$ARCHIVE" -regextype posix-extended \
+    -regex '.*/bms-[0-9a-f]{9}-[0-9a-f]{12}\.tar\.gz' -delete -printf 'ลบไฟล์ส่งค้าง %f\n'
+}
+
+# Thai time without needing the server's time zone data. A full disk must not turn a good switch into a failure.
+record() { # result text
+  local line; line="$(TZ=ICT-7 date '+%d/%m/%Y %H:%M')  $1  $2  จาก $FROM"
+  echo "$line" >>"$STATE/history.log" && echo "บันทึก: $line" || echo "บันทึกประวัติไม่ได้: $line"
+}
+
 prepare_now() {
   STAMP=$(date +%Y%m%d-%H%M%S)
+  sweep || true
   local service id image
   for service in web ws; do
     id=$(container "$service"); [ -n "$id" ] || die "ไม่พบ container $service ที่รันอยู่"
@@ -89,19 +106,19 @@ prepare_now() {
     docker tag "$image" "myapp-$service:rollback-$STAMP"
   done
   echo "ROLLBACK=rollback-$STAMP"
-  backup
 
-  local archive="$HOME/bms-$SHORT-${ARCHIVE_SHA:0:12}.tar.gz"
+  # Loading only adds images. It comes before the backup, so the upload is gone as early as possible.
   if [ "$ARCHIVE_SHA" != loaded ]; then
-    echo "$ARCHIVE_SHA  $archive" | sha256sum -c --quiet - || { rm -f "$archive"; die "ไฟล์ image ที่ส่งมาไม่ถูกต้อง เรียกคำสั่งเดิมเพื่อส่งใหม่"; }
-    docker load -i "$archive" >/dev/null
-    rm -f "$archive"
+    echo "$ARCHIVE_SHA  $ARCHIVE" | sha256sum -c --quiet - || die "ไฟล์ image ที่ส่งมาไม่ถูกต้อง เรียกคำสั่งเดิมเพื่อส่งใหม่"
+    docker load -i "$ARCHIVE" >/dev/null || die "โหลด image ไม่สำเร็จ ตรวจพื้นที่ดิสก์ของ Docker"
+    rm -f "$ARCHIVE"
   fi
   for service in web ws; do
     [ "$(revision_of "myapp-$service:$SHORT")" = "$COMMIT" ] || die "image $service ไม่ตรงกับ commit $SHORT"
     # An image for another processor would load and then fail to start.
     [ "$(arch_of "myapp-$service:$SHORT")" = "$(arch_of "myapp-$service:rollback-$STAMP")" ] || die "image $service สร้างมาสำหรับชิปคนละแบบกับเซิร์ฟเวอร์"
   done
+  backup
   printf '%s\n' "$COMMIT rollback-$STAMP" >"$STATE/prepared"
   finish "PREPARED-$SHORT"
 }
@@ -141,30 +158,40 @@ cleanup() { # rollback-tag
     | while read -r image; do
         if docker rmi "$image" </dev/null >/dev/null; then echo "ลบ image เก่า $image"; else echo "ลบไม่ได้ $image"; fi
       done
-  # Another machine may be sending its archive right now, so leave recent files alone.
-  find "$HOME" -maxdepth 1 -type f -mmin +120 -regextype posix-extended -regex '.*/bms-[0-9a-f]{9}-[0-9a-f]{12}\.tar\.gz' -delete -printf 'ลบไฟล์ส่งค้าง %f\n'
 }
 
 switch_now() {
-  local prepared tag
+  local prepared tag before
   read -r prepared tag <"$STATE/prepared" || die "ยังไม่ได้เตรียม"
   [ "$prepared" = "$COMMIT" ] || die "สิ่งที่เตรียมไว้ไม่ใช่ $SHORT"
+  before=$(commit_of web)
   if recreate "$SHORT" && healthy && [ "$(commit_of web)" = "$COMMIT" ] && [ "$(commit_of ws)" = "$COMMIT" ]; then
     echo "$tag" >"$STATE/rollback-tag"; rm -f "$STATE/prepared"
     finish "OK-$SHORT"
+    record สำเร็จ "$SHORT  แทน ${before:0:9}"
     cleanup "$tag" || echo "เก็บกวาดไม่ครบ รุ่นใหม่ใช้งานได้ตามปกติ"
     return 0
   fi
   echo "รุ่นใหม่ไม่พร้อมใช้งาน log ล่าสุดของ web:"
   docker logs --tail 30 "$(compose ps -aq web </dev/null)" 2>&1 || true
   echo "กำลังย้อนกลับไปรุ่นเดิม"
-  if recreate "$tag" && healthy; then finish "ROLLED-BACK-$SHORT"; else finish "ROLLBACK-FAILED-$SHORT"; fi
+  if recreate "$tag" && healthy; then
+    finish "ROLLED-BACK-$SHORT"; record ล้มเหลว "$SHORT  ย้อนกลับไป ${before:0:9} แล้ว"
+  else
+    finish "ROLLBACK-FAILED-$SHORT"; record ล้มเหลว "$SHORT  ย้อนกลับไม่สำเร็จ เว็บอาจล่ม"
+  fi
   return 1
 }
 
 rollback_now() {
-  local tag; tag=$(cat "$STATE/rollback-tag" 2>/dev/null) || die "ไม่มีรุ่นก่อนหน้าให้ย้อนกลับ"
-  if recreate "$tag" && healthy; then finish "OK-$tag"; else finish "ROLLBACK-FAILED-$tag"; return 1; fi
+  local tag before now
+  tag=$(cat "$STATE/rollback-tag" 2>/dev/null) || die "ไม่มีรุ่นก่อนหน้าให้ย้อนกลับ"
+  before=$(commit_of web)
+  if recreate "$tag" && healthy; then
+    now=$(commit_of web); finish "OK-$tag"; record ย้อนกลับ "${now:0:9}  แทน ${before:0:9}"
+  else
+    finish "ROLLBACK-FAILED-$tag"; record ล้มเหลว "$tag  ย้อนกลับไม่สำเร็จ เว็บอาจล่ม"; return 1
+  fi
 }
 
 # A backup or a switch must not stop halfway because a laptop lost its connection, so the work runs
@@ -172,9 +199,11 @@ rollback_now() {
 start() {
   exec 9>"$STATE/lock"; flock -n 9 || die "มีการ deploy อื่นทำงานอยู่"
   # git may leave a cleanup process behind; it must not inherit the lock.
-  [ "$ACTION" != prepare ] || update_code 9>&-
+  if [ "$ACTION" = prepare ] && ! (update_code) 9>&-; then
+    rm -f "$ARCHIVE"; record ล้มเหลว "$SHORT  ขั้นเตรียม เว็บยังเป็นรุ่นเดิม"; exit 1
+  fi
   echo running >"$STATE/last-result"
-  setsid nohup bash deploy/cloud/remote.sh "$ACTION-now" "$DIR" "$COMMIT" "$ARCHIVE_SHA" "$JOB" >"$STATE/$JOB.log" 2>&1 </dev/null &
+  setsid nohup bash deploy/cloud/remote.sh "$ACTION-now" "$DIR" "$COMMIT" "$ARCHIVE_SHA" "$JOB" "$FROM" >"$STATE/$JOB.log" 2>&1 </dev/null &
   exec 9>&-
 }
 
@@ -188,13 +217,22 @@ follow() {
 }
 
 ended() { # exit code of the detached half
-  [ "$(cat "$STATE/last-result")" != running ] || echo "FAILED-${ACTION%-now}" >"$STATE/last-result"
+  # First, because a full disk can be the reason it failed.
+  [ "$ACTION" != prepare-now ] || rm -f "$ARCHIVE"
+  if [ "$(cat "$STATE/last-result")" = running ]; then
+    echo "FAILED-${ACTION%-now}" >"$STATE/last-result" || true
+    case "$ACTION" in
+      prepare-now) record ล้มเหลว "$SHORT  ขั้นเตรียม เว็บยังเป็นรุ่นเดิม" ;;
+      *) record ล้มเหลว "$SHORT  ขั้น ${ACTION%-now} ไม่สำเร็จ" ;;
+    esac
+  fi
   echo "$1" >"$STATE/$JOB.exit.new"; mv "$STATE/$JOB.exit.new" "$STATE/$JOB.exit"
 }
 
 main() {
   case "$DIR" in /*) ;; *) die "ไม่ได้ระบุโฟลเดอร์" ;; esac
   [[ "$JOB" =~ ^[a-z0-9-]+$ ]] || die "ชื่องานไม่ถูกต้อง"
+  [[ "$FROM" =~ ^[A-Za-z0-9-]+$ ]] || die "ชื่อเครื่องไม่ถูกต้อง"
   cd "$DIR"
   if [ "$ACTION" = status ]; then status; return; fi
   mkdir -p "$STATE"
