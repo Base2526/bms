@@ -617,6 +617,20 @@ function Inbox() {
   const readStateRef = useRef(new Map<string, { running: boolean; pending: boolean; latestMessageId: string }>());
   const activeIdRef = useRef(activeId);
   activeIdRef.current = activeId;
+  // One refresh at a time. A request that left before a message was saved answers without it, and Apollo
+  // shows whichever answer comes last, so a refresh asked for meanwhile runs after that answer.
+  const convLoadingRef = useRef(convLoading);
+  convLoadingRef.current = convLoading;
+  const convRefreshPending = useRef(false);
+  const refreshConv = useCallback((conversationId: string) => {
+    if (convLoadingRef.current) { convRefreshPending.current = true; return; }
+    void refetchConv(convVariables(conversationId)).catch(() => undefined);
+  }, [refetchConv, convVariables]);
+  useEffect(() => {
+    if (convLoading || !convRefreshPending.current) return;
+    convRefreshPending.current = false;
+    if (activeIdRef.current) refreshConv(activeIdRef.current);
+  }, [convLoading, refreshConv]);
 
   // Refresh the first event immediately, then cap sustained bursts at two list
   // queries per second while guaranteeing one trailing refresh is not lost.
@@ -661,7 +675,7 @@ function Inbox() {
         });
         void refetch();
         if (result.data?.bmsMarkConversationRead === false && activeIdRef.current === conversationId) {
-          void refetchConv(convVariables(conversationId)).catch(() => undefined);
+          refreshConv(conversationId);
         }
       } while (state.pending);
     } catch (error) {
@@ -670,7 +684,7 @@ function Inbox() {
     } finally {
       readStateRef.current.delete(conversationId);
     }
-  }, [markRead, refetch, refetchConv, convVariables]);
+  }, [markRead, refetch, refreshConv]);
 
   // The event contains no customer data; authoritative rows are fetched
   // through RBAC-scoped queries.
@@ -685,11 +699,11 @@ function Inbox() {
       convRefreshTimer.current = setTimeout(() => {
         convRefreshTimer.current = null;
         if (activeIdRef.current === event.conversationId) {
-          void refetchConv(convVariables(event.conversationId));
+          refreshConv(event.conversationId);
         }
       }, 150);
     }
-  }, [inboxChangedData, refetchConv, triggerListRefresh, convVariables]);
+  }, [inboxChangedData, refreshConv, triggerListRefresh]);
 
   useEffect(() => () => {
     if (listRefreshState.current.timer) clearTimeout(listRefreshState.current.timer);
@@ -755,9 +769,9 @@ function Inbox() {
   const handleConversationChanged = useCallback(() => {
     const conversationId = activeIdRef.current;
     if (!conversationId) return;
-    void refetchConv(convVariables(conversationId));
+    refreshConv(conversationId);
     void refetch();
-  }, [convVariables, refetch, refetchConv]);
+  }, [refetch, refreshConv]);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: isMobile ? "calc(100dvh - 48px)" : "calc(100vh - 48px)", minWidth: 0, maxWidth: "100%", overflow: "hidden" }}>
@@ -789,7 +803,7 @@ function Inbox() {
                 </Space>
               </Tooltip>
             )}
-            <Button size={isMobile ? "middle" : "small"} icon={<ReloadOutlined />} onClick={() => { refetch(); if (activeId) refetchConv(convVariables(activeId)); }} loading={loading}>{uiText("admin_ui.en_refresh_56e3b")}</Button>
+            <Button size={isMobile ? "middle" : "small"} icon={<ReloadOutlined />} onClick={() => { refetch(); if (activeId) refreshConv(activeId); }} loading={loading}>{uiText("admin_ui.en_refresh_56e3b")}</Button>
           </Space>
         </Space>
       </div>
