@@ -40,6 +40,21 @@ remote() { # action commit [archive-sha]
     cat deploy/cloud/remote.sh; } | ssh "${SSH_OPTIONS[@]}" "$HOST" "bash -s -- $1 $DIR ${2:-none} ${3:-}"
 }
 
+# The link can drop during a long upload, so continue from what the server already has.
+upload() { # local-file remote-name
+  local size have best=-1 stalled=0
+  size=$(wc -c <"$1" | tr -d ' ')
+  while :; do
+    have=$(ssh "${SSH_OPTIONS[@]}" "$HOST" "umask 077; touch $2 && wc -c <$2" </dev/null | tr -d ' \r') || have=
+    [ "$have" != "$size" ] || return 0
+    if [[ "$have" =~ ^[0-9]+$ ]] && [ "$have" -gt "$best" ]; then best=$have; stalled=0; else stalled=$((stalled + 1)); fi
+    [ "$stalled" -lt 5 ] || return 1
+    [ "$stalled" = 0 ] || sleep $((stalled * 3))
+    echo "ส่งแล้ว $(((best > 0 ? best : 0) / 1048576)) จาก $((size / 1048576)) MB"
+    sftp "${SSH_OPTIONS[@]}" "$HOST" <<<"reput $1 $2" || true
+  done
+}
+
 if [ "$MODE" = rollback ]; then
   confirm "ย้อน web และ ws กลับไปรุ่นก่อนหน้า (เว็บหลุดช่วงสั้น ๆ ฐานข้อมูลไม่ถูกย้อน)" || stop "ยกเลิกแล้ว ไม่มีอะไรเปลี่ยน"
   remote rollback || stop "ย้อนกลับไม่สำเร็จ หรือ SSH หลุด ตรวจด้วย --check"
@@ -118,7 +133,8 @@ else
   # Only version tags go in the archive, so loading it cannot move the server's "latest".
   docker save "myapp-web:$SHORT" "myapp-ws:$SHORT" | gzip -1 >"$ARCHIVE"
   ARCHIVE_SHA=$(sha256sum "$ARCHIVE" | cut -c1-64)
-  scp "${SSH_OPTIONS[@]}" "$ARCHIVE" "$HOST:bms-$SHORT.tar.gz" || stop "ส่งไฟล์ไม่สำเร็จ เรียกคำสั่งเดิมซ้ำได้"
+  # Named by content, so a resumed upload never mixes two different archives.
+  upload "$ARCHIVE" "bms-$SHORT-${ARCHIVE_SHA:0:12}.tar.gz" || stop "ส่งไฟล์ไม่สำเร็จ เรียกคำสั่งเดิมซ้ำได้ จะส่งต่อจากที่ค้าง"
 fi
 
 say "5/6 สำรองฐานและเตรียมรุ่นใหม่ (เว็บยังเป็นรุ่นเดิม)"
