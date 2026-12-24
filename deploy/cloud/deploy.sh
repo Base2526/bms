@@ -71,15 +71,19 @@ job() { # action [commit] [archive-sha]
 }
 
 # One connection per attempt; each continues from what the server already has.
+# Never turn on sftp's own progress meter: with Git for Windows its timer damages the data on a slow
+# link and drops the connection (2026-12-24). The server reports the size instead.
 upload() { # local-file remote-name
   local size try server
   size=$(wc -c <"$1" | tr -d ' ')
   # reput needs an existing file and refuses a complete one, so create it, or drop its last byte.
-  server="umask 077; touch $2; [ \$(wc -c <$2) -lt $size ] || truncate -s $((size - 1)) $2; exec /usr/lib/openssh/sftp-server"
+  server="umask 077; touch $2; [ \$(wc -c <$2) -lt $size ] || truncate -s $((size - 1)) $2
+    (while sleep 10 && kill -0 \$\$ 2>/dev/null; do echo \"  ส่งแล้ว \$((\$(wc -c <$2) / 1048576)) จาก $((size / 1048576)) MB\" >&2; done) >/dev/null </dev/null &
+    exec /usr/lib/openssh/sftp-server"
   for try in 1 2 3 4 5 6; do
     [ "$try" = 1 ] || echo "การเชื่อมต่อหลุด จะส่งต่อจากที่ค้าง (ครั้งที่ $try จาก 6)"
     pace
-    printf 'progress\nreput %s %s\n' "$1" "$2" | sftp "${SSH_OPTIONS[@]}" -b - -s "$server" "$HOST" && return 0
+    printf 'reput %s %s\n' "$1" "$2" | sftp "${SSH_OPTIONS[@]}" -b - -s "$server" "$HOST" && return 0
   done
   return 1
 }
