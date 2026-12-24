@@ -102,6 +102,23 @@ test("production services come back after a reboot, also after the next deployme
   }
 });
 
+test("Windows and Mac each have a complete guide, and its examples quote the real script", () => {
+  const windows = read("docs/manual/cloud-deploy-windows.md");
+  const mac = read("docs/manual/cloud-deploy-mac.md");
+  const shared = read("docs/architecture/cloud-deploy.md");
+  for (const option of ["", " -Check", " -Rollback", " -MigrationsDone"]) assert.match(windows, new RegExp(`deploy\\.ps1${option}$`, "m"));
+  for (const option of ["", " --check", " --rollback", " --migrations-done"]) assert.match(mac, new RegExp(`deploy\\.sh${option}$`, "m"));
+  assert.doesNotMatch(windows, /deploy\.sh|```bash/);
+  assert.doesNotMatch(mac, /deploy\.ps1|```powershell/);
+  // Every Thai phrase shown as script output, or listed as an error message, must still be in the scripts.
+  const thai = (text: string) => text.match(/[\u0e00-\u0e7f]+(?: [\u0e00-\u0e7f]+)*/g) ?? [];
+  const quoted = (guide: string) => [...guide.matchAll(/^```text\n([\s\S]*?)^```$/gm)].flatMap((block) => thai(block[1]));
+  const table = shared.slice(shared.indexOf("\n## ตารางแก้ปัญหา\n"), shared.indexOf("\n## ถ้า SSH ขึ้น"));
+  const messages = [...table.matchAll(/^\| (`.*?) \|/gm)].flatMap((row) => [...row[1].matchAll(/`([^`]+)`/g)].flatMap((code) => thai(code[1])));
+  assert.ok(quoted(windows).length > 20 && quoted(mac).length > 20 && messages.length > 15);
+  for (const phrase of [...quoted(windows), ...quoted(mac), ...messages]) assert.ok((local + remote).includes(phrase), phrase);
+});
+
 test("documentation does not send an operator back to building on the server", () => {
   // Building is fine with the dev override, never with the production one.
   for (const file of ["README.md", "README-prod.md"]) {
