@@ -100,7 +100,7 @@ export default function Page() {
             size="small" checked={active}
             onChange={(v) => Modal.confirm({
               title: t(v ? "admin_tenants.activate_confirm_title" : "admin_tenants.suspend_confirm_title"),
-              content: r.name,
+              content: v ? r.name : <>{r.name}<br />{t("admin_tenants.suspend_confirm_detail")}</>,
               okText: t("admin_tenants.confirm_yes"), cancelText: t("admin_tenants.confirm_cancel"),
               okButtonProps: { danger: !v },
               onOk: () => setActive({ variables: { tenantId: r.id, active: v, confirm: true } }),

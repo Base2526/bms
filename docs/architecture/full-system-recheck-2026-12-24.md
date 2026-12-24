@@ -38,7 +38,7 @@ out `-contract.test.mts`.
 | --- | --- | --- | --- |
 | 3.1 | Table and board-game bills take no deposit; a deposit on a cancelled order can be closed | `deposit-recheck-db` | VERIFIED |
 | 3.2 | A full slip was accepted while a deposit was open | same | VERIFIED |
-| 3.3 | Returning a deposit in cash left the drawer figure too high. The screen now names the cash-out to record; the system does not post it | same | VERIFIED |
+| 3.3 | Returning a deposit in cash left the drawer figure too high. The cash-out is now recorded with the close (see the owner decisions below) | same | VERIFIED |
 | 3.4 | Chat charged a price the customer never saw. A changed price is summarised again | `order-confirmation-db` | VERIFIED |
 | 3.5 | Without an AI provider "2 packs" became 2 pieces | same | VERIFIED |
 | 3.6 | A cancelled board-game table left its deposit impossible to refund | `board-game-reservation-hold-db` | VERIFIED |
@@ -75,7 +75,7 @@ out `-contract.test.mts`.
 | QR order against a table move | A real deadlock (`40P01`). Both now lock the bill first: `restaurant-pos-db` | VERIFIED |
 | Expiry job against a sale to the same member | A real lock-order conflict; stock is now locked first: `deposit-recheck-db` | VERIFIED |
 | `getCommissionReport` has no branch filter | Real for branch-limited staff; filtered: `record-branch-scope-db` | VERIFIED |
-| Customer pages show orders of every branch | Unchanged; the shop may mean its customers to be shared | BLOCKED(owner decides) |
+| Customer pages show orders of every branch | Now limited to the assigned branches, see the owner decisions: `customer-branch-scope-db` | VERIFIED |
 
 ## 6. Parts nobody had reviewed
 
@@ -103,7 +103,7 @@ part of `retentionCampaigns.ts` in depth. Mobile has no staff chat operations.
 | What | Next command | Status |
 | --- | --- | --- |
 | `freemium-restored` and a migration rehearsal | restore a copy, then `BMS_RESTORED_REHEARSAL=1 node scripts/run-contract-tests.mjs db freemium-restored`, then each missing file with `psql -1` | BLOCKED(no copy of a real database) |
-| CI on Linux | Actions → Gate → Run workflow → this branch. No pull request is needed | BLOCKED(the owner starts it) |
+| CI on Linux | Passed on `develop` at `7fa05631f` (`gate` and `database`). The owner-decision branch has not run there | VERIFIED for `develop` |
 | Three `restaurant-costing*-live` smokes | `npm run browser:isolated:costing` with their account fixture | BLOCKED(no fixture builder) |
 | Four installer tests | `npm run test:pure` on a machine with `pwsh` | BLOCKED(needs PowerShell 7) |
 | Kiosk Desktop integration | `cd apps/kiosk-desktop && npm run test:integration` | BLOCKED(takes over the display in use) |
@@ -111,16 +111,21 @@ part of `retentionCampaigns.ts` in depth. Mobile has no staff chat operations.
 
 ## Decisions for the owner
 
-- Should returning a deposit in cash record the cash-out by itself? Today staff record it.
-- May branch staff see a customer's orders in every branch?
-- A delivery statement covering several branches is hidden from branch-limited staff. Is that right?
-- Delivery credentials and channel settings belong to the whole shop for anyone holding the permission. Split them?
-- Returned goods always lower the forecast, even damaged ones. Agree?
-- The registers of a suspended shop still sell; only its Kiosks stop. Keep it?
+The owner asked for all six to be changed (branch `claude/owner-decisions-20261224`, no migration). The owner did not say how, so the
+behaviour below is a choice that can still be changed.
+
+| Question | Behaviour now | Evidence | Status |
+| --- | --- | --- | --- |
+| Cash of a returned deposit | Recorded as a cash out of the current shift, once. Staff can say it came from elsewhere. Refused when the drawer is short | `deposit-recheck-db`, `pos-confirm-actions` browser smoke, Mobile `OperationsScreen` | VERIFIED |
+| A customer's orders in other branches | Hidden from staff limited to branches, with the counts and spending. Points, coupons and contact details stay shared | `customer-branch-scope-db` | VERIFIED |
+| A delivery statement covering several branches | Shown with their own lines and totals only, marked as partial | `delivery-branch-scope-db`, `delivery-partial-statement` browser smoke | VERIFIED |
+| Delivery credentials and channel settings | Still one per shop. An account limited to branches can no longer save or test them | `tenant-settings-auth` | VERIFIED |
+| Damaged returns in the forecast | Still count as demand, because the customer wanted the goods. Any other return lowers it. Method version 2.3, so older accuracy figures are not mixed in | `inventory-net-demand-db` | VERIFIED |
+| Registers of a suspended shop | Cannot open a new shift. An open shift can finish, so it can sell until it is closed. Retail Local is exempt | `delivery-branch-scope-db`, `platform-tenant-confirmation` browser smoke | VERIFIED |
 
 ## Final checks
 
-Run on `fa638d9bc`, the last commit that changes code or tests. Only this record was added after it.
+Run on `fa638d9bc`, before the owner decisions above; their own run is at the end of this section.
 
 | Check | Result |
 | --- | --- |

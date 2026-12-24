@@ -82,6 +82,13 @@ selects a merged order from another channel, and Lazada/Shopee remain Seller Cen
 Repeated customer notices reuse an existing active payment instead of inserting another `PENDING`
 payment row.
 
+### Customers belong to the shop, orders to their branch
+
+Every branch can find a customer, with their contact details, tags, notes, points and coupons. Staff limited to branches see only the
+orders of those branches: lists, details, Customer 360, chat timeline, favourite products, order counts, spending, and the answers of
+the staff assistant. Whether somebody is a new or a returning customer still counts the whole shop. Their customer summary is plain
+text from their own numbers and is not stored, because the stored AI summary is shared by everybody.
+
 ### Customer-visible memory and “do not ask twice” behavior
 
 Memory is scoped to the canonical customer that the server resolved; the model never chooses a

@@ -700,10 +700,13 @@ Consequences that fall out of it, all intended:
   sits in the deposit list fully paid with nobody closing it. The same rule applies when a later
   instalment equals the remaining balance: use `settle`, not `add`.
 - Paying the wrong balance is refused rather than accepted, the same reasoning as `PAYMENT_MISMATCH`.
-- Closing a deposit never moves drawer cash. The answer carries `refundable` and `refundableCash` (the
-  part taken in cash); the register and the mobile app tell the cashier to record that amount as a cash
-  out in the current shift if the cash goes back from the drawer. Until that is recorded the shift
-  still expects the money. Whether the system should record it by itself is the owner's decision.
+- Returning a deposit at the register records its cash part as a cash out of the current shift, in the same
+  transaction as the close and only once. Money taken by QR, card or transfer goes back the way it came. The cashier
+  can say the cash does not come from this drawer (`cashRefundFrom: OTHER`); then nothing is recorded. The answer
+  carries `cashOutRecorded` (already recorded) and `refundableCash` (still to be returned another way).
+- The close is refused, and nothing changes, when the drawer should not hold enough cash or its shift has closed.
+  Cash the back office already refunded is not paid out again. Whoever holds `pos.deposit.cancel` is recorded as
+  the approver, the same rule as a return; a cash out typed by hand still needs a second person.
 - Table bills and board-game bills take no deposit, and an order with an open deposit takes no full slip:
   the balance is collected at the register. A deposit whose order was already cancelled can be closed.
 - Taking or adding a deposit needs the shift to be open at that moment. A repeat of a request that was
@@ -725,10 +728,9 @@ instalments plus the new balance payment (and any applicable reservation credit)
 the new payment alone with the full bill. The DB contract checks a 5,000 bill with 1,000 + 1,500 already
 paid and a final 2,500 collection, including a retry that adds no payment or stock deduction.
 
-**Closing a deposit does not move money by itself.** Whether an unclaimed deposit is refunded or
-forfeited is an agreement between shop and customer — some forfeit after a deadline, some refund in
-full. The system records the decision with a mandatory reason and leaves the payout to the ordinary
-refund path. Deciding for the shop would be deciding about somebody else's money.
+**The system never chooses between refund and forfeit.** That is an agreement between shop and customer —
+some forfeit after a deadline, some refund in full. Staff choose, with a mandatory reason, and the drawer
+follows that choice: a returned deposit is a cash out, a forfeited one stays in the drawer.
 Closing does cancel the pending order and release its reserved stock in the same transaction as the
 deposit status change; otherwise goods can remain unavailable after the `OPEN` row disappears.
 
@@ -1414,6 +1416,13 @@ record, not the gate.
 The POS settings tab used to carry a bare "open drawer" button that fired the ESC/POS pulse with
 nothing written down — the exact hole this feature exists to close. It now points at the shift tab,
 where a reason and a PIN are required and the drawer opens as part of recording the event.
+
+## Suspended shops
+
+When a platform admin suspends a shop, its Kiosks stop taking orders at once and its registers cannot open a new
+shift (`SHOP_SUSPENDED`, HTTP 409). A shift that is already open can still sell, refund, settle and close, so no bill
+or offline sale is lost; it can therefore keep selling until somebody closes it. Retail Local is exempt, because it
+runs on the shop's own server and nothing may stop its register.
 
 ## Shift report (X / Z)
 

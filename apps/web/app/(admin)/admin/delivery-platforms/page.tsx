@@ -479,10 +479,10 @@ export default function DeliveryPlatformsPage() {
         { title:L("Provider order", "Provider order"), dataIndex:"provider_order_id" }, { title:L("ยอดจริง", "Actual net"), dataIndex:"actual_net_amount" },
         { title:L("ผลกระทบยอด", "Reconciliation"), dataIndex:"reconciliation_status", render:(v)=><Tag color={statusColor(v)}>{v}</Tag> },
       ]} /> }} columns={[
-        { title:uiText("admin_ui.en_provider_7ceee"), dataIndex:"provider" }, { title:L("Statement", "Statement"), dataIndex:"statement_reference" },
+        { title:uiText("admin_ui.en_provider_7ceee"), dataIndex:"provider" }, { title:L("Statement", "Statement"), dataIndex:"statement_reference", render:(v,r)=><Space size={4} wrap>{v}{r.partial && <Tag color="blue">{L("เฉพาะสาขาของคุณ", "Your branches only")}</Tag>}</Space> },
         { title:L("ช่วง", "Period"), render:(_,r)=>`${dayjs(r.period_start).format("YYYY-MM-DD")} – ${dayjs(r.period_end).format("YYYY-MM-DD")}` },
         { title:L("คาดการณ์", "Expected"), dataIndex:"expected_net_amount" }, { title:L("รับจริง", "Actual"), dataIndex:"actual_net_amount" },
-        { title:L("สถานะ", "Status"), dataIndex:"status", render:(v)=><Tag color={statusColor(v)}>{v}</Tag> },
+        { title:L("สถานะ", "Status"), dataIndex:"status", render:(v)=>v ? <Tag color={statusColor(v)}>{v}</Tag> : "-" },
       ]} />
     </Card>
     <Row gutter={16}><Col xs={24} xl={12}><Card title={L("Adjustment ledger", "Adjustment ledger")} extra={canManageFinance ? <Button size="small" icon={<PlusOutlined />} onClick={() => {

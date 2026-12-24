@@ -129,3 +129,15 @@ test('an unanswered cash action is resent unchanged, survives a wrong PIN and le
   expect(next.amount).toBe(40);
   expect(next.idempotencyKey).not.toBe(sent[0].idempotencyKey);
 });
+
+test.each([[0, 'DRAWER'], [1, 'OTHER']] as const)('closing a deposit asks where the cash comes from (%i)', async (choice, from) => {
+  const paid = from === 'DRAWER' ? { refundableCash: 0, cashOutRecorded: 25 } : { refundableCash: 25, cashOutRecorded: null };
+  mockMutation.mockResolvedValue({ data: { bmsPosDeposit: { status: 'CANCELLED', ...paid } } });
+  const close = tree.root.findAll(node => node.props.label === 'ยกเลิก' && node.props.variant === 'danger')[0];
+  await act(async () => { close.props.onPress(); });
+  expect(mockMutation).not.toHaveBeenCalled();
+  const buttons = (Alert.alert as jest.Mock).mock.calls[0][2];
+  await act(async () => { await buttons[choice].onPress(); });
+  expect(mockMutation.mock.calls[0][0].variables.input).toMatchObject({ action: 'close', outcome: 'CANCELLED', cashRefundFrom: from });
+  expect((Alert.alert as jest.Mock).mock.calls[1][1]).toMatch(from === 'DRAWER' ? /ระบบลงเงินออกของกะนี้ให้แล้ว/ : /โดยไม่ใช้เงินในลิ้นชัก/);
+});
