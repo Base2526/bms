@@ -16,6 +16,7 @@ const Q_TIERS = gql`query RetentionCampaignTiers { bmsMembershipTiers(activeOnly
 const Q_DETAIL = gql`query($id:ID!){bmsRetentionCampaignRecipients(campaignId:$id){id caseId customerId status suppressionReason providerMessageId attemptedAt sentAt couponIssueStatus} bmsRetentionCampaignAttribution(campaignId:$id) bmsRetentionCampaignOutcome(campaignId:$id){caveat cohorts{cohort cases conversions gross knownPosRefunds knownCompletedRefunds returnedOrders netAfterKnownPosRefunds netAfterKnownCompletedRefunds}}}`;
 const CREATE = gql`mutation($title:String!,$messageBody:String!,$maxRecipients:Int!,$requestKey:ID!,$plannedBudget:String,$scheduledStartAt:String,$scheduledEndAt:String,$targetSegments:[String!],$targetMembershipTierIds:[ID!],$linkedCouponId:ID,$linkedPromotionIds:[ID!],$plannedChannels:[String!],$audienceFilter:JSON,$issueLinkedCoupon:Boolean){bmsCreateRetentionCampaignDraft(title:$title,messageBody:$messageBody,maxRecipients:$maxRecipients,requestKey:$requestKey,plannedBudget:$plannedBudget,scheduledStartAt:$scheduledStartAt,scheduledEndAt:$scheduledEndAt,targetSegments:$targetSegments,targetMembershipTierIds:$targetMembershipTierIds,linkedCouponId:$linkedCouponId,linkedPromotionIds:$linkedPromotionIds,plannedChannels:$plannedChannels,audienceFilter:$audienceFilter,issueLinkedCoupon:$issueLinkedCoupon){status campaignId replayed}}`;
 const APPROVE = gql`mutation($campaignId:ID!,$expectedVersion:Int!,$confirmed:Boolean!){bmsApproveRetentionCampaign(campaignId:$campaignId,expectedVersion:$expectedVersion,confirmed:$confirmed){status queued}}`;
+const CANCEL = gql`mutation($campaignId:ID!,$confirmed:Boolean!){bmsCancelRetentionCampaignDraft(campaignId:$campaignId,confirmed:$confirmed){status}}`;
 const PAUSE = gql`mutation($campaignId:ID!,$confirmed:Boolean!){bmsPauseRetentionCampaign(campaignId:$campaignId,confirmed:$confirmed){status}}`;
 const SEND = gql`mutation($recipientId:ID!,$confirmed:Boolean!){bmsDispatchRetentionCampaignRecipient(recipientId:$recipientId,confirmed:$confirmed){status providerAccepted delivered reason}}`;
 const BATCH = gql`mutation($campaignId:ID!,$limit:Int!,$confirmed:Boolean!){bmsDispatchRetentionCampaignBatch(campaignId:$campaignId,limit:$limit,confirmed:$confirmed){status results{recipientId status}}}`;
@@ -58,6 +59,7 @@ export default function RetentionCampaignsPage() {
   const [create] = useMutation(CREATE);
   const [approve] = useMutation(APPROVE);
   const [pause] = useMutation(PAUSE);
+  const [cancel] = useMutation(CANCEL);
   const [send] = useMutation(SEND);
   const [batch] = useMutation(BATCH);
   const [recover] = useMutation(RECOVER);
@@ -79,7 +81,7 @@ export default function RetentionCampaignsPage() {
     <Card title={en ? "Current audience" : "กลุ่มเป้าหมายรอบนี้"} loading={loading} style={{ marginBottom: 16 }}>
       <Space wrap><span>{en ? "Treatment" : "กลุ่มติดต่อ"}: {audience?.treatmentCount ?? "–"}</span><span>{en ? "Holdout" : "กลุ่มพักไว้"}: {audience?.holdoutCount ?? "–"}</span><span>{en ? "Eligible" : "ส่งได้"}: {audience?.eligibleCount ?? "–"}</span><span>{en ? "Suppressed" : "ถูกระงับ"}: {audience?.suppressedCount ?? "–"}</span></Space>
       {audience?.truncated && <Alert closable type="warning" showIcon message={en ? "Audience preview was truncated" : "ตัวอย่างกลุ่มเป้าหมายแสดงไม่ครบ"} />}
-      <Table size="small" rowKey="caseId" pagination={{ pageSize: 10 }} dataSource={audience?.decisions ?? []} columns={[
+      <Table size="small" scroll={{ x: "max-content" }} rowKey="caseId" pagination={{ pageSize: 10 }} dataSource={audience?.decisions ?? []} columns={[
         { title: en ? "Customer ID" : "รหัสลูกค้า", dataIndex: "customerId", ellipsis: true },
         { title: en ? "RFM segment" : "กลุ่ม RFM", dataIndex: "segment" },
         { title: en ? "Decision" : "ผลตรวจ", render: (_: unknown, row: any) => row.eligible ? <Tag color="green">{en ? "Eligible" : "ส่งได้"}</Tag> : <Tag color="red" style={{ whiteSpace: "normal" }}>{campaignLabel(row.reason, lang)}</Tag> },
@@ -159,20 +161,21 @@ export default function RetentionCampaignsPage() {
       </Form>
     </Card>}
     <Card title={en ? "Campaign review" : "ตรวจแคมเปญ"} style={{ marginBottom: 16 }}>
-      <Table rowKey="id" dataSource={data?.bmsRetentionCampaigns ?? []} columns={[
+      <Table scroll={{ x: "max-content" }} rowKey="id" dataSource={data?.bmsRetentionCampaigns ?? []} columns={[
         { title: en ? "Campaign" : "แคมเปญ", dataIndex: "title" },
         { title: en ? "Status" : "สถานะ", dataIndex: "status", render: (value: string) => campaignLabel(value, lang) },
         { title: en ? "Plan metadata" : "ข้อมูลแผน", render: (_: unknown, row: any) => <Typography.Text>{en ? "Budget (minor): " : "งบ (หน่วยย่อย): "}{row.plannedBudgetMinor ?? (en ? "Unknown" : "ไม่ทราบ")}<br />{en ? "Window: " : "ช่วงเวลา: "}{row.scheduledStartAt ?? "—"} → {row.scheduledEndAt ?? "—"}<br />{en ? "RFM segments: " : "กลุ่ม RFM: "}{(row.targetSegments ?? []).join(", ") || "—"}<br />{en ? "Loyalty tier IDs: " : "รหัสชั้นสมาชิก: "}{(row.targetMembershipTierIds ?? []).join(", ") || (en ? "All" : "ทุกคน")}<br />{en ? "Coupon: " : "คูปอง: "}{coupons.data?.bmsCoupons?.find((coupon: any) => coupon.id === row.linkedCouponId)?.code ?? "—"}<br />{en ? "Product promotions: " : "โปรโมชันสินค้า: "}{(row.linkedPromotionIds ?? []).map((id: string) => promotions.data?.bmsProductPromotions?.find((promo: any) => promo.id === id)?.productSku ?? id).join(", ") || "—"}<br />{en ? "Planned channels: " : "ช่องทางตามแผน: "}{(row.plannedChannels ?? []).join(", ")}</Typography.Text> },
         { title: en ? "Queued / Accepted / Uncertain" : "รอส่ง / ผู้ให้บริการรับ / ไม่แน่ชัด", render: (_: unknown, row: any) => `${row.queuedCount} / ${row.sentCount} / ${row.uncertainCount}` },
         { title: en ? "Review" : "ตรวจ", render: (_: unknown, row: any) => <Space><Button onClick={() => setSelected(row.id)}>{en ? "Open" : "เปิด"}</Button>
           {mayManage && row.status === "DRAFT" && <Button onClick={() => Modal.confirm({ title: en ? "Approve exact message and audience?" : "ยืนยันข้อความและกลุ่มผู้รับนี้?", content: <><p>{row.messageBody}</p><p>{row.recipientCount} {en ? "candidates" : "รายที่ตรวจ"}</p></>, onOk: () => run(() => approve({ variables: { campaignId: row.id, expectedVersion: row.version, confirmed: true } }), "bmsApproveRetentionCampaign") })}>{en ? "Approve" : "อนุมัติ"}</Button>}
+          {mayManage && row.status === "DRAFT" && <Button danger onClick={() => Modal.confirm({ title: en ? "Cancel this draft?" : "ยกเลิกฉบับรอตรวจนี้?", content: en ? "Its customers can join another campaign this month. The draft stays in the list as a record." : "ลูกค้าในฉบับนี้จะเข้าแคมเปญอื่นของเดือนนี้ได้ ระบบเก็บฉบับนี้ไว้ในรายการเป็นหลักฐาน", okText: en ? "Cancel draft" : "ยกเลิกฉบับรอตรวจ", cancelText: en ? "Keep it" : "เก็บไว้", onOk: () => run(() => cancel({ variables: { campaignId: row.id, confirmed: true } }), "bmsCancelRetentionCampaignDraft") })}>{en ? "Cancel draft" : "ยกเลิกฉบับรอตรวจ"}</Button>}
           {mayManage && row.status === "APPROVED" && <Button danger onClick={() => Modal.confirm({ title: en ? "Pause this campaign?" : "หยุดแคมเปญนี้?", onOk: () => run(() => pause({ variables: { campaignId: row.id, confirmed: true } }), "bmsPauseRetentionCampaign") })}>{en ? "Pause" : "หยุด"}</Button>}
           {mayManage && row.status === "APPROVED" && row.queuedCount > 0 && <Button onClick={() => Modal.confirm({ title: en ? "Send up to 10 reviewed recipients?" : "ส่งให้ผู้รับที่ตรวจแล้วสูงสุด 10 ราย?", content: <p>{row.messageBody}</p>, onOk: () => run(() => batch({ variables: { campaignId: row.id, limit: 10, confirmed: true } }), "bmsDispatchRetentionCampaignBatch") })}>{en ? "Confirm batch" : "ยืนยันส่งชุด"}</Button>}</Space> },
       ]} />
     </Card>
     {selected && <Card title={en ? "Recipient decisions and observed outcomes" : "สถานะผู้รับและผลที่สังเกตได้"} style={{ marginBottom: 16 }}>
       <Typography.Paragraph>{data?.bmsRetentionCampaigns?.find((row: any) => row.id === selected)?.messageBody}</Typography.Paragraph>
-      <Table rowKey="id" dataSource={detail.data?.bmsRetentionCampaignRecipients ?? []} loading={detail.loading} columns={[
+      <Table scroll={{ x: "max-content" }} rowKey="id" dataSource={detail.data?.bmsRetentionCampaignRecipients ?? []} loading={detail.loading} columns={[
         { title: en ? "Customer ID" : "รหัสลูกค้า", dataIndex: "customerId", ellipsis: true },
         { title: en ? "Status" : "สถานะ", render: (_: unknown, row: any) => <>{campaignLabel(row.status, lang)}{row.suppressionReason && ` (${campaignLabel(row.suppressionReason, lang)})`}</> },
         { title: en ? "Provider reference" : "รหัสผู้ให้บริการ", dataIndex: "providerMessageId", ellipsis: true },
@@ -192,7 +195,7 @@ export default function RetentionCampaignsPage() {
           <Descriptions.Item label={en ? "Coupons issued" : "คูปองที่แจก"}>{(a.couponIssues ?? []).map((c: any) => `${campaignLabel(c.status, lang)}: ${c.count}`).join(", ") || "—"}</Descriptions.Item>
         </Descriptions>); })()}
       {detail.data?.bmsRetentionCampaignAttribution && <Typography.Paragraph type="secondary">{en ? detail.data.bmsRetentionCampaignAttribution.caveat : "นับเฉพาะผู้รับที่ผู้ให้บริการรับข้อความแล้ว ภายใน 30 วันหลังส่ง การรับจากผู้ให้บริการไม่ใช่หลักฐานว่าลูกค้าได้รับหรืออ่าน กลุ่มพักไว้คือกลุ่มเปรียบเทียบในช่วงเดียวกัน ความต่างเป็นข้อสังเกต ไม่ใช่ข้อพิสูจน์ว่าแคมเปญเป็นสาเหตุ"}</Typography.Paragraph>}
-      <Table rowKey="cohort" pagination={false} dataSource={detail.data?.bmsRetentionCampaignOutcome?.cohorts ?? []} columns={[
+      <Table scroll={{ x: "max-content" }} rowKey="cohort" pagination={false} dataSource={detail.data?.bmsRetentionCampaignOutcome?.cohorts ?? []} columns={[
         { title: en ? "Cohort" : "กลุ่ม", dataIndex: "cohort", render: (value: string) => campaignLabel(value, lang) }, { title: en ? "Cases" : "เคส", dataIndex: "cases" },
         { title: en ? "Conversions" : "กลับมาซื้อ", dataIndex: "conversions" }, { title: en ? "Gross" : "ยอดขาย", dataIndex: "gross" },
         { title: en ? "Completed refunds" : "คืนเงินที่สำเร็จ", dataIndex: "knownCompletedRefunds" },

@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
-import { readSmallJson } from "../apps/web/lib/bms/webhookBody.ts";
+import * as webhookBody from "../apps/web/lib/bms/webhookBody.ts";
+const { readSmallJson } = webhookBody;
+/** A route request with a real body stream; `json` stays for routes that read it directly. */
+const posRequest = (body: unknown) => ({ headers: { get: () => "FAKE-token" }, json: async () => body,
+  get body() { return new Response(JSON.stringify(body)).body; } });
 const require = createRequire(new URL("../apps/web/package.json", import.meta.url));
 const ts = require("typescript");
 function load(name: string, deps: Record<string, any>) {
@@ -180,7 +184,7 @@ test("REST and staff GraphQL reject omitted counts while preserving explicit zer
   const deps = {
     "next/server": { NextResponse: { json: (body: unknown, options: any) => ({ body, ...options }) } },
     "@/lib/bms/adminRouteAuth": { authorizeAdminRoute: async () => ({ ok: true, tenantId: "tenant", adminId: "actor" }) },
-    "@/lib/log/routeError": { withRouteErrorLog: (_label: string, fn: any) => fn },
+    "@/lib/log/routeError": { withRouteErrorLog: (_label: string, fn: any) => fn }, "@/lib/bms/webhookBody": webhookBody,
     "@/lib/bms/stockCounts": { recordCountItem },
     "@/lib/bms/webhookBody": { readSmallJson },
     "@/lib/auth": { requireAuth: () => ({ author_id: "actor" }) },
@@ -205,7 +209,7 @@ test("REST PO receipt forwards lot evidence and the authenticated actor", async 
   const route = load("../../app/api/bms/purchase/[id]/receive/route", {
     "next/server": { NextResponse: { json: (body: unknown, options: any) => ({ body, ...options }) } },
     "@/lib/bms/adminRouteAuth": { authorizeAdminRoute: async () => ({ ok: true, tenantId: "tenant", adminId: "actor" }) },
-    "@/lib/log/routeError": { withRouteErrorLog: (_label: string, fn: any) => fn },
+    "@/lib/log/routeError": { withRouteErrorLog: (_label: string, fn: any) => fn }, "@/lib/bms/webhookBody": webhookBody,
     "@/lib/bms/purchase": { receivePurchaseOrder: async (...args: unknown[]) => {
       assert.deepEqual(args, ["tenant", "po", [{ sku: "SKU", size: "BASE", qty: 2, lotNo: "A", expiryDate: "2027-01-01" }], "actor", "actor", { staffIdempotency: { actorUserId: "actor", key: "receipt-key" } }]);
       return { status: "RECEIVED" };
@@ -219,7 +223,7 @@ test("staff REST receipt reports a denied receiving branch as 403", async () => 
   const route=load("../../app/api/bms/purchase/[id]/receive/route", {
     "next/server": { NextResponse: { json: (body: unknown, options: any) => ({ body, ...options }) } },
     "@/lib/bms/adminRouteAuth": { authorizeAdminRoute: async () => ({ok:true,tenantId:"tenant",adminId:"actor"}) },
-    "@/lib/log/routeError": { withRouteErrorLog: (_label: string, fn: any) => fn },
+    "@/lib/log/routeError": { withRouteErrorLog: (_label: string, fn: any) => fn }, "@/lib/bms/webhookBody": webhookBody,
     "@/lib/bms/purchase": { receivePurchaseOrder: async () => ({status:"BRANCH_FORBIDDEN"}) },
   });
   const response=await route.POST({json:async()=>({idempotencyKey:"receipt-key",
@@ -233,7 +237,7 @@ test("staff REST receipt validates and forwards an explicitly selected branch", 
   const route=load("../../app/api/bms/purchase/[id]/receive/route", {
     "next/server": { NextResponse: { json: (body: unknown, options: any) => ({ body, ...options }) } },
     "@/lib/bms/adminRouteAuth": { authorizeAdminRoute: async () => ({ok:true,tenantId:"tenant",adminId:"actor"}) },
-    "@/lib/log/routeError": { withRouteErrorLog: (_label: string, fn: any) => fn },
+    "@/lib/log/routeError": { withRouteErrorLog: (_label: string, fn: any) => fn }, "@/lib/bms/webhookBody": webhookBody,
     "@/lib/bms/purchase": { receivePurchaseOrder: async (...args: unknown[]) => {
       assert.equal((args[5] as any).locationId,locationId);
       assert.equal((args[5] as any).staffIdempotency.key,"receipt-key");
@@ -299,7 +303,7 @@ test("POS REST receipt forwards supplier package count with the device branch an
     "next/server": { NextResponse: { json: (body: unknown, options: any) => ({ body, ...options }) } },
     "@/lib/bms/pos": { authenticatePosDevice: async () => ({tenantId:"tenant",id,locationId:id}),
       verifyCashierPin: async () => ({ok:true,userId:id}), cashierHasPermission: async () => true },
-    "@/lib/log/routeError": { withRouteErrorLog: (_label: string, fn: any) => fn },
+    "@/lib/log/routeError": { withRouteErrorLog: (_label: string, fn: any) => fn }, "@/lib/bms/webhookBody": webhookBody,
     "@/lib/bms/purchase": { receivePurchaseOrder: async (...args: unknown[]) => {
       assert.deepEqual(args[2], [{sku:"SKU",size:"BASE",qty:40,supplierQty:1,lotNo:"PALLET-A",expiryDate:null}]);
       assert.deepEqual((args[5] as any).idempotency,{deviceId:id,actorUserId:id,key:"receipt-key"});
@@ -307,9 +311,9 @@ test("POS REST receipt forwards supplier package count with the device branch an
       return {status:"PARTIAL"};
     } },
   });
-  const response=await route.POST({headers:{get:()=>"FAKE-token"},json:async()=>({action:"receive",poId:id,
+  const response=await route.POST(posRequest({action:"receive",poId:id,
     cashierUserId:id,pin:"1234",idempotencyKey:"receipt-key",
-    items:[{sku:"SKU",size:"BASE",qty:40,supplierQty:1,lotNo:"PALLET-A"}]})},{params:{id}});
+    items:[{sku:"SKU",size:"BASE",qty:40,supplierQty:1,lotNo:"PALLET-A"}]}),{params:{id}});
   assert.equal(response.status,200);
 });
 
@@ -331,17 +335,17 @@ for (const surface of ["staff", "pos"]) test(`${surface} REST receipt refuses JS
     "@/lib/bms/adminRouteAuth": { authorizeAdminRoute: async () => ({ ok:true, tenantId:"tenant", adminId:"actor" }) },
     "@/lib/bms/pos": { authenticatePosDevice: async () => ({tenantId:"tenant",id,locationId:id}),
       verifyCashierPin: async () => ({ok:true,userId:id}), cashierHasPermission: async () => true },
-    "@/lib/log/routeError": { withRouteErrorLog: (_label: string, fn: any) => fn },
+    "@/lib/log/routeError": { withRouteErrorLog: (_label: string, fn: any) => fn }, "@/lib/bms/webhookBody": webhookBody,
     "@/lib/bms/purchase": { receivePurchaseOrder: () => assert.fail("invalid input reached mutation") },
   });
   for (const patch of [{qty:true}, {qty:[1]}, {qty:"1"}, {supplierQty:true}, {supplierQty:"1"},
     {lotNo:123}, {expiryDate:20270101}, {sku:123}, {size:1}]) {
-    const response=await route.POST({ headers:{get:()=>"FAKE-token"}, json:async()=>({action:"receive",poId:id,
-      cashierUserId:id,pin:"1234",idempotencyKey:"receipt-key",items:[{sku:"SKU",size:"BASE",qty:1,...patch}]}) },{params:{id}});
+    const response=await route.POST(posRequest({action:"receive",poId:id,
+      cashierUserId:id,pin:"1234",idempotencyKey:"receipt-key",items:[{sku:"SKU",size:"BASE",qty:1,...patch}]}),{params:{id}});
     assert.equal(response.status,400,JSON.stringify(patch));
     assert.equal(response.body.status,"INVALID_INPUT");
   }
-  assert.equal((await route.POST({headers:{get:()=>"FAKE-token"},json:async()=>null},{params:{id}})).status,400);
+  assert.equal((await route.POST(posRequest(null),{params:{id}})).status,400);
 });
 
 test("POS receipt guards prevent writes and stale PO status is explained without internal codes", async () => {
@@ -352,11 +356,11 @@ test("POS receipt guards prevent writes and stale PO status is explained without
     "@/lib/bms/pos": { authenticatePosDevice: async () => device ? {tenantId:"tenant",id,locationId:id} : null,
       verifyCashierPin: async () => ({ok:pin,userId:id}), cashierHasPermission: async () => permission },
     "@/lib/bms/posApprovals": { posPermissionDeniedMessage: async()=>"ไม่มีสิทธิ์รับสินค้า" },
-    "@/lib/log/routeError": { withRouteErrorLog: (_label: string, fn: any) => fn },
+    "@/lib/log/routeError": { withRouteErrorLog: (_label: string, fn: any) => fn }, "@/lib/bms/webhookBody": webhookBody,
     "@/lib/bms/purchase": { receivePurchaseOrder: () => assert.fail("denied input reached mutation"),
       getPurchaseOrder: async(tenant:string,po:string)=>{assert.equal(tenant,"tenant");assert.equal(po,id);return {status};} },
   });
-  const request={headers:{get:()=>"FAKE-token"},json:async()=>({action:"detail",poId:id,cashierUserId:id,pin:"1234"})};
+  const request=posRequest({action:"detail",poId:id,cashierUserId:id,pin:"1234"});
   device=false; assert.equal((await route.POST(request)).status,401);
   device=true; pin=false; assert.equal((await route.POST(request)).status,403);
   pin=true; permission=false; assert.equal((await route.POST(request)).status,403);

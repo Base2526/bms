@@ -59,6 +59,9 @@ import {
   seatRestaurantWaitlistEntry,
 } from "../apps/web/lib/bms/restaurantWaitlist.ts";
 import {
+  issueRestaurantTableQr, openRestaurantQrSession, submitRestaurantQrOrder,
+} from "../apps/web/lib/bms/restaurantQrOrdering.ts";
+import {
   addRestaurantCheckItem,
   acceptRestaurantKioskSubmission,
   cancelRestaurantCheck,
@@ -1876,6 +1879,40 @@ test("โต๊ะที่ยังมีบิลแยกค้างอย�
   assert.equal(race.filter((item) => item.status === "fulfilled").length, 1, "เปิดพร้อมกันได้ใบเดียว");
   const winner = race.find((item) => item.status === "fulfilled") as PromiseFulfilledResult<any>;
   for (const id of [second.id, third.id, winner.value.id]) await cancel(id);
+});
+
+test("a guest ordering by QR while staff move the table never deadlocks", async () => {
+  const table = await makeSplitTable(`T-QR-LOCK-${Date.now()}`);
+  const check = (await openRestaurantCheck({
+    tenantId, locationId, deviceId, shiftId: shiftB, tableId: table.id, guestCount: 2, actorUserId: cashierId,
+  }))!;
+  const publicToken = (await issueRestaurantTableQr({ tenantId, tableId: table.id, actorUserId: cashierId })).token;
+  const opened = await openRestaurantQrSession(publicToken) as { sessionToken?: string };
+  // The table move, one step at a time: it holds the check, then revokes that check's QR sessions.
+  const mover = await getClient();
+  try {
+    await beginTenantTx(mover, tenantId);
+    await mover.query("SELECT 1 FROM bms_restaurant_checks WHERE tenant_id=$1 AND id=$2 FOR UPDATE", [tenantId, check.id]);
+    const order = submitRestaurantQrOrder({ sessionToken: opened.sessionToken, publicToken,
+      idempotencyKey: `qr-lock-${check.id}`, items: [{ sku: FOOD, size: SIZE, packQty: 1 }] })
+      .then((value) => ({ value, error: null }), (error) => ({ value: null, error }));
+    let waiting = false;
+    for (let i = 0; i < 100 && !waiting; i += 1) {
+      waiting = ((await query(`SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
+        AND wait_event_type = 'Lock' AND query LIKE '%bms_restaurant_checks%'`)).rowCount ?? 0) > 0;
+      if (!waiting) await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.ok(waiting, "the guest's order must be waiting for the check");
+    await mover.query(`UPDATE bms_restaurant_qr_sessions SET revoked_at = now()
+      WHERE tenant_id=$1 AND check_id=$2 AND revoked_at IS NULL`, [tenantId, check.id]);
+    await mover.query("COMMIT");
+    const result = await order;
+    assert.match(String(result.error?.message), /บิลโต๊ะปิดแล้ว/, "the revoked session must rescan, not fail with a server error");
+  } finally {
+    await mover.query("ROLLBACK").catch(() => undefined);
+    mover.release();
+  }
+  await cancelRestaurantCheck({ tenantId, locationId, checkId: check.id, actorUserId: cashierId, reason: "ปิดหลังเทส" });
 });
 
 test("แยกบิลต้องเหลืออย่างน้อยหนึ่งรายการไว้ที่ใบเดิม และย้ายของที่ไม่ได้อยู่ในบิลไม่ได้", async () => {

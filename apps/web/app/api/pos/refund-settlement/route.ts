@@ -7,6 +7,7 @@ import {
   verifyCashierPin,
 } from "@/lib/bms/pos";
 import { withRouteErrorLog } from "@/lib/log/routeError";
+import { readSmallJson } from "@/lib/bms/webhookBody";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -16,7 +17,8 @@ async function handlePOST(req: NextRequest) {
   if (!device) {
     return NextResponse.json({ error: "device token ไม่ถูกต้องหรือถูกยกเลิกแล้ว" }, { status: 401 });
   }
-  const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+  const body = await readSmallJson(req);
+  if (!body) return NextResponse.json({ error: "ข้อมูลที่ส่งมามีขนาดใหญ่เกินไป" }, { status: 413 });
   const allocationId = typeof body.allocationId === "string" ? body.allocationId.trim() : "";
   const userId = typeof body.userId === "string" ? body.userId.trim() : "";
   const pin = typeof body.pin === "string" ? body.pin : "";

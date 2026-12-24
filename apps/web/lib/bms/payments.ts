@@ -55,6 +55,7 @@ export type SubmitResult =
   | { status: "SUBMITTED"; paymentId: string; amount: number }
   | { status: "ORDER_NOT_FOUND" }
   | { status: "INVALID_ORDER_STATE"; current: string }
+  | { status: "DEPOSIT_OPEN" }
   | { status: "BAD_METHOD" };
 
 export type SubmitPaymentOnceResult =
@@ -71,7 +72,18 @@ export type ConfirmResult =
   | { status: "NOT_FOUND" }
   | { status: "INVALID_STATE"; current: string }
   | { status: "INVALID_ORDER_STATE"; current: string }
+  | { status: "DEPOSIT_OPEN" }
   | { status: "INVALID_AMOUNT"; expected: number; actual: number };
+
+/** The register holds a deposit on this bill, so its money is collected there: a full payment on top would be paid twice. */
+async function hasOpenDepositInTx(client: Awaited<ReturnType<typeof getClient>>, tenantId: string, orderId: string): Promise<boolean> {
+  const res = await client.query(
+    `SELECT 1 FROM bms_pos_deposits WHERE tenant_id = $1 AND order_id = $2 AND status = 'OPEN' LIMIT 1`,
+    [tenantId, orderId]
+  );
+  return Boolean(res.rowCount);
+}
+export const DEPOSIT_OPEN_MESSAGE = "บิลนี้วางมัดจำไว้แล้ว ให้รับยอดคงเหลือที่หน้ามัดจำของ POS";
 
 async function auditPaymentTransitionInTx(
   client: Awaited<ReturnType<typeof getClient>>,
@@ -137,6 +149,11 @@ async function submitPaymentInternal(
       const current = ord.rows[0].status;
       await client.query("ROLLBACK");
       return { status: "INVALID_ORDER_STATE", current };
+    }
+
+    if (await hasOpenDepositInTx(client, tenantId, input.orderId)) {
+      await client.query("ROLLBACK");
+      return { status: "DEPOSIT_OPEN" };
     }
 
     if (reuseActive) {
@@ -299,6 +316,10 @@ export async function confirmPayment(
       const current = orderRes.rows[0].status;
       await client.query("ROLLBACK");
       return { status: "INVALID_ORDER_STATE", current };
+      }
+      if (await hasOpenDepositInTx(client, tenantId, pay.rows[0].order_id)) {
+      await client.query("ROLLBACK");
+      return { status: "DEPOSIT_OPEN" };
       }
     // + ยอดปัดเศษเงินสด (7.95) — ลูกค้าจ่ายยอดที่ปัดแล้ว ไม่ใช่ยอดดิบ
       const expected = Number(orderRes.rows[0].total_amount)

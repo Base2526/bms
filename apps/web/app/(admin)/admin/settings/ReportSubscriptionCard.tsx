@@ -190,7 +190,8 @@ export default function ReportSubscriptionCard() {
               ]}
             />
           </Form.Item>
-          <Form.Item name="sendHour" label={t("admin_report_subscription.send_hour_label")} style={{ marginBottom: 8 }}>
+          <Form.Item name="sendHour" label={t("admin_report_subscription.send_hour_label")} style={{ marginBottom: 8, maxWidth: 360 }}
+            extra={t("admin_report_subscription.send_hour_extra")}>
             <Select style={{ width: 130 }} options={HOUR_OPTIONS} />
           </Form.Item>
           {frequency === "WEEKLY" && (

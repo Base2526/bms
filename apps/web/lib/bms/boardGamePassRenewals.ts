@@ -192,10 +192,15 @@ export async function updateBoardGamePassRenewal(
     );
     if (!renewal.rowCount) throw new Error("ไม่พบการต่ออายุนี้");
     if (renewal.rows[0].status === "CANCELLED") throw new Error("การต่ออายุนี้ยกเลิกแล้ว");
+    if (input.action === "resume" && renewal.rows[0].status === "ACTIVE") {
+      await client.query("COMMIT");
+      return;
+    }
     const target = input.action === "pause" ? "PAUSED" : input.action === "resume" ? "ACTIVE" : "CANCELLED";
+    // Never before the due date. An overdue renewal has it in the past, so it is retried at once.
     await client.query(
       `UPDATE bms_board_game_pass_renewals
-          SET status = $3, next_attempt_at = CASE WHEN $3 = 'ACTIVE' THEN now() ELSE next_attempt_at END,
+          SET status = $3, next_attempt_at = CASE WHEN $3 = 'ACTIVE' THEN GREATEST(now(), renew_at) ELSE next_attempt_at END,
               cancelled_at = CASE WHEN $3 = 'CANCELLED' THEN now() ELSE NULL END,
               cancelled_by = CASE WHEN $3 = 'CANCELLED' THEN $4::uuid ELSE NULL END,
               cancel_reason = CASE WHEN $3 = 'CANCELLED' THEN $5 ELSE NULL END,
@@ -278,7 +283,9 @@ async function processRenewal(tenantId: string, renewalId: string, now: Date): P
       return "INSUFFICIENT_CREDIT";
     }
 
-    const startsAt = scheduledFor;
+    // Days that passed while the renewal was paused or unpaid are never sold afterwards.
+    // The keys below stay on the due date, so one cycle can still be charged only once.
+    const startsAt = scheduledFor > now ? scheduledFor : now;
     const expiresAt = boardGamePassExpiry(startsAt, Number(row.duration_days));
     const issueKey = createHash("sha256").update(`renewal:${renewalId}:${scheduledFor.toISOString()}`).digest("hex");
     const issueHash = createHash("sha256").update(JSON.stringify({ renewalId, scheduledFor: scheduledFor.toISOString() })).digest("hex");
@@ -333,7 +340,7 @@ async function processRenewal(tenantId: string, renewalId: string, now: Date): P
       `INSERT INTO bms_audit_log (tenant_id, actor, action, target, meta)
        VALUES ($1,'system:cron','board_game.pass_renewal_succeeded',$2,$3::jsonb)`,
       [tenantId, renewalId, JSON.stringify({ memberPassId: passId, amount: price,
-        scheduledFor: scheduledFor.toISOString(), nextRenewAt: expiresAt.toISOString() })],
+        scheduledFor: scheduledFor.toISOString(), startsAt: startsAt.toISOString(), nextRenewAt: expiresAt.toISOString() })],
     );
     await client.query("COMMIT");
     return "SUCCEEDED";

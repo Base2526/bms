@@ -21,6 +21,7 @@ import { getStoreProfile, DEFAULT_EMAIL_THEME_COLOR } from "./storeProfile";
 import { parseRecipientList, invalidEmails, invalidSlackWebhookUrls, invalidLineUserIds } from "./reportRecipients";
 import { DEFAULT_STORE_TIMEZONE, isValidTimeZone, resolveStoreTimezone } from "./storeLocale";
 import { isBusinessModuleAccessAllowed } from "./businessModules";
+import { classifyMailFailure } from "./orderEmailPolicy";
 
 export type Frequency = "DAILY" | "WEEKLY" | "MONTHLY";
 
@@ -98,13 +99,14 @@ function periodLabel(frequency: Frequency, periodStart: Date, periodEnd: Date, t
 
 const FREQ_LABEL_TH: Record<Frequency, string> = { DAILY: "รายวัน", WEEKLY: "รายสัปดาห์", MONTHLY: "รายเดือน" };
 
-/** ตอนนี้ (Asia/Bangkok) ตรงกับเวลา/วันที่ตั้งไว้ให้ส่งไหม — ยังไม่เช็คว่าส่งไปแล้วรอบนี้หรือยัง
- *  (เช็คจาก last_period_key แยกต่างหากใน runScheduledDigests เพื่อกันส่งซ้ำถ้า cron ยิงถี่กว่า 1 ชม.) */
+/** Due from the send hour until the end of the due day in the shop's timezone, so a failed round can be
+ *  tried again. last_period_key stops a second send; upsertReportSubscription() closes the round when a
+ *  schedule is switched on or changed after its hour. */
 export function shouldSendNow(
   sub: { frequency: Frequency; sendHour: number; sendWeekday: number | null; sendDayOfMonth: number | null },
   now = storeLocalNow()
 ): boolean {
-  if (now.hour !== sub.sendHour) return false;
+  if (now.hour < sub.sendHour) return false;
   if (sub.frequency === "WEEKLY") return sub.sendWeekday == null || now.weekday === sub.sendWeekday;
   if (sub.frequency === "MONTHLY") return sub.sendDayOfMonth == null || now.day === sub.sendDayOfMonth;
   return true;
@@ -365,6 +367,7 @@ export type UpsertReportSubscriptionInput = {
 };
 
 export async function upsertReportSubscription(tenantId: string, input: UpsertReportSubscriptionInput, actorId?: string): Promise<ReportSubscription> {
+  const timeZone = await resolveStoreTimezone(tenantId);
   const client = await getClient();
   try {
   await beginTenantTx(client, tenantId, actorId ? { editorId: actorId } : undefined);
@@ -426,12 +429,20 @@ export async function upsertReportSubscription(tenantId: string, input: UpsertRe
     throw new Error("ต้องเปิดอย่างน้อย 1 ช่องทาง (อีเมล/Slack/LINE) ก่อนเปิดใช้งานระบบส่งรายงาน");
   }
 
+  // A schedule switched on or changed after its hour starts with the next round, never with a surprise
+  // message minutes after saving.
+  const scheduleChanged = !prev?.enabled || prev.frequency !== frequency || prev.send_hour !== sendHour
+    || (prev.send_weekday ?? null) !== sendWeekday || (prev.send_day_of_month ?? null) !== sendDayOfMonth;
+  const now = storeLocalNow(timeZone);
+  const skippedPeriod = enabled && scheduleChanged && shouldSendNow({ frequency, sendHour, sendWeekday, sendDayOfMonth }, now)
+    ? computePeriod(frequency, now, timeZone).periodKey : null;
+
   const saved = await client.query(
     `INSERT INTO bms_report_subscriptions
        (tenant_id, frequency, send_hour, send_weekday, send_day_of_month,
         email_enabled, recipient_email, slack_enabled, slack_webhook_url,
-        line_enabled, line_user_id, enabled, updated_at)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12, now())
+        line_enabled, line_user_id, enabled, last_period_key, updated_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13, now())
      ON CONFLICT (tenant_id) DO UPDATE SET
        frequency = EXCLUDED.frequency,
        send_hour = EXCLUDED.send_hour,
@@ -444,8 +455,9 @@ export async function upsertReportSubscription(tenantId: string, input: UpsertRe
        line_enabled = EXCLUDED.line_enabled,
        line_user_id = EXCLUDED.line_user_id,
        enabled = EXCLUDED.enabled,
+       last_period_key = COALESCE(EXCLUDED.last_period_key, bms_report_subscriptions.last_period_key),
        updated_at = now() RETURNING *`,
-    [tenantId, frequency, sendHour, sendWeekday, sendDayOfMonth, emailEnabled, recipientEmail, slackEnabled, slackWebhookUrl, lineEnabled, lineUserId, enabled]
+    [tenantId, frequency, sendHour, sendWeekday, sendDayOfMonth, emailEnabled, recipientEmail, slackEnabled, slackWebhookUrl, lineEnabled, lineUserId, enabled, skippedPeriod]
   );
 
   await client.query(`INSERT INTO bms_audit_log(tenant_id,actor,action,target,meta)
@@ -461,7 +473,12 @@ export async function upsertReportSubscription(tenantId: string, input: UpsertRe
 
 // ---------------- sending ----------------
 
-type ChannelResult = { channel: "EMAIL" | "SLACK" | "LINE"; ok: boolean; error?: string; payload?: any };
+type SendResult = { ok: boolean; error?: string; /** Nobody received it and that is certain, so sending again cannot repeat it. */ retryable?: boolean };
+type ChannelResult = SendResult & { channel: "EMAIL" | "SLACK" | "LINE"; payload?: any };
+/** Tries per channel and round, the first one included. */
+const DIGEST_MAX_ATTEMPTS = 3;
+const certainlyNotDelivered = (error: any) =>
+  classifyMailFailure(error).outcome !== "UNKNOWN" || classifyMailFailure(error?.cause).outcome !== "UNKNOWN";
 
 // ทุกช่องทางอาจมีผู้รับหลายคน (คั่นด้วย "," ในคอลัมน์เดิม) — ยิงให้ทุกคน, ok=true เฉพาะตอนสำเร็จครบทุกคน
 // "error" ที่คืนกลับ (ลง column `error` ของ bms_report_deliveries เดิม ไม่มี migration ใหม่) เก็บ
@@ -485,59 +502,67 @@ function formatProviderError(e: any): string {
   return e?.message || "ไม่ทราบสาเหตุ";
 }
 
-async function sendEmailChannel(tenantId: string, recipientEmailCsv: string | null, subject: string, html: string): Promise<{ ok: boolean; error?: string }> {
+async function sendEmailChannel(tenantId: string, recipientEmailCsv: string | null, subject: string, html: string): Promise<SendResult> {
   const list = parseRecipientList(recipientEmailCsv);
-  if (!list.length) return { ok: false, error: "ไม่ได้ตั้งอีเมลผู้รับ" };
+  if (!list.length) return { ok: false, error: "ไม่ได้ตั้งอีเมลผู้รับ", retryable: true };
   const details: string[] = [];
   let allOk = true;
+  let retryable = true;
   for (const to of list) {
     try {
       const { messageId } = await sendEmail(
         { to, subject, html },
         { tenantId, category: "digest", triggeredBy: "cron:report-schedule" }
       );
+      retryable = false;
       details.push(`${to}: ส่งสำเร็จ${messageId ? ` (id: ${messageId})` : ""}`);
     } catch (e: any) {
       allOk = false;
+      retryable &&= certainlyNotDelivered(e);
       details.push(`${to}: ${formatProviderError(e)}`);
     }
   }
-  return { ok: allOk, error: details.join(" | ") };
+  return { ok: allOk, error: details.join(" | "), retryable: !allOk && retryable };
 }
 
-export async function sendSlackChannel(encryptedWebhookUrlCsv: string | null, payload: any): Promise<{ ok: boolean; error?: string }> {
+export async function sendSlackChannel(encryptedWebhookUrlCsv: string | null, payload: any): Promise<SendResult> {
   const list = parseRecipientList(decryptSecret(encryptedWebhookUrlCsv));
-  if (!list.length) return { ok: false, error: "ไม่ได้ตั้ง Slack webhook" };
+  if (!list.length) return { ok: false, error: "ไม่ได้ตั้ง Slack webhook", retryable: true };
   // Revalidate legacy encrypted rows at send time; a previously saved URL is not authority.
-  if (invalidSlackWebhookUrls(list).length) return { ok: false, error: "Slack webhook URL ไม่ถูกต้อง" };
+  if (invalidSlackWebhookUrls(list).length) return { ok: false, error: "Slack webhook URL ไม่ถูกต้อง", retryable: true };
   const details: string[] = [];
   let allOk = true;
+  let retryable = true;
   for (const [index, url] of list.entries()) {
     const label = `Slack webhook ${index + 1}`;
     try {
       const resp = await fetch(url, { method: "POST", redirect: "error", signal: AbortSignal.timeout(15_000),
         headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
       if (resp.ok) {
+        retryable = false;
         details.push(`${label}: ส่งสำเร็จ`);
       } else {
         allOk = false;
+        retryable &&= certainlyNotDelivered({ code: resp.status });
         details.push(`${label}: HTTP ${resp.status}`);
       }
-    } catch {
+    } catch (e) {
       allOk = false;
+      retryable &&= certainlyNotDelivered(e);
       details.push(`${label}: ส่ง Slack ไม่สำเร็จ`);
     }
   }
-  return { ok: allOk, error: details.join(" | ") };
+  return { ok: allOk, error: details.join(" | "), retryable: !allOk && retryable };
 }
 
-async function sendLineChannel(tenantId: string, lineUserIdCsv: string | null, text: string): Promise<{ ok: boolean; error?: string }> {
+async function sendLineChannel(tenantId: string, lineUserIdCsv: string | null, text: string): Promise<SendResult> {
   const list = parseRecipientList(lineUserIdCsv);
-  if (!list.length) return { ok: false, error: "ไม่ได้ตั้ง LINE user id" };
+  if (!list.length) return { ok: false, error: "ไม่ได้ตั้ง LINE user id", retryable: true };
   const cfg = await getChannel(tenantId, "line");
-  if (!cfg?.access_token) return { ok: false, error: "ร้านยังไม่ได้เชื่อม LINE OA (ไม่มี access token)" };
+  if (!cfg?.access_token) return { ok: false, error: "ร้านยังไม่ได้เชื่อม LINE OA (ไม่มี access token)", retryable: true };
   const details: string[] = [];
   let allOk = true;
+  let retryable = true;
   for (const to of list) {
     try {
       const resp = await fetch("https://api.line.me/v2/bot/message/push", {
@@ -546,18 +571,21 @@ async function sendLineChannel(tenantId: string, lineUserIdCsv: string | null, t
         body: JSON.stringify({ to, messages: [{ type: "text", text }] }),
       });
       if (resp.ok) {
+        retryable = false;
         details.push(`${to}: ส่งสำเร็จ`);
       } else {
         allOk = false;
+        retryable &&= certainlyNotDelivered({ code: resp.status });
         const bodyText = await resp.text().catch(() => "");
         details.push(`${to}: HTTP ${resp.status}${bodyText ? ` - ${bodyText}` : ""}`);
       }
     } catch (e: any) {
       allOk = false;
+      retryable &&= certainlyNotDelivered(e);
       details.push(`${to}: ${e?.message || "ส่ง LINE ไม่สำเร็จ"}`);
     }
   }
-  return { ok: allOk, error: details.join(" | ") };
+  return { ok: allOk, error: details.join(" | "), retryable: !allOk && retryable };
 }
 
 /** ส่งจริง 1 รอบให้ 1 ร้าน — ใช้ทั้ง cron (runScheduledDigests) และปุ่ม "ส่งทดสอบตอนนี้"
@@ -569,8 +597,8 @@ export async function sendDigestForTenant(
   periodStart: Date,
   periodEnd: Date,
   periodKey: string,
-  opts: { isTest?: boolean } = {}
-): Promise<{ results: ChannelResult[]; overallStatus: "SUCCESS" | "PARTIAL" | "FAILED" }> {
+  opts: { isTest?: boolean; /** Called before the first provider request of this run. */ onContact?: () => void } = {}
+): Promise<{ results: ChannelResult[]; overallStatus: "SUCCESS" | "PARTIAL" | "FAILED"; retry: boolean }> {
   if (!(await isBusinessModuleAccessAllowed(tenantId, ["POS", "ORDERS"]))) {
     throw new Error("เปิด POS หรือ Orders ก่อนส่งรายงานยอดขาย");
   }
@@ -593,19 +621,31 @@ export async function sendDigestForTenant(
   const periodLbl = periodLabel(frequency, periodStart, periodEnd, timeZone);
   const suffix = opts.isTest ? " (ทดสอบ)" : "";
 
+  // A later try of the same round repeats only the channels that certainly reached nobody.
+  const earlier = opts.isTest ? [] : (await query<{ channel: string; attempts: number; closed: boolean }>(
+    `SELECT channel, COUNT(*)::int AS attempts,
+            BOOL_OR(COALESCE(payload_snapshot->>'retryable', 'false') <> 'true') AS closed
+       FROM bms_report_deliveries WHERE tenant_id = $1 AND period_key = $2 GROUP BY channel`,
+    [tenantId, periodKey]
+  )).rows;
+  const attemptsOf = (channel: string) => earlier.find((row) => row.channel === channel)?.attempts ?? 0;
+  const open = (channel: string) => attemptsOf(channel) < DIGEST_MAX_ATTEMPTS
+    && !earlier.find((row) => row.channel === channel)?.closed;
+
   const results: ChannelResult[] = [];
-  if (sub.email_enabled) {
+  opts.onContact?.();
+  if (sub.email_enabled && open("EMAIL")) {
     const subject = `สรุปยอดขาย${FREQ_LABEL_TH[frequency]}${suffix} — ${name}`;
     const html = buildEmailHtml({ tenantName: name, themeColor, frequency, periodLbl, summary });
     const r = await sendEmailChannel(tenantId, sub.recipient_email, subject, html);
     results.push({ channel: "EMAIL", ...r, payload: { subject, html } });
   }
-  if (sub.slack_enabled) {
+  if (sub.slack_enabled && open("SLACK")) {
     const slackPayload = buildSlackPayload({ tenantName: name, frequency, periodLbl, summary });
     const r = await sendSlackChannel(sub.slack_webhook_url, slackPayload);
     results.push({ channel: "SLACK", ...r, payload: { payload: slackPayload } });
   }
-  if (sub.line_enabled) {
+  if (sub.line_enabled && open("LINE")) {
     const text = buildLineText({ tenantName: name, frequency, periodLbl, summary }) + (opts.isTest ? "\n\n(นี่คือข้อความทดสอบ)" : "");
     const r = await sendLineChannel(tenantId, sub.line_user_id, text);
     results.push({ channel: "LINE", ...r, payload: { text } });
@@ -618,7 +658,8 @@ export async function sendDigestForTenant(
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
       [
         tenantId, frequency, loggedPeriodKey, periodStart.toISOString(), periodEnd.toISOString(),
-        r.channel, r.ok ? "SUCCESS" : "FAILED", r.error ?? null, JSON.stringify(r.payload ?? null),
+        r.channel, r.ok ? "SUCCESS" : "FAILED", r.error ?? null,
+        JSON.stringify(r.retryable ? { ...r.payload, retryable: true } : r.payload ?? null),
       ]
     );
   }
@@ -626,14 +667,15 @@ export async function sendDigestForTenant(
   const overallStatus: "SUCCESS" | "PARTIAL" | "FAILED" =
     results.length === 0 ? "FAILED" : results.every((r) => r.ok) ? "SUCCESS" : results.some((r) => r.ok) ? "PARTIAL" : "FAILED";
 
-  if (!opts.isTest) {
+  if (!opts.isTest && (results.length > 0 || earlier.length === 0)) {
     await query(
       `UPDATE bms_report_subscriptions SET last_sent_at = now(), last_period_key = $2, last_status = $3, updated_at = now() WHERE tenant_id = $1`,
       [tenantId, periodKey, overallStatus]
     );
   }
 
-  return { results, overallStatus };
+  return { results, overallStatus,
+    retry: results.some((r) => r.retryable && attemptsOf(r.channel) + 1 < DIGEST_MAX_ATTEMPTS) };
 }
 
 /** ทดสอบส่งทันที — ใช้ "24 ชั่วโมงล่าสุด" เป็น period เสมอ (ไม่ผูกกับ frequency/schedule ที่ตั้งไว้
@@ -673,17 +715,24 @@ export async function runScheduledDigests(): Promise<{ processed: number; sent: 
     );
     if (claim.rowCount === 0) continue; // instance อื่นจองรอบนี้ไปแล้ว
 
+    let contacted = false;
     try {
-      const result = await sendDigestForTenant(s.tenant_id, cfg.frequency, periodStart, periodEnd, periodKey);
-      out.push({ tenantId: s.tenant_id, periodKey, ...result });
-    } catch (err: any) {
-      // คืนค่า last_period_key เดิมเพื่อให้ cron รอบถัดไปลองใหม่ได้ (พฤติกรรมเดิมก่อนมีการจอง) —
-      // guard ด้วย `= $2` กันเขียนทับกรณีมีใครจองรอบใหม่กว่าไปแล้วระหว่างนี้
-      await query(
-        `UPDATE bms_report_subscriptions
-            SET last_period_key = $3, last_status = 'FAILED', updated_at = now()
+      const result = await sendDigestForTenant(s.tenant_id, cfg.frequency, periodStart, periodEnd, periodKey,
+        { onContact: () => { contacted = true; } });
+      // Hand the round back so the next hourly run tries again.
+      if (result.retry) await query(
+        `UPDATE bms_report_subscriptions SET last_period_key = $3, updated_at = now()
           WHERE tenant_id = $1 AND last_period_key = $2`,
         [s.tenant_id, periodKey, s.last_period_key ?? null]
+      );
+      out.push({ tenantId: s.tenant_id, periodKey, ...result });
+    } catch (err: any) {
+      // A failure after a provider was called may follow a delivered message: keep the round closed.
+      await query(
+        `UPDATE bms_report_subscriptions
+            SET last_period_key = CASE WHEN $4 THEN last_period_key ELSE $3 END, last_status = 'FAILED', updated_at = now()
+          WHERE tenant_id = $1 AND last_period_key = $2`,
+        [s.tenant_id, periodKey, s.last_period_key ?? null, contacted]
       ).catch(() => {});
       out.push({ tenantId: s.tenant_id, periodKey, error: err?.message || "send failed" });
     }

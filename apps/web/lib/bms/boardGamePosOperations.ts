@@ -15,6 +15,7 @@
  * `BOARD_GAME_POS_ACTIONS` ซึ่งเป็นที่เดียวที่ประกาศว่าคำสั่งไหนใช้สิทธิ์อะไร
  */
 import {
+  BoardGameReservationConflictError,
   addBoardGameGroupItem,
   addBoardGameParticipant,
   adjustBoardGameSessionTiming,
@@ -75,8 +76,11 @@ import { isPosUuid } from "./posRouteHelpers";
 export class BoardGamePosError extends Error {
   constructor(
     message: string,
-    /** `BAD_INPUT` = ข้อมูลที่ส่งมาผิดรูป · `REJECTED` = กติกาไม่ให้ทำ · `NOT_FOUND` = ไม่ใช่ของสาขานี้ */
-    readonly reason: "BAD_INPUT" | "REJECTED" | "NOT_FOUND" = "REJECTED",
+    /**
+     * `BAD_INPUT` = ข้อมูลที่ส่งมาผิดรูป · `REJECTED` = กติกาไม่ให้ทำ · `NOT_FOUND` = ไม่ใช่ของสาขานี้ ·
+     * `RESERVATION_CONFLICT` = โต๊ะมีการจอง พนักงานยืนยันแล้วส่งซ้ำพร้อม `allowReservationConflict` ได้
+     */
+    readonly reason: "BAD_INPUT" | "REJECTED" | "NOT_FOUND" | "RESERVATION_CONFLICT" = "REJECTED",
   ) {
     super(message);
     this.name = "BoardGamePosError";
@@ -115,6 +119,7 @@ function text(value: unknown): string {
  */
 export function boardGameRejectionFrom(error: unknown): BoardGamePosError | null {
   if (isBoardGamePosError(error)) return error;
+  if (error instanceof BoardGameReservationConflictError) return new BoardGamePosError(error.message, "RESERVATION_CONFLICT");
   if (error instanceof ChatBoardGameReservationRejection) return new BoardGamePosError(error.message, "REJECTED");
   // คีย์ซ้ำที่เนื้อในเปลี่ยน — มีคลาสและรหัสของตัวเองอยู่แล้ว ปล่อยผ่านให้ adapter จัดประเภท
   if (isIdempotencyConflictError(error)) return null;
@@ -536,6 +541,7 @@ export async function runBoardGamePosMutation(
           posShiftId: scope.shiftId,
           note: text(input.note) || null,
           allowOverCapacity: input.allowOverCapacity === true,
+          allowReservationConflict: input.allowReservationConflict === true,
         },
         actorUserId,
       ));
@@ -599,6 +605,7 @@ export async function runBoardGamePosMutation(
         participants: participants as never,
         note: text(input.note) || null,
         allowOverCapacity: input.allowOverCapacity === true,
+        allowReservationConflict: input.allowReservationConflict === true,
       }));
     }
     case "reservation.add": {
@@ -741,6 +748,7 @@ export async function runBoardGamePosMutation(
           loanIds: Array.isArray(input.loanIds) ? input.loanIds.map((id) => uuid(id, "รายการยืมเกมไม่ถูกต้อง")) : [],
           identityHoldIds: Array.isArray(input.identityHoldIds) ? input.identityHoldIds.map((id) => uuid(id, "รายการรับบัตรไม่ถูกต้อง")) : [],
           allowOverCapacity: input.allowOverCapacity === true,
+          allowReservationConflict: input.allowReservationConflict === true,
           idempotencyKey: key,
         },
         actorUserId,
@@ -755,7 +763,8 @@ export async function runBoardGamePosMutation(
         scope.tenantId,
         sessionId,
         targetTableId,
-        { idempotencyKey: key, allowOverCapacity: input.allowOverCapacity === true },
+        { idempotencyKey: key, allowOverCapacity: input.allowOverCapacity === true,
+          allowReservationConflict: input.allowReservationConflict === true },
         actorUserId,
       ));
     }

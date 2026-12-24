@@ -3694,6 +3694,7 @@ input BmsMenuProfitWeight {
 
 type BmsMessage {
   attachment: BmsMessageAttachment
+  attachments: [BmsMessageAttachment!]!
   body: String!
   canReportDelivery: Boolean!
   createdAt: String!
@@ -5066,6 +5067,11 @@ type BmsPosBoardGameCopy {
 """แยกกลุ่มบิลหนึ่งกลุ่มไปเปิดเป็น session ใหม่บนโต๊ะว่าง"""
 input BmsPosBoardGameDetachBillingGroupInput {
   allowOverCapacity: Boolean = false
+
+  """
+  ยืนยันโดยพนักงานเมื่อโต๊ะมีการจอง (ปฏิเสธครั้งแรกด้วย reason BOARD_GAME_RESERVATION_CONFLICT)
+  """
+  allowReservationConflict: Boolean = false
   billingGroupId: ID!
   cashierUserId: ID!
   idempotencyKey: String!
@@ -5166,6 +5172,11 @@ input BmsPosBoardGameOpenInput {
 
   """ยืนยันโดยพนักงานเมื่อจำนวนคนเกินที่นั่งของโต๊ะ"""
   allowOverCapacity: Boolean = false
+
+  """
+  ยืนยันโดยพนักงานเมื่อโต๊ะมีการจอง (ปฏิเสธครั้งแรกด้วย reason BOARD_GAME_RESERVATION_CONFLICT)
+  """
+  allowReservationConflict: Boolean = false
   billingMode: String!
   cashierUserId: ID!
   expectedDurationMinutes: Int
@@ -5291,6 +5302,11 @@ input BmsPosBoardGameReturnCopyInput {
 """
 input BmsPosBoardGameSeatingActionInput {
   allowOverCapacity: Boolean = false
+
+  """
+  ยืนยันโดยพนักงานเมื่อโต๊ะมีการจอง (ปฏิเสธครั้งแรกด้วย reason BOARD_GAME_RESERVATION_CONFLICT)
+  """
+  allowReservationConflict: Boolean = false
   cashierUserId: ID!
   idempotencyKey: String!
   pin: String!
@@ -5589,6 +5605,11 @@ type BmsPosBoardGameWaitlistEntry {
 input BmsPosBoardGameWaitlistSeatInput {
   alertBeforeMinutes: Int = 15
   allowOverCapacity: Boolean = false
+
+  """
+  ยืนยันโดยพนักงานเมื่อโต๊ะมีการจอง (ปฏิเสธครั้งแรกด้วย reason BOARD_GAME_RESERVATION_CONFLICT)
+  """
+  allowReservationConflict: Boolean = false
   billingMode: String!
   cashierUserId: ID!
   entryId: ID!
@@ -5812,6 +5833,11 @@ type BmsPosDepositActionResult {
   reason: String
   received: Float
   refundable: Float
+
+  """
+  The cash part of refundable. Handing it back needs its own cash-out record in the current shift.
+  """
+  refundableCash: Float
   replayed: Boolean
   saleLocationId: ID
   status: String!
@@ -10959,6 +10985,11 @@ type Mutation {
   bmsCancelOrder(confirmed: Boolean!, id: ID!): Boolean!
   bmsCancelPurchaseOrder(id: ID!): Boolean!
   bmsCancelRestockSubscription(id: ID!): Boolean!
+
+  """
+  Cancels a draft nobody approved and frees its customers for another campaign this month.
+  """
+  bmsCancelRetentionCampaignDraft(campaignId: ID!, confirmed: Boolean!): BmsRetentionCampaignResult!
   bmsCancelShipment(id: ID!): Boolean!
   bmsCancelStockCount(countId: ID!, idempotencyKey: String): BmsMobileStockCountActionResult!
   bmsCancelStockTransfer(idempotencyKey: String, transferId: ID!): BmsMobileStockTransferActionResult!
@@ -11230,7 +11261,7 @@ type Mutation {
   bmsSeedPharmacyGuidanceDrafts: Int!
   bmsSeedPharmacyQueueDemo(answers: JSON, protocolKey: String, transcript: JSON): BmsSeedPharmacyQueueDemoResult!
   bmsSendAllReadyRestockNotifications: BmsRestockSendAllResult!
-  bmsSendMessage(attachment: BmsAttachmentInput, body: String, id: ID!): BmsSendResult!
+  bmsSendMessage(attachment: BmsAttachmentInput, body: String, id: ID!, idempotencyKey: String): BmsSendResult!
   bmsSendRestockNotification(body: String!, id: ID!): BmsRestockSendResult!
   bmsSendStockTransfer(idempotencyKey: String, transferId: ID!): BmsMobileStockTransferActionResult!
   bmsSendTestEmail(html: String, to: String!): BmsTestEmailResult!

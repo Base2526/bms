@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
 
+import * as webhookBody from "../apps/web/lib/bms/webhookBody.ts";
+
 const require = createRequire(new URL("../apps/web/package.json", import.meta.url));
 const ts = require("typescript") as typeof import("typescript");
 const source = ts.transpileModule(
@@ -10,7 +12,7 @@ const source = ts.transpileModule(
   { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } },
 ).outputText;
 
-function routeHarness(hasPermission: boolean) {
+function routeHarness(hasPermission: boolean, outcome = "SENT") {
   let deliveries = 0;
   const module = { exports: {} as Record<string, any> };
   const mocks: Record<string, unknown> = {
@@ -25,8 +27,9 @@ function routeHarness(hasPermission: boolean) {
       },
       isPosOrderOwnedByDevice: async () => true,
     },
-    "@/lib/bms/receiptDelivery": { sendReceipt: async () => { deliveries++; return { status: "SENT" }; } },
+    "@/lib/bms/receiptDelivery": { sendReceipt: async () => { deliveries++; return { status: outcome }; } },
     "@/lib/bms/posApprovals": { posPermissionDeniedMessage: async () => "Ask a manager for pos.sell" },
+    "@/lib/bms/webhookBody": webhookBody,
     "@/lib/log/routeError": { withRouteErrorLog: (_name: string, handler: unknown) => handler },
   };
   new Function("require", "module", "exports", source)((name: string) => {
@@ -55,4 +58,9 @@ test("receipt delivery proceeds with pos.sell", async () => {
   const route = routeHarness(true);
   assert.equal((await route.POST(request())).status, 200);
   assert.equal(route.deliveries(), 1);
+});
+
+test("an unfinished or returned bill is a refusal, not a mail-provider outage", async () => {
+  assert.equal((await routeHarness(true, "NOT_SENDABLE").POST(request())).status, 409);
+  assert.equal((await routeHarness(true, "FAILED").POST(request())).status, 502);
 });

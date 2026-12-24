@@ -159,6 +159,20 @@
       "fixture": "Playwright synthetic HTTP/WebSocket fixture"
     },
     {
+      "file": "scripts/campaign-report-actions-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://localhost:3000",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
       "file": "scripts/checkout-invalid-link-browser-smoke.mjs",
       "group": "pr",
       "server": "web-next",
@@ -498,6 +512,20 @@
       "fixture": "Playwright synthetic HTTP/WebSocket fixture"
     },
     {
+      "file": "scripts/inbox-draft-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://localhost:3000",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
       "file": "scripts/inbox-partial-browser-smoke.mjs",
       "group": "pr",
       "server": "web-next",
@@ -777,6 +805,20 @@
       "realBackendWrites": false,
       "otherEnv": [],
       "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
+      "file": "scripts/pos-confirm-actions-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://127.0.0.1:3100",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP fixture"
     },
     {
       "file": "scripts/pos-connection-errors-browser-smoke.mjs",

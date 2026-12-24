@@ -222,6 +222,7 @@ test("an added instalment equal to the remaining balance is also refused", async
   assert.equal(taken.status, "TAKEN");
 
   const full = await addToDeposit({
+    shiftId,
     tenantId, orderId: order.orderId, amount: 800, method: "CASH",
     actorUserId: cashierId, locationId,
     idempotencyKey: key("add-full"),
@@ -237,6 +238,7 @@ test("paying more in instalments moves the balance, and overpaying is refused", 
   assert.ok(dep, "ต้องมีมัดจำที่เปิดอยู่จากเทสก่อนหน้า");
 
   const add = await addToDeposit({
+    shiftId,
     tenantId, orderId: dep.orderId, amount: 1500, method: "CASH", actorUserId: cashierId,
     idempotencyKey: key("add-main"),
   });
@@ -244,6 +246,7 @@ test("paying more in instalments moves the balance, and overpaying is refused", 
   if (add.status === "TAKEN") assert.equal(add.deposit.balanceDue, 2500);
 
   const replay = await addToDeposit({
+    shiftId,
     tenantId, orderId: dep.orderId, amount: 1500, method: "CASH", actorUserId: cashierId,
     idempotencyKey: key("add-main"),
   });
@@ -255,6 +258,7 @@ test("paying more in instalments moves the balance, and overpaying is refused", 
   // key must get a conflict, never the earlier instalment reported as this new one's success.
   for (const changed of [{ amount: 1200, method: "CASH" }, { amount: 1500, method: "QR" }]) {
     const conflict = await addToDeposit({
+      shiftId,
       tenantId, orderId: dep.orderId, ...changed, actorUserId: cashierId,
       idempotencyKey: key("add-main"),
     });
@@ -273,6 +277,7 @@ test("paying more in instalments moves the balance, and overpaying is refused", 
   });
   assert.equal(otherTaken.status, "TAKEN", JSON.stringify(otherTaken));
   const crossOrder = await addToDeposit({
+    shiftId,
     tenantId, orderId: otherOrder.orderId, amount: 100, method: "CASH", actorUserId: cashierId,
     idempotencyKey: key("add-main"),
   });
@@ -282,6 +287,7 @@ test("paying more in instalments moves the balance, and overpaying is refused", 
   assert.equal(afterConflicts?.balanceDue, 2500, "conflicting retries must not move the balance");
 
   const over = await addToDeposit({
+    shiftId,
     tenantId, orderId: dep.orderId, amount: 9999, method: "CASH", actorUserId: cashierId,
     idempotencyKey: key("add-over"),
   });
@@ -323,7 +329,9 @@ test("collecting the balance completes the sale through the ordinary path", asyn
     tenantId, deviceId, shiftId, cashierUserId: cashierId, orderId: dep.orderId,
     payments: [{ method: "CASH", amount: 2500, cashTendered: 2500 }],
   });
-  assert.equal(replay.status, "DEPOSIT_NOT_FOUND");
+  // The register may never have seen the first answer, so the same tender gets the finished sale again.
+  assert.equal(replay.status, "SOLD");
+  assert.equal(replay.status === "SOLD" && replay.replayed, true);
   assert.deepEqual(await paid(), [1000, 1500, 2500]);
   assert.deepEqual(await stock(), after, "settlement retry cannot collect or deduct twice");
 });
@@ -387,7 +395,7 @@ test("a full deposit refund shows the operator comment in the order journey", as
     tenantId, orderId: order.orderId, outcome: "CANCELLED", reason,
     actorUserId: cashierId, locationId,
   });
-  assert.deepEqual(closed, { status: "CANCELLED", refundable: 400 });
+  assert.deepEqual(closed, { status: "CANCELLED", refundable: 400, refundableCash: 400 });
 
   const stored = await query<{ cancel_reason: string | null }>(
     `SELECT cancel_reason FROM bms_pos_deposits WHERE tenant_id = $1 AND order_id = $2`,

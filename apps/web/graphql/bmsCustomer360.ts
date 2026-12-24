@@ -14,6 +14,10 @@ import {
   getCustomerTimeline,
   getCustomerInsights,
 } from "@/lib/bms/customer360";
+import { inboxReadScopeSql } from "@/lib/bms/inbox";
+
+// Sales read a chat's internal notes only as its owner or helper (same rule as graphql/bmsInbox.ts)
+const readScope = (ctx: any) => ctx?.admin?.role === "Sales" ? String(ctx.admin.id) : undefined;
 
 export const bmsCustomer360Resolvers = {
   Query: {
@@ -24,22 +28,26 @@ export const bmsCustomer360Resolvers = {
     ) {
       await requirePermission(ctx, "customer.view");
       const tenantId = getTenantId(ctx);
+      const restrictedUserId = readScope(ctx);
       let customerId = args.customerId ?? null;
       let channel = args.channel ?? null;
       let customerRef = args.customerRef ?? null;
 
       if (args.conversationId) {
         const conv = await query<{ customer_id: string | null; channel: string; customer_ref: string | null }>(
-          `SELECT customer_id, channel, customer_ref
-             FROM bms_conversations
-            WHERE tenant_id = $1 AND id = $2
+          `SELECT c.customer_id, c.channel, c.customer_ref
+             FROM bms_conversations c
+            WHERE c.tenant_id = $1 AND c.id = $2 AND ${inboxReadScopeSql(3)}
             LIMIT 1`,
-          [tenantId, args.conversationId]
+          [tenantId, args.conversationId, restrictedUserId ?? null]
         );
         if (conv.rows[0]) {
           customerId = conv.rows[0].customer_id ?? customerId;
           channel = conv.rows[0].channel ?? channel;
           customerRef = conv.rows[0].customer_ref ?? customerRef;
+        } else if (restrictedUserId) {
+          // Someone else's chat must not open through a customer id sent beside it.
+          customerId = channel = customerRef = null;
         }
       }
 
@@ -70,12 +78,13 @@ export const bmsCustomer360Resolvers = {
       return getCustomer360(tenantId, customerId ?? "", {
         channel,
         customerRef,
+        restrictedUserId,
       });
     },
 
     async bmsCustomerTimeline(_p: unknown, args: { customerId: string }, ctx: any) {
       await requirePermission(ctx, "customer.view");
-      return getCustomerTimeline(getTenantId(ctx), args.customerId);
+      return getCustomerTimeline(getTenantId(ctx), args.customerId, readScope(ctx));
     },
 
     async bmsCustomerInsights(_p: unknown, args: { customerId: string }, ctx: any) {

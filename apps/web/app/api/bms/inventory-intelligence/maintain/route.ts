@@ -18,11 +18,12 @@ async function handlePOST(req: NextRequest) {
     return NextResponse.json({ok:false,error:"INVALID_AFTER_TENANT"},{status:400});
   }
   try {
-    const result = await recordJobRun("inventory-intelligence-maintenance", "cron", async () => {
-      const page = await runInventoryForecastMaintenancePage(afterTenant, 25);
-      if (page.failed > 0) throw new Error(`Inventory maintenance failed for ${page.failed} tenant(s); retry this page`);
-      return page;
-    });
+    // One shop's failure must not hide the cursor: the caller walks every page, then reports `failed`.
+    // The job history still shows an error, with each failed shop and its reason. `ok` means the page
+    // was processed; both schedulers stop paging on ok:false.
+    const result = await recordJobRun("inventory-intelligence-maintenance", "cron",
+      () => runInventoryForecastMaintenancePage(afterTenant, 25),
+      (page) => page.failed > 0 ? `Inventory maintenance failed for ${page.failed} tenant(s)` : null);
     return NextResponse.json({ok:true,...result});
   } catch {
     // recordJobRun() already stored the reason in the job history and system log.

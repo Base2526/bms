@@ -6,6 +6,7 @@ import { syncFacebookPageProfile, syncFacebookUserProfile } from "./facebookProf
 import { runPipeline } from "./pipeline";
 import {
   deliverToChannelTracked,
+  flagStuckInboundTurns,
   logConversation,
   logInboundMessage,
   notifyInboxConversationChanged,
@@ -19,6 +20,7 @@ import type { MetaEvent, MetaInboundContext } from "./meta";
 
 const META_CHANNELS = new Set(["facebook", "instagram"]);
 const LEASE_MS = 5 * 60_000;
+const MAX_ATTEMPTS = 5;
 
 type StoredAttachment = MetaEvent["attachments"][number];
 
@@ -111,10 +113,12 @@ async function claimForTenant(tenantId: string): Promise<MetaInboundJob | null> 
     // attempt may already have created an order or reserved stock. Surface it for manual review.
     const expired = await client.query(
       `UPDATE bms_channel_inbound_jobs
-          SET status='DEAD',lease_until=NULL,last_error_code='UNKNOWN_OUTCOME_AFTER_EFFECTS',completed_at=now()
-        WHERE tenant_id=$1 AND status='PROCESSING' AND lease_until<now() AND effects_started_at IS NOT NULL
+          SET status='DEAD',lease_until=NULL,completed_at=now(),
+              last_error_code=CASE WHEN effects_started_at IS NULL THEN 'ATTEMPTS_EXHAUSTED' ELSE 'UNKNOWN_OUTCOME_AFTER_EFFECTS' END
+        WHERE tenant_id=$1 AND status='PROCESSING' AND lease_until<now()
+          AND (effects_started_at IS NOT NULL OR attempts>=$2)
         RETURNING id`,
-      [tenantId],
+      [tenantId, MAX_ATTEMPTS],
     );
     const selected = await client.query<any>(
       `SELECT id,tenant_id,channel,external_event_id,external_account_id,customer_ref,
@@ -178,13 +182,15 @@ async function completeJob(job: MetaInboundJob): Promise<void> {
   await updateJob(job, "SUCCEEDED", null, null);
 }
 
-async function failJob(job: MetaInboundJob, error: unknown): Promise<void> {
+/** Returns true when the job waits for another attempt, false when a person must take over. */
+async function failJob(job: MetaInboundJob, error: unknown): Promise<boolean> {
   const code = error instanceof Error && /^[A-Z0-9_.:-]{1,120}$/.test(error.message)
     ? error.message
     : "META_INBOUND_PROCESSING_FAILED";
-  // processMetaInboundJob is entered only after effects_started_at is stamped. Never replay an
-  // unknown outcome that could have committed a business write.
-  await updateJob(job, "DEAD", code, null);
+  // Retry only while effects_started_at is empty: nothing reached the Inbox, AI or the provider.
+  // After that point an unknown outcome could have committed a business write, so never replay it.
+  const retrySeconds = job.attempts < MAX_ATTEMPTS ? 30 * 2 ** (job.attempts - 1) : null;
+  return await updateJob(job, retrySeconds === null ? "DEAD" : "FAILED", code, retrySeconds) === "FAILED";
 }
 
 async function updateJob(
@@ -192,19 +198,23 @@ async function updateJob(
   status: "SUCCEEDED" | "FAILED" | "DEAD",
   errorCode: string | null,
   retrySeconds: number | null,
-): Promise<void> {
+): Promise<string | null> {
   const client = await getClient();
   try {
     await beginTenantTx(client, job.tenantId);
-    await client.query(
-      `UPDATE bms_channel_inbound_jobs
-          SET status=$3,lease_until=NULL,last_error_code=$4,
-              available_at=CASE WHEN $5::int IS NULL THEN available_at ELSE now()+($5::int*interval '1 second') END,
-              completed_at=CASE WHEN $3 IN ('SUCCEEDED','DEAD') THEN now() ELSE NULL END
-        WHERE tenant_id=$1 AND id=$2 AND status='PROCESSING' AND attempts=$6`,
+    const updated = await client.query<{ status: string }>(
+      `UPDATE bms_channel_inbound_jobs j
+          SET status=next.status,lease_until=NULL,last_error_code=$4,
+              available_at=CASE WHEN next.status='FAILED' THEN now()+($5::int*interval '1 second') ELSE available_at END,
+              completed_at=CASE WHEN next.status='FAILED' THEN NULL ELSE now() END
+         FROM (SELECT id,CASE WHEN $3::text='FAILED' AND effects_started_at IS NOT NULL THEN 'DEAD' ELSE $3::text END AS status
+                 FROM bms_channel_inbound_jobs WHERE tenant_id=$1 AND id=$2 FOR UPDATE) next
+        WHERE j.tenant_id=$1 AND j.id=next.id AND j.status='PROCESSING' AND j.attempts=$6
+        RETURNING j.status`,
       [job.tenantId, job.id, status, errorCode, retrySeconds, job.attempts],
     );
     await client.query("COMMIT");
+    return updated.rows[0]?.status ?? null;
   } catch (error) {
     await client.query("ROLLBACK").catch(() => undefined);
     throw error;
@@ -213,15 +223,16 @@ async function updateJob(
   }
 }
 
-function firstAttachment(job: MetaInboundJob): Attachment | null {
-  const attachment = job.attachments.find((item) => item?.url);
-  if (!attachment?.url) return null;
-  const type = (attachment.type ?? "file").toLowerCase();
-  return {
-    url: attachment.url,
-    name: attachment.title ?? `${type || "attachment"} from Meta`,
-    mimeType: attachment.mimeType ?? (type === "image" ? "image/jpeg" : null),
-  };
+function jobAttachments(job: MetaInboundJob): Attachment[] {
+  return job.attachments.flatMap((attachment) => {
+    if (!attachment?.url) return [];
+    const type = (attachment.type ?? "file").toLowerCase();
+    return [{
+      url: attachment.url,
+      name: attachment.title ?? `${type || "attachment"} from Meta`,
+      mimeType: attachment.mimeType ?? (type === "image" ? "image/jpeg" : null),
+    }];
+  });
 }
 
 async function syncFacebookProfileBestEffort(job: MetaInboundJob, accessToken: string | null): Promise<void> {
@@ -278,11 +289,13 @@ export async function processMetaInboundJob(job: MetaInboundJob): Promise<void> 
   } finally {
     effectsClient.release();
   }
-  const attachment = firstAttachment(job);
+  const attachments = jobAttachments(job);
+  const attachment = attachments[0] ?? null;
   if (!job.messageText || job.attachments.length > 0) {
     const savedConversationId = await logInboundMessage(job.tenantId, job.channel, job.customerRef, {
       body: job.messageText ?? "",
       attachment,
+      attachments,
       meta: {
         type: job.attachments[0]?.type ?? "attachment",
         providerMessageId: job.eventId,
@@ -379,6 +392,8 @@ export async function runMetaInboundBatch(
   limit = 25,
   tenantHint?: string,
 ): Promise<{ processed: number; failed: number; deadLettered: number }> {
+  // This cron already covers every shop each minute, so it also hands interrupted LINE turns to a person.
+  if (!tenantHint) await flagStuckInboundTurns();
   limit = Number.isFinite(limit) ? Math.max(1, Math.min(Math.trunc(limit), 100)) : 25;
   const tenantRows = tenantHint
     ? [{ tenant_id: tenantHint }]
@@ -406,7 +421,10 @@ export async function runMetaInboundBatch(
           failed += 1;
           continue;
         }
-        await failJob(job, error);
+        if (await failJob(job, error)) {
+          failed += 1;
+          continue;
+        }
         await reportBmsFailure({ tenantId: job.tenantId, code: "channel.reply_failed",
           surface: "customer", channel: job.channel, error: "META_INBOUND_REQUIRES_REVIEW" });
         deadLettered += 1;

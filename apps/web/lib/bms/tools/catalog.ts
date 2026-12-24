@@ -69,8 +69,12 @@ import {
   customerOwnsOrder as serviceCustomerOwnsOrder,
   type OrderItemInput,
 } from "../orders";
-import { resolveSellablePack } from "../productPacks";
-import { orderQuoteFingerprint, type OrderQuoteLine } from "../orderQuote";
+import { getVariantBasePrice, resolveSellablePack } from "../productPacks";
+import { readBranchPrice } from "../branchPrices";
+import {
+  orderQuoteFingerprint, quotedPriceChanged, sameOrderQuoteItems,
+  type OrderQuoteFingerprintLine, type OrderQuoteLine,
+} from "../orderQuote";
 import { createProductReviewAssessmentOnce } from "../pharmacy/assessments";
 import { isPharmacistReviewableBasket } from "../pharmacy/productPolicyDecision";
 import { submitPayment, submitPaymentOnce, verifyPaymentSlip, listPayments, PAYMENT_METHODS } from "../payments";
@@ -120,8 +124,8 @@ import { getDashboard } from "../dashboard";
 import { explainInventoryRisk, findInventoryTransferOpportunities, getInventoryForecastAccuracy, getInventoryIntelligence } from "../inventoryIntelligence";
 import { getInventoryAnomalies } from "../inventoryAnomalies";
 import { getSupplierIntelligence } from "../supplierIntelligence";
-import { canAccessRecordBranch, type BranchRecord } from "../recordBranch";
-import { allowedLocationIdsForUser, ORDER_BRANCH_MESSAGES, getCustomerBranchParking, listLocationsForUser, REPORT_SCOPE_MESSAGES, resolveReportLocationScope, userCanAccessLocation, userHasLocationScope } from "../locations";
+import { canAccessRecordBranch, orderPreferredCarrier, type BranchRecord } from "../recordBranch";
+import { allowedLocationIdsForUser, ORDER_BRANCH_MESSAGES, getCustomerBranchParking, listLocationsForUser, REPORT_SCOPE_MESSAGES, resolveDefaultLocationId, resolveReportLocationScope, userCanAccessLocation, userHasLocationScope } from "../locations";
 
 /** Staff report tools follow the user's branch scope; `null` location = the whole shop. */
 async function staffReportLocation(ec: ExecCtx): Promise<{ ok: true; locationId: string | null } | { ok: false; error: string }> {
@@ -1434,6 +1438,7 @@ const getOrderStatus: BmsTool = {
     }
     // staff
     const orderId = reqString(args, "orderId");
+    if (!(await inStaffBranch(ec, { orderId }))) return OTHER_BRANCH;
     const journey = await getOrderJourney(ec.tenantId, orderId);
     if (!journey) return { ok: false, error: `ไม่พบออร์เดอร์ ${orderId}` };
     return { ok: true, data: journey };
@@ -2394,7 +2399,7 @@ const createOrderTool: BmsTool = {
   commonMistakes: [
     "Never guess a sku — it must come from a prior search_products/check_stock result only.",
     "status CONFIRMATION_REQUIRED means NOTHING was created and no stock was reserved. Never tell the customer the order is placed, and do not call this tool again until they have answered.",
-    "After the customer confirms, send the SAME lines back. Changing any quantity, size or packCode invalidates their confirmation and the system will ask them again.",
+    "After the customer confirms, send the SAME lines back. Changing any quantity, size or packCode invalidates their confirmation and the system will ask them again; so does a price the shop changed in the meantime.",
     "For pharmacy shops, backend Product Policy may block, require a safety check, pharmacist review, or prescription. Explain that result and never retry to bypass it.",
     "Do not call this repeatedly if the customer hasn't changed their order — the tool loop already suppresses duplicate calls, but avoid calling it needlessly regardless.",
     "preferredCarrier must be a code listed in get_store_info's enabledCarriers only — never guess one.",
@@ -2527,43 +2532,55 @@ const createOrderTool: BmsTool = {
       const fulfillmentFingerprint = locationId || fulfillmentType || promisedAt
         ? `#${locationId}#${fulfillmentType}#${promisedAt}`
         : "";
-      const fingerprint = `${orderQuoteFingerprint(requested)}${fulfillmentFingerprint}`;
-      if (ec.customerConfirmedQuote?.fingerprint !== fingerprint) {
-        const quoteLines: OrderQuoteLine[] = [];
-        for (const it of requested) {
-          const stock = await checkStockForBranch(ec.tenantId, it.sku, it.size, requestedLocationId);
-          const name = "name" in stock ? stock.name : it.sku;
-          const basePrice = "price" in stock ? Number(stock.price) : null;
-          const availableModifiers = (await listProductModifiers(ec.tenantId, it.sku, it.size))
-            .filter((modifier) => modifier.active);
-          const modifiers = (it.modifierCodes ?? []).map((code) => {
-            const modifier = availableModifiers.find((candidate) => candidate.code.toUpperCase() === code);
-            if (!modifier) {
-              throw new ToolArgError(`ไม่พบตัวเลือก "${code}" ของเมนู ${it.sku} (ไซซ์ ${it.size})`);
-            }
-            return { code, name: modifier.name, priceDelta: modifier.priceDelta };
-          });
-          const modifierPrice = modifiers.reduce((sum, modifier) => sum + modifier.priceDelta, 0);
-          const pack = it.packCode
-            ? await resolveSellablePack(ec.tenantId, it.sku, it.size, it.packCode)
-            : null;
-          quoteLines.push({
-            sku: it.sku,
-            name,
-            size: it.size,
-            displayQty: it.qty,
-            packUnitName: pack?.unitName ?? null,
-            // ราคายกหน่วยที่ร้านตั้งไว้ชนะเสมอ ถ้าไม่ได้ตั้งไว้จึงคิดจากราคาต่อหน่วยฐาน ×
-            // baseQty — สูตรเดียวกับที่ stock.ts บอกไว้ที่ StockPackOption.price
-            unitPrice: pack
-              ? (() => {
-                  const resolvedPackPrice = pack.price ?? (basePrice != null ? basePrice * pack.baseQty : null);
-                  return resolvedPackPrice == null ? null : resolvedPackPrice + modifierPrice;
-                })()
-              : basePrice == null ? null : basePrice + modifierPrice,
-            modifiers,
-          });
-        }
+      // The customer agrees to the prices in the summary, so they are part of the fingerprint. They
+      // are read again on the "yes" by the same rules createOrder charges by: branch price (or price
+      // window), then the pack's price, then the piece price. Any difference shows a new summary.
+      const priceLocation = requestedLocationId ?? await resolveDefaultLocationId(ec.tenantId);
+      const confirmed = ec.customerConfirmedQuote?.fingerprint;
+      const quoteLines: OrderQuoteLine[] = [];
+      const pricedLines: OrderQuoteFingerprintLine[] = [];
+      for (const [index, it] of requested.entries()) {
+        const stock = await checkStockForBranch(ec.tenantId, it.sku, it.size, requestedLocationId);
+        const name = "name" in stock ? stock.name : it.sku;
+        const availableModifiers = (await listProductModifiers(ec.tenantId, it.sku, it.size))
+          .filter((modifier) => modifier.active);
+        const modifiers = (it.modifierCodes ?? []).map((code) => {
+          const modifier = availableModifiers.find((candidate) => candidate.code.toUpperCase() === code);
+          if (!modifier) {
+            throw new ToolArgError(`ไม่พบตัวเลือก "${code}" ของเมนู ${it.sku} (ไซซ์ ${it.size})`);
+          }
+          return { code, name: modifier.name, priceDelta: modifier.priceDelta };
+        });
+        const piecePrice = await getVariantBasePrice(ec.tenantId, it.sku, it.size, priceLocation);
+        const pack = it.packCode ? items[index] : null;
+        const sellingPrice = pack && piecePrice != null
+          ? await readBranchPrice(ec.tenantId, priceLocation, it.sku, it.size, pack.packCode!)
+            ?? pack.packUnitPrice ?? piecePrice * (pack.qty / it.qty)
+          : piecePrice;
+        const line = {
+          ...it,
+          unitPrice: sellingPrice == null
+            ? null
+            : sellingPrice + modifiers.reduce((sum, modifier) => sum + modifier.priceDelta, 0),
+        };
+        pricedLines.push(line);
+        quoteLines.push({
+          sku: it.sku,
+          name,
+          size: it.size,
+          displayQty: it.qty,
+          packUnitName: pack?.packUnitName ?? null,
+          unitPrice: line.unitPrice,
+          modifiers,
+          ...(quotedPriceChanged(line, confirmed) ? { priceChanged: true } : {}),
+        });
+      }
+      const fingerprint = `${orderQuoteFingerprint(pricedLines)}${fulfillmentFingerprint}`;
+      // No price at all means the product is no longer on sale. createOrder refuses it with the
+      // reason; another summary without a price would only ask the same question again.
+      const refusedByOrder = quoteLines.some((line) => line.unitPrice == null)
+        && confirmed != null && sameOrderQuoteItems(confirmed, fingerprint);
+      if (confirmed !== fingerprint && !refusedByOrder) {
         ec.pendingOrderQuote = { fingerprint, lines: quoteLines, draft: {
           items: requested,
           ...Object.fromEntries(["couponCode", "preferredCarrier", "locationId", "fulfillmentType", "promisedAt", "requestNote"]
@@ -2887,12 +2904,17 @@ const reorderTool: BmsTool = {
     if (ec.surface === "customer") {
       const lines = await listReorderLines(ec.tenantId, orderId);
       if (!lines.length) return { ok: false, error: "ไม่พบรายการสินค้าในออร์เดอร์เดิม" };
+      // create_order refuses a carrier the shop has switched off, so an old choice is only repeated
+      // while it is still offered.
+      const carrier = await orderPreferredCarrier(ec.tenantId, orderId);
+      const keepCarrier = carrier && (await getStoreProfile(ec.tenantId)).enabledCarriers.some((code) => code === carrier);
       return createOrderTool.execute({
         items: lines.map((line) => ({
           sku: line.sku, size: line.size, qty: line.packCode && line.packQty ? line.packQty : line.qty,
           ...(line.packCode && line.packQty ? { packCode: line.packCode } : {}),
           ...(line.modifierCodes.length ? { modifierCodes: line.modifierCodes } : {}),
         })),
+        ...(keepCarrier ? { preferredCarrier: carrier } : {}),
       }, ec);
     }
     if (!(await inStaffBranch(ec, { orderId }))) return OTHER_BRANCH;
@@ -3637,7 +3659,9 @@ const generateInvoiceTool: BmsTool = {
   permission: "order.view",
   inputSchema: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] },
   execute: async (args, ec): Promise<ToolResult> => {
-    const doc = await generateInvoice(ec.tenantId, reqString(args, "orderId"));
+    const orderId = reqString(args, "orderId");
+    if (!(await inStaffBranch(ec, { orderId }))) return OTHER_BRANCH;
+    const doc = await generateInvoice(ec.tenantId, orderId);
     if (!doc) return { ok: false, error: "ไม่พบออร์เดอร์" };
     return { ok: true, data: doc };
   },

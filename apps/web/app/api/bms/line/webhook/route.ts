@@ -36,7 +36,7 @@ function mockWebhookDisabled() {
 type LineEvent = {
   type: string;
   replyToken?: string;
-  source?: { userId?: string };
+  source?: { type?: string; userId?: string };
   message?: { id?: string; type: string; text?: string };
 };
 
@@ -62,6 +62,7 @@ async function handlePOST(req: NextRequest) {
   const replies = [];
   for (const ev of events) {
     if (ev.type !== "message" || !ev.message) continue;
+    if (ev.source?.type && ev.source.type !== "user") continue; // same rule as the per-shop webhook
     if (!(await claimInboundEvent(DEFAULT_TENANT_ID, "line", ev.message.id ?? ev.replyToken))) {
       replies.push({ replyToken: ev.replyToken, duplicate: true });
       continue;

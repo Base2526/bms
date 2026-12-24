@@ -250,7 +250,7 @@ test("admin operations, action center and finance reconciliation are tenant-scop
   assert.match(finance, /delivery\.adjustment_recorded/);
   assert.match(finance, /SELECT id,provider,environment FROM bms_delivery_integrations[\s\S]*WHERE tenant_id=\$1/);
   assert.match(finance, /SELECT id,code,name FROM bms_locations[\s\S]*WHERE tenant_id=\$1/);
-  assert.match(finance, /SELECT id,provider,provider_order_id,provider_display_number[\s\S]*FROM bms_delivery_orders WHERE tenant_id=\$1[\s\S]*LIMIT \$2/);
+  assert.match(finance, /SELECT id,provider,provider_order_id,provider_display_number[\s\S]*FROM bms_delivery_orders\s+WHERE tenant_id=\$1 AND \(\$3::uuid\[\] IS NULL OR location_id = ANY\(\$3::uuid\[\]\)\)[\s\S]*LIMIT \$2/);
   assert.match(page, /record_adjustment/);
   assert.match(page, /create_dispute/);
   assert.match(page, /transition_dispute/);

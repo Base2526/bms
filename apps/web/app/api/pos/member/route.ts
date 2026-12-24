@@ -15,6 +15,7 @@ import type { NextRequest } from "next/server";
 import { authenticatePosDevice, cashierHasPermission, getOpenPosShift, verifyCashierPin } from "@/lib/bms/pos";
 import { enrollMember, evaluatePointsEarn, getLoyaltySettings, searchMembers, toPosMemberSummary } from "@/lib/bms/membership";
 import { withRouteErrorLog } from "@/lib/log/routeError";
+import { readSmallJson } from "@/lib/bms/webhookBody";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -62,7 +63,8 @@ async function handlePOST(req: NextRequest) {
     return NextResponse.json({ error: "device token ไม่ถูกต้องหรือถูกยกเลิกแล้ว" }, { status: 401 });
   }
 
-  const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+  const body = await readSmallJson(req);
+  if (!body) return NextResponse.json({ error: "ข้อมูลที่ส่งมามีขนาดใหญ่เกินไป" }, { status: 413 });
   const cashierUserId = typeof body.cashierUserId === "string" ? body.cashierUserId.trim() : "";
   const phone = typeof body.phone === "string" ? body.phone.trim() : "";
   if (!cashierUserId || !phone) return NextResponse.json({ error: "cashierUserId และ phone จำเป็น" }, { status: 400 });

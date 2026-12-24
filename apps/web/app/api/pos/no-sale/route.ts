@@ -21,6 +21,7 @@ import {
   verifyCashierPin,
 } from "@/lib/bms/pos";
 import { withRouteErrorLog } from "@/lib/log/routeError";
+import { readSmallJson } from "@/lib/bms/webhookBody";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -43,7 +44,8 @@ async function handlePOST(req: NextRequest) {
   const c = await ctx(req);
   if (c.error) return c.error;
 
-  const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+  const body = await readSmallJson(req);
+  if (!body) return NextResponse.json({ error: "ข้อมูลที่ส่งมามีขนาดใหญ่เกินไป" }, { status: 413 });
   const cashierUserId = typeof body.cashierUserId === "string" ? body.cashierUserId.trim() : "";
   const pin = typeof body.pin === "string" ? body.pin : "";
   if (!cashierUserId || !pin) return NextResponse.json({ error: "ต้องระบุพนักงานและ PIN" }, { status: 400 });

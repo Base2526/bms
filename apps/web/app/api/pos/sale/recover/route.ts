@@ -10,6 +10,7 @@ import { authenticatePosDevice, cashierHasPermission, findPosSaleAttempt, verify
 import { posPermissionDeniedMessage } from "@/lib/bms/posApprovals";
 import { issuePickupQueueAfterSale } from "@/lib/bms/pickupQueue";
 import { withRouteErrorLog } from "@/lib/log/routeError";
+import { readSmallJson } from "@/lib/bms/webhookBody";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -18,7 +19,8 @@ async function handlePOST(req: NextRequest) {
   const device = await authenticatePosDevice(req.headers.get("x-pos-device-token") ?? "");
   if (!device) return NextResponse.json({ error: "device token ไม่ถูกต้องหรือถูกยกเลิกแล้ว" }, { status: 401 });
 
-  const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+  const body = await readSmallJson(req);
+  if (!body) return NextResponse.json({ error: "ข้อมูลที่ส่งมามีขนาดใหญ่เกินไป" }, { status: 413 });
   const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
   const key = text(body.idempotencyKey);
   const cashierUserId = text(body.cashierUserId);

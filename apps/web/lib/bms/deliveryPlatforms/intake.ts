@@ -209,7 +209,7 @@ export async function runDeliveryAutoResumeBatch(limit = 25) {
     `SELECT * FROM public.bms_due_delivery_intake_controls($1)`,
     [Math.min(Math.max(Math.trunc(limit), 1), 100)],
   );
-  const summary = { due: due.rows.length, resumed: 0, skipped: 0, manualActionRequired: 0 };
+  const summary = { due: due.rows.length, resumed: 0, skipped: 0, manualActionRequired: 0, failed: 0 };
   for (const candidate of due.rows) {
     const client = await getClient();
     try {
@@ -253,7 +253,8 @@ export async function runDeliveryAutoResumeBatch(limit = 25) {
           FOR SHARE OF i, lm`,
         [candidate.tenant_id, row.location_id, row.integration_id],
       );
-      if (!integrations.rows.length || integrations.rows.some((integration) =>
+      // A branch with no live platform paused only itself, so its timer has nobody else to wait for.
+      if (integrations.rows.some((integration) =>
         !["HEALTHY", "DEGRADED"].includes(integration.health_status)
         || (integration.credential_expires_at && new Date(integration.credential_expires_at).getTime() <= Date.now())
       )) {
@@ -313,7 +314,9 @@ export async function runDeliveryAutoResumeBatch(limit = 25) {
       if (anyManual) summary.manualActionRequired += 1;
     } catch (error) {
       try { await client.query("ROLLBACK"); } catch {}
-      throw error;
+      // Another shop's branch is waiting to reopen: record this one and go on.
+      summary.failed += 1;
+      console.error("[delivery-auto-resume] control failed", candidate.id, error instanceof Error ? error.message : error);
     } finally {
       client.release();
     }

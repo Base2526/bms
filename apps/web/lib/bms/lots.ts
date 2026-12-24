@@ -363,8 +363,12 @@ export type LotRecallHit = {
  *
  * ⚠️ ลูกค้าเดินเข้าที่ไม่ได้ผูกตัวตนจะได้ customerId = null — รู้ว่าขายไปกี่ชิ้น
  * วันไหน แต่ตามตัวคนไม่ได้ นี่คือข้อจำกัดของการไม่บังคับผูกเบอร์ตอนขาย
+ *
+ * คนที่จำกัดสาขาเห็นบิลครบทุกสาขา (ต้องรู้ว่าของออกไปเท่าไร) แต่ข้อมูลลูกค้าของสาขาอื่นเป็น null
  */
-export async function listOrdersForLot(tenantId: string, lotId: string): Promise<LotRecallHit[]> {
+export async function listOrdersForLot(
+  tenantId: string, lotId: string, allowedLocationIds: string[] | null
+): Promise<LotRecallHit[]> {
   const res = await query<any>(
     `SELECT o.id            AS order_id,
             o.created_at    AS order_created_at,
@@ -378,9 +382,10 @@ export async function listOrdersForLot(tenantId: string, lotId: string): Promise
        JOIN bms_order_items oi ON oi.id = oil.order_item_id
        JOIN bms_orders o       ON o.id = oi.order_id
        LEFT JOIN bms_customers c ON c.id = o.customer_id
+        AND ($3::uuid[] IS NULL OR o.location_id = ANY($3::uuid[]))
       WHERE oil.tenant_id = $1 AND oil.lot_id = $2
       ORDER BY o.created_at DESC`,
-    [tenantId, lotId]
+    [tenantId, lotId, allowedLocationIds]
   );
   return res.rows.map((r) => ({
     orderId: r.order_id,

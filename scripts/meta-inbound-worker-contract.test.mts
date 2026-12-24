@@ -8,7 +8,7 @@ const job = { id: "job-1", tenantId: "tenant-1", channel: "facebook", eventId: "
 function harness(options: { claimed?: number; active?: boolean; account?: string; expired?: boolean; mode?: string; profileThrows?: boolean; delivered?: boolean; uncertain?: boolean; partial?: boolean; statusWriteFails?: boolean; inboundSaved?: boolean; conversationSaved?: boolean } = {}) {
   const calls = { pipeline: 0, pipelineArgs: [] as any[][], sends: 0, profiles: 0, deliveryStatuses: [] as any[][],
     inbound: [] as any[][],
-    profileNotifications: [] as any[][], incidents: [] as any[], sql: [] as string[] };
+    profileNotifications: [] as any[][], stuckChecks: 0, incidents: [] as any[], sql: [] as string[] };
   const client = { release() {}, query: async (sql: string, args: any[]) => {
     calls.sql.push(sql);
     if (sql.includes("SET effects_started_at=now()")) {
@@ -40,6 +40,7 @@ function harness(options: { claimed?: number; active?: boolean; account?: string
     "./inbox": { logConversation: async () => options.conversationSaved === false ? null : { outboundMessageId: "message-1" },
       logInboundMessage: async (...args: any[]) => { calls.inbound.push(args); return options.inboundSaved === false ? null : "conversation-1"; },
       notifyInboxConversationChanged: (...args: any[]) => { calls.profileNotifications.push(args); },
+      flagStuckInboundTurns: async () => { calls.stuckChecks++; return 0; },
       recordAiReplyDelivery: async (...args: any[]) => { calls.deliveryStatuses.push(args); if (options.statusWriteFails) throw new Error("FAKE status write failed"); },
       deliverToChannelTracked: async () => { calls.sends++; return { delivered: options.delivered ?? true, providerMessageIds: [],
         ...(options.uncertain ? { uncertain: true } : {}), ...(options.partial ? { partial: true } : {}) }; } },
@@ -155,4 +156,7 @@ test("cron finds and reports expired uncertain jobs even with no pending work", 
   assert.equal(calls.pipeline, 0);
   assert.equal(calls.incidents.length, 1);
   assert.equal(calls.incidents[0].tenantId, job.tenantId);
+  assert.equal(calls.stuckChecks, 1, "the same cron hands interrupted LINE turns to a person");
+  await worker.runMetaInboundBatch(10, job.tenantId);
+  assert.equal(calls.stuckChecks, 1, "a webhook nudge for one shop does not sweep every shop");
 });

@@ -1092,6 +1092,8 @@ export async function writeOffArInvoice(input: {
   invoiceId: string;
   reason: string;
   actorUserId: string;
+  /** Branches this person is limited to; null = every branch. */
+  allowedLocationIds: string[] | null;
 }): Promise<WriteOffResult> {
   const reason = input.reason.trim();
   if (!reason) return { status: "INVALID", reason: "ต้องระบุเหตุผลในการตัดหนี้สูญ" };
@@ -1102,14 +1104,14 @@ export async function writeOffArInvoice(input: {
     const inv = await client.query<{ id: string; account_id: string; rem: string; status: ArInvoiceStatus }>(
       `SELECT id, account_id, status, (amount - credited_amount - settled_amount) AS rem
          FROM bms_ar_invoices
-        WHERE tenant_id = $1 AND id = $2
+        WHERE tenant_id = $1 AND id = $2 AND ($3::uuid[] IS NULL OR location_id = ANY($3))
         FOR UPDATE`,
-      [input.tenantId, input.invoiceId]
+      [input.tenantId, input.invoiceId, input.allowedLocationIds]
     );
     const invoice = inv.rows[0];
     if (!invoice) {
       await client.query("ROLLBACK");
-      return { status: "INVALID", reason: "ไม่พบใบแจ้งหนี้นี้" };
+      return { status: "INVALID", reason: "ไม่พบใบแจ้งหนี้นี้ในสาขาที่คุณดูแล" };
     }
     if (invoice.status !== "OPEN" && invoice.status !== "PARTIAL") {
       await client.query("ROLLBACK");

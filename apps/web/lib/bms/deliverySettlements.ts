@@ -31,7 +31,16 @@ function instant(value: unknown, code: string) {
   return result.toISOString();
 }
 
-export async function listDeliveryFinance(tenantId: string, limit = 100) {
+/** Staff limited to branches work only on orders of those branches; `null` means every branch. */
+function requireOrderBranch(locationId: string | null | undefined, allowed: string[] | null) {
+  if (allowed && !(locationId && allowed.includes(locationId))) throw new Error("DELIVERY_FINANCE_BRANCH_FORBIDDEN");
+}
+
+/**
+ * A provider statement can cover several branches. Staff limited to branches see a statement only when every
+ * line of it is an order of theirs, and only their own lines, adjustments and disputes.
+ */
+export async function listDeliveryFinance(tenantId: string, limit = 100, allowedLocationIds: string[] | null) {
   const client = await getClient();
   try {
     await beginTenantTx(client, tenantId);
@@ -41,30 +50,44 @@ export async function listDeliveryFinance(tenantId: string, limit = 100) {
         `SELECT s.*, i.environment
            FROM bms_delivery_settlements s
            JOIN bms_delivery_integrations i ON i.tenant_id=s.tenant_id AND i.id=s.integration_id
-          WHERE s.tenant_id=$1 ORDER BY s.period_end DESC, s.created_at DESC LIMIT $2`,
-        [tenantId, bounded],
+          WHERE s.tenant_id=$1
+            AND ($3::uuid[] IS NULL OR (
+              EXISTS (SELECT 1 FROM bms_delivery_settlement_lines x WHERE x.tenant_id=s.tenant_id AND x.settlement_id=s.id)
+              AND NOT EXISTS (
+                SELECT 1 FROM bms_delivery_settlement_lines x
+                  LEFT JOIN bms_delivery_orders o ON o.tenant_id=x.tenant_id AND o.id=x.delivery_order_id
+                 WHERE x.tenant_id=s.tenant_id AND x.settlement_id=s.id
+                   AND (o.location_id = ANY($3::uuid[])) IS NOT TRUE)))
+          ORDER BY s.period_end DESC, s.created_at DESC LIMIT $2`,
+        [tenantId, bounded, allowedLocationIds],
       ),
       client.query<any>(
         `SELECT sl.*, s.statement_reference, d.provider_display_number
            FROM bms_delivery_settlement_lines sl
            JOIN bms_delivery_settlements s ON s.tenant_id=sl.tenant_id AND s.id=sl.settlement_id
            LEFT JOIN bms_delivery_orders d ON d.tenant_id=sl.tenant_id AND d.id=sl.delivery_order_id
-          WHERE sl.tenant_id=$1 ORDER BY sl.updated_at DESC LIMIT $2`,
-        [tenantId, bounded * 5],
+          WHERE sl.tenant_id=$1 AND ($3::uuid[] IS NULL OR d.location_id = ANY($3::uuid[]))
+          ORDER BY sl.updated_at DESC LIMIT $2`,
+        [tenantId, bounded * 5, allowedLocationIds],
       ),
       client.query<any>(
         `SELECT a.*, d.provider_order_id
            FROM bms_delivery_adjustments a
            LEFT JOIN bms_delivery_orders d ON d.tenant_id=a.tenant_id AND d.id=a.delivery_order_id
-          WHERE a.tenant_id=$1 ORDER BY a.effective_at DESC LIMIT $2`,
-        [tenantId, bounded],
+           LEFT JOIN bms_delivery_settlement_lines sl ON sl.tenant_id=a.tenant_id AND sl.id=a.settlement_line_id
+           LEFT JOIN bms_delivery_orders lo ON lo.tenant_id=sl.tenant_id AND lo.id=sl.delivery_order_id
+          WHERE a.tenant_id=$1
+            AND ($3::uuid[] IS NULL OR COALESCE(d.location_id, lo.location_id) = ANY($3::uuid[]))
+          ORDER BY a.effective_at DESC LIMIT $2`,
+        [tenantId, bounded, allowedLocationIds],
       ),
       client.query<any>(
         `SELECT d.*, o.provider_order_id, o.provider_display_number
            FROM bms_delivery_disputes d
            LEFT JOIN bms_delivery_orders o ON o.tenant_id=d.tenant_id AND o.id=d.delivery_order_id
-          WHERE d.tenant_id=$1 ORDER BY d.updated_at DESC LIMIT $2`,
-        [tenantId, bounded],
+          WHERE d.tenant_id=$1 AND ($3::uuid[] IS NULL OR o.location_id = ANY($3::uuid[]))
+          ORDER BY d.updated_at DESC LIMIT $2`,
+        [tenantId, bounded, allowedLocationIds],
       ),
       client.query<{ id: string; provider: string; environment: string }>(
         `SELECT id,provider,environment FROM bms_delivery_integrations
@@ -73,14 +96,16 @@ export async function listDeliveryFinance(tenantId: string, limit = 100) {
       ),
       client.query<{ id: string; code: string; name: string }>(
         `SELECT id,code,name FROM bms_locations
-          WHERE tenant_id=$1 AND active ORDER BY name,code`,
-        [tenantId],
+          WHERE tenant_id=$1 AND active AND ($2::uuid[] IS NULL OR id = ANY($2::uuid[]))
+          ORDER BY name,code`,
+        [tenantId, allowedLocationIds],
       ),
       client.query<{ id: string; provider: string; provider_order_id: string; provider_display_number: string | null }>(
         `SELECT id,provider,provider_order_id,provider_display_number
-           FROM bms_delivery_orders WHERE tenant_id=$1
+           FROM bms_delivery_orders
+          WHERE tenant_id=$1 AND ($3::uuid[] IS NULL OR location_id = ANY($3::uuid[]))
           ORDER BY created_at DESC LIMIT $2`,
-        [tenantId, bounded],
+        [tenantId, bounded, allowedLocationIds],
       ),
     ]);
     const disputeIds = disputes.rows.map((row: { id: string }) => row.id);
@@ -103,7 +128,7 @@ export async function listDeliveryFinance(tenantId: string, limit = 100) {
 }
 
 export async function importManualDeliverySettlement(input: {
-  tenantId: string; actorUserId: string; integrationId: string; provider: unknown;
+  tenantId: string; actorUserId: string; allowedLocationIds: string[] | null; integrationId: string; provider: unknown;
   statementReference: unknown; periodStart: unknown; periodEnd: unknown; currency?: unknown;
   discountAmount?: unknown; commissionAmount?: unknown; lines: unknown;
 }) {
@@ -162,13 +187,14 @@ export async function importManualDeliverySettlement(input: {
     let gross = 0, fees = 0, refunds = 0, adjustments = 0, actual = 0, expected = 0;
     let mismatches = 0;
     for (const line of lines) {
-      const order = await client.query<{ id: string; bms_order_id: string | null; expected_settlement_amount: string; currency: string }>(
-        `SELECT id,bms_order_id,expected_settlement_amount,currency
+      const order = await client.query<{ id: string; location_id: string; bms_order_id: string | null; expected_settlement_amount: string; currency: string }>(
+        `SELECT id,location_id,bms_order_id,expected_settlement_amount,currency
            FROM bms_delivery_orders
           WHERE tenant_id=$1 AND integration_id=$2 AND provider_order_id=$3 FOR SHARE`,
         [input.tenantId, input.integrationId, line.providerOrderId],
       );
       const matched = order.rows[0];
+      requireOrderBranch(matched?.location_id, input.allowedLocationIds);
       const expectedLine = matched ? Number(matched.expected_settlement_amount) : 0;
       const expectedAfterStatement = Math.round((expectedLine - line.fee - line.refund + line.adjustment) * 100) / 100;
       let refundMatches = line.refund === 0;
@@ -295,7 +321,7 @@ export async function importManualDeliverySettlement(input: {
 }
 
 export async function recordDeliveryAdjustment(input: {
-  tenantId: string; actorUserId: string; integrationId: string; deliveryOrderId?: unknown;
+  tenantId: string; actorUserId: string; allowedLocationIds: string[] | null; integrationId: string; deliveryOrderId?: unknown;
   settlementLineId?: unknown; adjustmentType: unknown; amount: unknown; currency?: unknown;
   providerReference?: unknown; reason: unknown; effectiveAt: unknown;
 }) {
@@ -326,6 +352,15 @@ export async function recordDeliveryAdjustment(input: {
       [input.tenantId, input.integrationId, deliveryOrderId, settlementLineId],
     );
     if (!scope.rowCount) throw new Error("DELIVERY_ADJUSTMENT_SCOPE_INVALID");
+    if (input.allowedLocationIds) {
+      const target = await client.query<{ location_id: string }>(
+        `SELECT o.location_id FROM bms_delivery_orders o
+          WHERE o.tenant_id=$1 AND o.id=COALESCE($2::uuid,
+            (SELECT delivery_order_id FROM bms_delivery_settlement_lines WHERE tenant_id=$1 AND id=$3::uuid))`,
+        [input.tenantId, deliveryOrderId, settlementLineId],
+      );
+      requireOrderBranch(target.rows[0]?.location_id, input.allowedLocationIds);
+    }
     const saved = await client.query<{ id: string }>(
       `INSERT INTO bms_delivery_adjustments
         (tenant_id,integration_id,delivery_order_id,settlement_line_id,adjustment_type,amount,currency,
@@ -350,7 +385,7 @@ export async function recordDeliveryAdjustment(input: {
 }
 
 export async function createDeliveryDispute(input: {
-  tenantId: string; actorUserId: string; integrationId: string; deliveryOrderId?: unknown;
+  tenantId: string; actorUserId: string; allowedLocationIds: string[] | null; integrationId: string; deliveryOrderId?: unknown;
   providerCaseId?: unknown; reason: unknown; claimedAmount: unknown; currency?: unknown;
 }) {
   if (!UUID_RE.test(input.integrationId)) throw new Error("DELIVERY_INTEGRATION_ID_INVALID");
@@ -368,6 +403,13 @@ export async function createDeliveryDispute(input: {
       [input.tenantId, input.integrationId, deliveryOrderId],
     );
     if (!scope.rowCount) throw new Error("DELIVERY_DISPUTE_SCOPE_INVALID");
+    if (input.allowedLocationIds) {
+      const target = await client.query<{ location_id: string }>(
+        `SELECT location_id FROM bms_delivery_orders WHERE tenant_id=$1 AND id=$2::uuid`,
+        [input.tenantId, deliveryOrderId],
+      );
+      requireOrderBranch(target.rows[0]?.location_id, input.allowedLocationIds);
+    }
     const saved = await client.query<{ id: string }>(
       `INSERT INTO bms_delivery_disputes
         (tenant_id,integration_id,delivery_order_id,provider_case_id,reason,claimed_amount,currency,created_by)
@@ -390,7 +432,7 @@ export async function createDeliveryDispute(input: {
 }
 
 export async function transitionDeliveryDispute(input: {
-  tenantId: string; actorUserId: string; disputeId: string; status: unknown; providerCaseId?: unknown;
+  tenantId: string; actorUserId: string; allowedLocationIds: string[] | null; disputeId: string; status: unknown; providerCaseId?: unknown;
 }) {
   if (!UUID_RE.test(input.disputeId)) throw new Error("DELIVERY_DISPUTE_ID_INVALID");
   const status = String(input.status ?? "").toUpperCase();
@@ -403,8 +445,12 @@ export async function transitionDeliveryDispute(input: {
   try {
     await beginTenantTx(client, input.tenantId, { editorId: input.actorUserId });
     const current = await client.query<{ status: string }>(
-      `SELECT status FROM bms_delivery_disputes WHERE tenant_id=$1 AND id=$2 FOR UPDATE`,
-      [input.tenantId, input.disputeId],
+      `SELECT d.status FROM bms_delivery_disputes d
+        WHERE d.tenant_id=$1 AND d.id=$2
+          AND ($3::uuid[] IS NULL OR EXISTS (SELECT 1 FROM bms_delivery_orders o
+                WHERE o.tenant_id=d.tenant_id AND o.id=d.delivery_order_id AND o.location_id = ANY($3::uuid[])))
+        FOR UPDATE OF d`,
+      [input.tenantId, input.disputeId, input.allowedLocationIds],
     );
     if (!current.rowCount) throw new Error("DELIVERY_DISPUTE_NOT_FOUND");
     if (!allowed[current.rows[0].status]?.includes(status)) throw new Error("DELIVERY_DISPUTE_TRANSITION_INVALID");

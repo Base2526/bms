@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { authorizeAdminRoute } from "@/lib/bms/adminRouteAuth";
+import { allowedLocationIdsForUser } from "@/lib/bms/locations";
 import { readDeliveryDisputeEvidence } from "@/lib/bms/deliveryDisputeEvidence";
 import { withRouteErrorLog } from "@/lib/log/routeError";
 
@@ -10,7 +11,8 @@ async function handleGET(_req: Request, { params }: { params: Promise<{ id: stri
   const auth = await authorizeAdminRoute("delivery.settlement.view");
   if (!auth.ok) return NextResponse.json({ error: "UNAUTHORIZED" }, { status: auth.status });
   try {
-    const bytes = await readDeliveryDisputeEvidence(auth.tenantId, Number((await params).id));
+    const bytes = await readDeliveryDisputeEvidence(auth.tenantId, Number((await params).id),
+      await allowedLocationIdsForUser(auth.tenantId, String(auth.adminId)));
     return new NextResponse(new Uint8Array(bytes), {
       headers: {
         "Content-Type": "image/webp",

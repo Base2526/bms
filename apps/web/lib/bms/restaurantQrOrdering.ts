@@ -512,6 +512,12 @@ export async function submitRestaurantQrOrder(input: {
   const client = await getClient();
   try {
     await beginTenantTx(client, session.tenantId);
+    // Check before session: moving, merging and closing a table lock the check and then revoke its
+    // sessions. Taking both in one statement locked the session first and deadlocked with them.
+    await client.query(
+      "SELECT 1 FROM bms_restaurant_checks WHERE tenant_id = $1 AND id = $2 FOR UPDATE",
+      [session.tenantId, session.checkId]
+    );
     const valid = await client.query(
       `SELECT 1
          FROM bms_restaurant_qr_sessions s

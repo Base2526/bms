@@ -35,6 +35,9 @@ Attribution is limited to 30 days and stale open cases become `EXPIRED`.
   chat holds the consent, never to another account linked to the same customer.
 - **Opt-out after a merge.** An opt-out link sent before staff merged two customers applies to the
   customer record that was kept. Consent and campaign rows move with the merge.
+- **Cancelling a draft (`10.184`).** A draft that nobody approved can be cancelled after a confirmation (`retention.manage`). Its
+  customers can join another campaign in the same month; the draft and its recipient rows stay as evidence with an audit entry. An
+  approved campaign cannot be cancelled this way, only paused.
 - **Contact evidence.** When the provider accepts a message, the case becomes `CONTACTED` with
   `contacted_at`. Earlier code never set it, so treatment conversions were not counted.
 - **Linked coupon issuance** (opt-in per campaign, `issue_linked_coupon`):

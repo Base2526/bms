@@ -2102,6 +2102,8 @@ export const bmsPosDeviceTypeDefs = /* GraphQL */ `
     deposit: BmsPosDeposit
     replayed: Boolean
     refundable: Float
+    "The cash part of refundable. Handing it back needs its own cash-out record in the current shift."
+    refundableCash: Float
     forfeited: Float
     expected: Float
     received: Float
@@ -2358,6 +2360,8 @@ export const bmsPosDeviceTypeDefs = /* GraphQL */ `
     note: String
     "ยืนยันโดยพนักงานเมื่อจำนวนคนเกินที่นั่งของโต๊ะ"
     allowOverCapacity: Boolean = false
+    "ยืนยันโดยพนักงานเมื่อโต๊ะมีการจอง (ปฏิเสธครั้งแรกด้วย reason BOARD_GAME_RESERVATION_CONFLICT)"
+    allowReservationConflict: Boolean = false
   }
 
   input BmsPosBoardGameWaitlistAddInput {
@@ -2399,6 +2403,8 @@ export const bmsPosDeviceTypeDefs = /* GraphQL */ `
     participants: [BmsPosBoardGameParticipantInput!]!
     note: String
     allowOverCapacity: Boolean = false
+    "ยืนยันโดยพนักงานเมื่อโต๊ะมีการจอง (ปฏิเสธครั้งแรกด้วย reason BOARD_GAME_RESERVATION_CONFLICT)"
+    allowReservationConflict: Boolean = false
   }
 
   input BmsPosBoardGameReservationAddInput {
@@ -2508,6 +2514,8 @@ export const bmsPosDeviceTypeDefs = /* GraphQL */ `
     loanIds: [ID!]
     identityHoldIds: [ID!]
     allowOverCapacity: Boolean = false
+    "ยืนยันโดยพนักงานเมื่อโต๊ะมีการจอง (ปฏิเสธครั้งแรกด้วย reason BOARD_GAME_RESERVATION_CONFLICT)"
+    allowReservationConflict: Boolean = false
   }
 
   """
@@ -2520,6 +2528,8 @@ export const bmsPosDeviceTypeDefs = /* GraphQL */ `
     sessionId: ID!
     targetTableId: ID!
     allowOverCapacity: Boolean = false
+    "ยืนยันโดยพนักงานเมื่อโต๊ะมีการจอง (ปฏิเสธครั้งแรกด้วย reason BOARD_GAME_RESERVATION_CONFLICT)"
+    allowReservationConflict: Boolean = false
   }
 
   """
@@ -5761,9 +5771,7 @@ export const bmsPosDeviceResolvers = {
       const permission =
         action === "close" ? "pos.deposit.cancel" : "pos.deposit.take";
       const actor = await requirePosCashier(device, input, permission);
-      const openShift = await getOpenPosShift(device.tenantId, device.id);
-      const shiftId =
-        openShift?.id ?? optionalUuidInput(input.shiftId, "กะไม่ถูกต้อง");
+      const shiftId = (await getOpenPosShift(device.tenantId, device.id))?.id;
       if (!shiftId) return { status: "SHIFT_NOT_OPEN" };
       const orderId = textInput(input.orderId);
       if (!isPosUuid(orderId)) {

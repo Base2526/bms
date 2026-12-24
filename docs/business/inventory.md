@@ -1699,6 +1699,11 @@ Demand and open PO quantities that have no verified branch allocation remain in 
 A PO confirmed from a branch's own purchase suggestion (`10.165`) is verified evidence: its open
 quantity counts as incoming to that branch, so the same shortage is not suggested twice.
 
+Demand is what customers **kept**: the returned share of each sold line is taken out before velocity, accuracy and purchase quantities
+are worked out, through the stock lines the sale really used (packs, sets and recipes). This includes goods returned as damaged: the
+customer did not keep them, and the loss is reported as wastage, not as demand. A transfer on its way (`IN_TRANSIT`) counts as incoming
+for the receiving branch until it is received, so the same shortage is not bought twice.
+
 The Dashboard and assistant expose deterministic reservation/lot reconciliation, stale transfer/PO,
 repeated count adjustment, wastage/loss and missing-policy signals. These are review signals, not a
 fraud verdict, and never adjust inventory. Transfer suggestions only use donor stock above that
@@ -1727,8 +1732,9 @@ uses a conservative remaining allocation `max(allocation - total received, 0)` p
 the residual outstanding quantity as unallocated. It never attributes the same remaining PO units to
 multiple branches. Tenant evidence reads set the tenant GUC and `bms_app` role, including forecast
 accuracy and branch policy reads. Unallocated lists are bounded and disclose truncation separately.
-The maintenance evaluator claims due items with `SKIP LOCKED`; a failed tenant makes the job fail so
-the same page can be retried, while completed snapshots remain idempotent.
+The maintenance evaluator claims due items with `SKIP LOCKED`; one failing
+shop is counted in `failed` and the run goes on to the next page (`nextTenant`). The job is recorded as failed only at the end, and
+completed snapshots remain idempotent.
 
 Migration `10.100` corrects branch deletion to clear only demand `location_id`, preserving tenant
 ownership and the demand evidence. Apply it after `10.99`.

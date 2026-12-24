@@ -234,13 +234,23 @@ export async function detectStaleChannels(tenantId?: string): Promise<{ tenantId
   );
 
   const stale = res.rows.map((r) => ({ tenantId: r.tenant_id, channel: r.channel }));
+  const failed: string[] = [];
   for (const { tenantId: tId, channel } of stale) {
-    await setChannelStatus(
-      tId,
-      channel,
-      "no_events",
-      `ไม่มีข้อความเข้ามาเกิน ${NO_EVENTS_THRESHOLD_DAYS} วัน — ตรวจสอบ webhook URL ฝั่ง console ของแพลตฟอร์ม`
-    );
+    try {
+      await setChannelStatus(
+        tId,
+        channel,
+        "no_events",
+        `ไม่มีข้อความเข้ามาเกิน ${NO_EVENTS_THRESHOLD_DAYS} วัน — ตรวจสอบ webhook URL ฝั่ง console ของแพลตฟอร์ม`
+      );
+    } catch (error) {
+      console.error("[BMS] channel health check failed:", tId, channel, error);
+      failed.push(`${tId}/${channel}`);
+    }
+  }
+  // Every shop was tried; the job history must still say that some were not updated.
+  if (failed.length) {
+    throw new Error(`channel health: ${failed.length} of ${stale.length} channels not updated (${failed.slice(0, 20).join(", ")})`);
   }
   return stale;
 }

@@ -5,7 +5,7 @@ import { getTenantId } from "@/lib/bms/tenant";
 import {
   approveRetentionCampaign, createRetentionCampaignDraft, dispatchRetentionCampaignBatch, dispatchRetentionCampaignRecipient,
   listRetentionCampaignRecipients, listRetentionCampaigns,
-  pauseRetentionCampaign, previewRetentionCampaignAudience, recordRetentionMarketingConsent,
+  cancelRetentionCampaignDraft, pauseRetentionCampaign, previewRetentionCampaignAudience, recordRetentionMarketingConsent,
   reconcileUncertainRetentionSends, retentionCampaignAttribution, retentionCampaignOutcome, revokeRetentionMarketingConsent,
 } from "@/lib/bms/retentionCampaigns";
 import { normalizeRetentionAudienceFilter } from "@/lib/bms/retentionAudienceFilter";
@@ -67,6 +67,10 @@ export const bmsRetentionCampaignResolvers = {
     async bmsApproveRetentionCampaign(_p: unknown, args: any, ctx: any) {
       await requirePermission(ctx, "retention.manage");
       return approveRetentionCampaign({ tenantId: getTenantId(ctx), actorId: actor(ctx), ...args });
+    },
+    async bmsCancelRetentionCampaignDraft(_p: unknown, args: any, ctx: any) {
+      await requirePermission(ctx, "retention.manage");
+      return cancelRetentionCampaignDraft({ tenantId: getTenantId(ctx), actorId: actor(ctx), ...args });
     },
     async bmsPauseRetentionCampaign(_p: unknown, args: any, ctx: any) {
       await requirePermission(ctx, "retention.manage");

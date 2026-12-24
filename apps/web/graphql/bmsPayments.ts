@@ -9,6 +9,7 @@
 // =============================================================
 
 import {
+  DEPOSIT_OPEN_MESSAGE,
   submitPayment,
   confirmPayment,
   rejectPayment,
@@ -83,6 +84,7 @@ export const bmsPaymentsResolvers = {
       const msg: Record<string, string> = {
         ORDER_NOT_FOUND: "ไม่พบออร์เดอร์",
         INVALID_ORDER_STATE: "รับชำระได้เฉพาะออร์เดอร์ PENDING",
+        DEPOSIT_OPEN: DEPOSIT_OPEN_MESSAGE,
         BAD_METHOD: "วิธีชำระเงินไม่ถูกต้อง",
       };
       return { status: res.status, paymentId: null, message: msg[res.status] ?? "ทำรายการไม่ได้" };
@@ -102,6 +104,7 @@ export const bmsPaymentsResolvers = {
         NOT_FOUND: "ไม่พบรายการชำระ",
         INVALID_STATE: "สถานะไม่อนุญาตให้ยืนยัน",
         INVALID_ORDER_STATE: "สถานะออร์เดอร์ขัดแย้งกับการยืนยันชำระ กรุณาตรวจออร์เดอร์ก่อน",
+        DEPOSIT_OPEN: DEPOSIT_OPEN_MESSAGE,
         INVALID_AMOUNT: "ยอดชำระไม่ตรงกับยอดที่ต้องเก็บ",
       };
       return { status: res.status, paymentId: args.id, message: msg[res.status] ?? "ยืนยันไม่ได้" };

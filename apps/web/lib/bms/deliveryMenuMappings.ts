@@ -16,7 +16,8 @@ function optionalText(value: unknown, max = 500) {
   return text ? text.slice(0, max) : null;
 }
 
-export async function listDeliveryMappings(tenantId: string, integrationId?: string | null) {
+/** `allowedLocationIds` is null for staff who work in every branch. */
+export async function listDeliveryMappings(tenantId: string, integrationId: string | null | undefined, allowedLocationIds: string[] | null) {
   const client = await getClient();
   try {
     await beginTenantTx(client, tenantId);
@@ -28,8 +29,9 @@ export async function listDeliveryMappings(tenantId: string, integrationId?: str
        JOIN bms_delivery_integrations i ON i.tenant_id = lm.tenant_id AND i.id = lm.integration_id
        JOIN bms_locations l ON l.tenant_id = lm.tenant_id AND l.id = lm.location_id
       WHERE lm.tenant_id = $1 AND ($2::uuid IS NULL OR lm.integration_id = $2)
+        AND ($3::uuid[] IS NULL OR lm.location_id = ANY($3::uuid[]))
       ORDER BY i.provider, l.name, lm.provider_store_id`,
-    [tenantId, integrationId || null],
+    [tenantId, integrationId || null, allowedLocationIds],
   );
     const menus = await client.query<any>(
     `SELECT mm.id, mm.integration_id, mm.location_mapping_id, mm.mapping_kind,
@@ -39,12 +41,15 @@ export async function listDeliveryMappings(tenantId: string, integrationId?: str
             mm.provider_catalog_version, mm.last_synced_at
        FROM bms_delivery_menu_mappings mm
       WHERE mm.tenant_id = $1 AND ($2::uuid IS NULL OR mm.integration_id = $2)
+        AND ($3::uuid[] IS NULL OR EXISTS (SELECT 1 FROM bms_delivery_location_mappings lm
+              WHERE lm.tenant_id = mm.tenant_id AND lm.id = mm.location_mapping_id AND lm.location_id = ANY($3::uuid[])))
       ORDER BY mm.location_mapping_id, mm.provider_name_snapshot, mm.provider_item_id`,
-    [tenantId, integrationId || null],
+    [tenantId, integrationId || null, allowedLocationIds],
   );
     const availableLocations = await client.query<any>(
-      `SELECT id,code,name FROM bms_locations WHERE tenant_id=$1 AND active ORDER BY name,code`,
-      [tenantId],
+      `SELECT id,code,name FROM bms_locations
+        WHERE tenant_id=$1 AND active AND ($2::uuid[] IS NULL OR id = ANY($2::uuid[])) ORDER BY name,code`,
+      [tenantId, allowedLocationIds],
     );
     const catalog = await client.query<any>(
       `SELECT p.sku,p.name,v.code AS size,COALESCE(v.display_name,v.code) AS variant_name,
@@ -71,7 +76,7 @@ export async function listDeliveryMappings(tenantId: string, integrationId?: str
 export async function upsertDeliveryLocationMapping(input: {
   tenantId: string; actorUserId: string; id?: string | null; integrationId: string;
   locationId: string; providerStoreId: unknown; providerStoreName?: unknown;
-  timezone?: unknown; active: boolean;
+  timezone?: unknown; active: boolean; allowedLocationIds: string[] | null;
 }) {
   if (![input.integrationId, input.locationId].every((id) => UUID_RE.test(id)) || (input.id && !UUID_RE.test(input.id))) {
     throw new Error("DELIVERY_MAPPING_ID_INVALID");
@@ -91,6 +96,16 @@ export async function upsertDeliveryLocationMapping(input: {
       [input.tenantId, input.integrationId, input.locationId],
     );
     if (!scope.rowCount) throw new Error("DELIVERY_MAPPING_SCOPE_INVALID");
+    if (input.allowedLocationIds) {
+      // Saving a store id again moves it to the chosen branch, so its present branch counts as well.
+      const current = await client.query<{ location_id: string }>(
+        `SELECT location_id FROM bms_delivery_location_mappings
+          WHERE tenant_id = $1 AND integration_id = $2 AND provider_store_id = $3 FOR UPDATE`,
+        [input.tenantId, input.integrationId, storeId],
+      );
+      if ([input.locationId, ...current.rows.map((row) => row.location_id)]
+        .some((id) => !input.allowedLocationIds!.includes(id))) throw new Error("DELIVERY_MAPPING_BRANCH_FORBIDDEN");
+    }
     const saved = await client.query<{ id: string }>(
       `INSERT INTO bms_delivery_location_mappings
          (id, tenant_id, integration_id, provider_store_id, provider_store_name, location_id, active, timezone)
@@ -120,7 +135,7 @@ export async function upsertDeliveryMenuMapping(input: {
   locationMappingId: string; mappingKind: unknown; providerItemId: unknown;
   providerVariantId?: unknown; providerModifierId?: unknown; providerName: unknown;
   providerPrice?: unknown; productSku?: unknown; size?: unknown; modifierCode?: unknown;
-  mappingStatus: unknown; providerCatalogVersion?: unknown;
+  mappingStatus: unknown; providerCatalogVersion?: unknown; allowedLocationIds: string[] | null;
 }) {
   if (![input.integrationId, input.locationMappingId].every((id) => UUID_RE.test(id)) || (input.id && !UUID_RE.test(input.id))) {
     throw new Error("DELIVERY_MAPPING_ID_INVALID");
@@ -144,12 +159,15 @@ export async function upsertDeliveryMenuMapping(input: {
   const client = await getClient();
   try {
     await beginTenantTx(client, input.tenantId, { editorId: input.actorUserId });
-    const scope = await client.query(
-      `SELECT 1 FROM bms_delivery_location_mappings
+    const scope = await client.query<{ location_id: string }>(
+      `SELECT location_id FROM bms_delivery_location_mappings
         WHERE tenant_id = $1 AND id = $2 AND integration_id = $3 FOR SHARE`,
       [input.tenantId, input.locationMappingId, input.integrationId],
     );
     if (!scope.rowCount) throw new Error("DELIVERY_MAPPING_SCOPE_INVALID");
+    if (input.allowedLocationIds && !input.allowedLocationIds.includes(scope.rows[0].location_id)) {
+      throw new Error("DELIVERY_MAPPING_BRANCH_FORBIDDEN");
+    }
     if (mappingStatus === "VERIFIED") {
       const target = await client.query(
         `SELECT 1

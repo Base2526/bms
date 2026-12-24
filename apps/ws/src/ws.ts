@@ -174,6 +174,12 @@ const disposer = useServer(
           maximumPerTenant: MAX_PER_TENANT,
         });
         if (!(await acquireRealtimeConnectionLease(limits, IDLE_TIMEOUT_MS * 2))) throw new Error("CONNECTION_LIMIT_EXCEEDED");
+        // The client can leave while Redis answers. onClose has run by then and will not run again,
+        // and the user's other sockets would keep renewing this place for good.
+        if (socket.readyState !== WebSocket.OPEN) {
+          await releaseRealtimeConnectionLease(limits.map((item) => item.key));
+          throw new Error("SOCKET_CLOSED");
+        }
         const expiryTimer = setTimeout(
           () => socket.close(4403, "ticket expired"),
           Math.max(1, claims.expiresAt * 1000 - Date.now()),
@@ -199,7 +205,7 @@ const disposer = useServer(
         const isAuth = typeof (error as { code?: unknown })?.code === "string"
           || reason === "TICKET_REQUIRED" || reason === "INVALID_CONNECTION_PARAMS"
           || reason === "SESSION_REVOKED" || reason === "CONNECTION_LIMIT_EXCEEDED"
-          || reason === "SERVER_DRAINING";
+          || reason === "SERVER_DRAINING" || reason === "SOCKET_CLOSED";
         if (isAuth) metrics.authFailures += 1;
         else metrics.dependencyFailures += 1;
         securityLog("connection.rejected", { reason, kind: isAuth ? "auth" : "dependency" });
@@ -273,7 +279,8 @@ const disposer = useServer(
     onError: () => {
       metrics.deliveryErrors += 1;
     },
-    onDisconnect: async (ctx) => {
+    // Not onDisconnect: graphql-ws calls that one only after the connection was acknowledged.
+    onClose: async (ctx) => {
       const socket = ctx.extra.socket as WebSocket;
       const state = states.get(socket);
       if (!state) return;

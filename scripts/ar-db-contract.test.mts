@@ -552,8 +552,14 @@ test("ตัดหนี้สูญ: ใบยังอยู่ในระบ
   assert.ok(open.length > 0, "เทสนี้ต้องมีใบค้างเหลืออยู่");
   const target = open[0];
 
+  const foreign = await writeOffArInvoice({
+    tenantId, invoiceId: target.id, reason: "สาขาอื่น", actorUserId: cashierId, allowedLocationIds: ["00000000-0000-4000-8000-000000000000"],
+  });
+  assert.equal(foreign.status, "INVALID", "คนที่ดูแลสาขาอื่นตัดหนี้ของสาขานี้ไม่ได้");
+  assert.equal((await getArAccountByCustomer(tenantId, customerId))!.balance, account!.balance);
+
   const res = await writeOffArInvoice({
-    tenantId, invoiceId: target.id, reason: "ลูกค้าปิดกิจการ", actorUserId: cashierId,
+    tenantId, invoiceId: target.id, reason: "ลูกค้าปิดกิจการ", actorUserId: cashierId, allowedLocationIds: null,
   });
   assert.equal(res.status, "WRITTEN_OFF", JSON.stringify(res));
   if (res.status !== "WRITTEN_OFF") return;
@@ -570,7 +576,7 @@ test("ตัดหนี้สูญ: ใบยังอยู่ในระบ
   assert.equal(writeOff!.note, "ลูกค้าปิดกิจการ");
 
   const again = await writeOffArInvoice({
-    tenantId, invoiceId: target.id, reason: "กดซ้ำ", actorUserId: cashierId,
+    tenantId, invoiceId: target.id, reason: "กดซ้ำ", actorUserId: cashierId, allowedLocationIds: null,
   });
   assert.equal(again.status, "INVALID");
 });
@@ -580,7 +586,7 @@ test("ตัดหนี้สูญต้องมีเหตุผลเส�
   const open = await listArInvoices(tenantId, { accountId: account!.id, openOnly: true });
   if (open.length === 0) return;
   const res = await writeOffArInvoice({
-    tenantId, invoiceId: open[0].id, reason: "   ", actorUserId: cashierId,
+    tenantId, invoiceId: open[0].id, reason: "   ", actorUserId: cashierId, allowedLocationIds: null,
   });
   assert.equal(res.status, "INVALID");
 });
