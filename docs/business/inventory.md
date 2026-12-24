@@ -1700,8 +1700,9 @@ A PO confirmed from a branch's own purchase suggestion (`10.165`) is verified ev
 quantity counts as incoming to that branch, so the same shortage is not suggested twice.
 
 Demand is what customers **kept**: the returned share of each sold line is taken out before velocity, accuracy and purchase quantities
-are worked out, through the stock lines the sale really used (packs, sets and recipes). This includes goods returned as damaged: the
-customer did not keep them, and the loss is reported as wastage, not as demand. A transfer on its way (`IN_TRANSIT`) counts as incoming
+are worked out, through the stock lines the sale really used (packs, sets and recipes). Goods returned with the
+reason `DAMAGED` are the exception: the customer wanted them and the shop must buy again, so they still count as demand, also when the
+whole bill came back. Every other reason lowers demand. A transfer on its way (`IN_TRANSIT`) counts as incoming
 for the receiving branch until it is received, so the same shortage is not bought twice.
 
 The Dashboard and assistant expose deterministic reservation/lot reconciliation, stale transfer/PO,

@@ -177,8 +177,12 @@ that no longer has a live platform is still resumed on time (`LOCAL_ONLY`).
 ### Staff limited to a branch
 
 Operations, mappings, settlements, adjustments, disputes and their evidence follow the branches assigned to the user. A statement
-that contains another branch, or a line not matched to an order, is hidden from them, and only staff without a branch limit can import
-statements. A refused request answers 403. Integration credentials belong to the whole shop and are not split by branch.
+shared with another branch, or with a line not matched to an order, is shown as "your branches only" (`partial`): its amounts are
+the sum of their own lines, and the statement's status, discount and commission are left out because they belong to all branches. A
+statement without a line of theirs stays hidden, and only staff without a branch limit can import statements.
+
+Integration credentials belong to the whole shop and are not split by branch. Staff limited to branches can see the masked status but
+cannot save or test a connection (403). The same rule covers chat channel settings.
 
 ## Finance and tax gate
 
