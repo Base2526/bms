@@ -1,0 +1,137 @@
+#!/usr/bin/env bash
+# Deploy develop to the cloud server with one command. Windows: deploy/cloud/deploy.ps1
+#
+#   deploy.sh                    check, build here, upload, back up, ask, switch, verify
+#   deploy.sh --check            read-only: compare this commit with the server and its database
+#   deploy.sh --migrations-done  confirm that the listed migrations were applied by hand
+#   deploy.sh --rollback         go back to the images that ran before the last switch
+#
+# The server has too little memory to build, so images are built here. Nothing on the live site
+# changes before the typed confirmation. Settings: .env.deploy (see deploy.env.example).
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+
+MODE=deploy; MIGRATIONS_DONE=no
+for arg in "$@"; do case "$arg" in
+  --check) MODE=check ;;
+  --rollback) MODE=rollback ;;
+  --migrations-done) MIGRATIONS_DONE=yes ;;
+  *) echo "ไม่รู้จักตัวเลือก $arg" >&2; exit 2 ;;
+esac; done
+
+say() { printf '\n== %s\n' "$*"; }
+stop() { printf '\nหยุด: %s\n' "$*" >&2; exit 1; }
+setting() { sed -n "s/^$1=//p" .env.deploy | tail -1 | tr -d '\r'; }
+compose() { docker compose --env-file .env.prod -f docker-compose.yml -f docker-compose.prod.yml "$@"; }
+confirm() { local answer; printf '\n%s\nพิมพ์ yes เพื่อทำต่อ: ' "$1"; read -r answer || answer=; [ "$answer" = yes ]; }
+
+[ -f .env.deploy ] || stop "ไม่มีไฟล์ .env.deploy คัดลอกจาก deploy/cloud/deploy.env.example แล้วใส่ค่า"
+[ -f .env.prod ] || stop "ไม่มีไฟล์ .env.prod"
+HOST=$(setting BMS_DEPLOY_HOST); DIR=$(setting BMS_DEPLOY_DIR)
+# Both values end up in a remote command line, so accept plain names only.
+[[ "$HOST" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || stop "BMS_DEPLOY_HOST ต้องเป็นรูปแบบ user@host"
+[[ "$DIR" =~ ^/[A-Za-z0-9._/-]+$ ]] || stop "BMS_DEPLOY_DIR ต้องเป็น path เต็มบนเซิร์ฟเวอร์"
+SSH_OPTIONS=(-o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=8)
+
+remote() { # action commit [archive-sha]
+  { [ "$1" != status ] || echo "READINESS_B64='$(base64 -w0 db/checks/schema-readiness.sql)'"
+    cat deploy/cloud/remote.sh; } | ssh "${SSH_OPTIONS[@]}" "$HOST" "bash -s -- $1 $DIR ${2:-none} ${3:-}"
+}
+
+if [ "$MODE" = rollback ]; then
+  confirm "ย้อน web และ ws กลับไปรุ่นก่อนหน้า (เว็บหลุดช่วงสั้น ๆ ฐานข้อมูลไม่ถูกย้อน)" || stop "ยกเลิกแล้ว ไม่มีอะไรเปลี่ยน"
+  remote rollback || stop "ย้อนกลับไม่สำเร็จ หรือ SSH หลุด ตรวจด้วย --check"
+  say "ย้อนกลับแล้ว ลอง login และ POS"; exit 0
+fi
+
+say "1/6 ตรวจโค้ดบนเครื่องนี้"
+[ "$(git branch --show-current)" = develop ] || stop "ต้องอยู่ที่ branch develop"
+[ -z "$(git status --porcelain)" ] || stop "มีไฟล์ที่ยังไม่ commit ตรวจด้วย git status"
+git fetch -q origin develop || stop "ดึงข้อมูลจาก git ไม่ได้"
+COMMIT=$(git rev-parse HEAD); SHORT=${COMMIT:0:9}
+[ "$COMMIT" = "$(git rev-parse origin/develop)" ] || stop "develop ในเครื่องไม่ตรงกับ origin/develop"
+echo "commit $SHORT: $(git log -1 --format=%s)"
+
+say "2/6 ตรวจเซิร์ฟเวอร์และ migration (อ่านอย่างเดียว)"
+STATUS=$(remote status "$COMMIT") || stop "ตรวจเซิร์ฟเวอร์ไม่ได้"
+value() { sed -n "s/^$1=//p" <<<"$STATUS" | tail -1; }
+grep -qx READINESS_DONE <<<"$STATUS" || stop "ผลตรวจ migration ไม่ครบ"
+RUNNING=$(value RUNNING_WEB)
+echo "กำลังรัน web ${RUNNING:0:9} · ws $(value RUNNING_WS | cut -c1-9) · ผล deploy ล่าสุด $(value LAST_RESULT)"
+echo "ดิสก์ว่าง: ที่เก็บไฟล์สำรอง $(value BACKUP_FREE_MB) MB · Docker $(value DOCKER_FREE_MB) MB"
+
+BLOCKED=
+block() { BLOCKED=yes; echo "✗ $*"; }
+[ "$(value BUILDING)" = no ] || block "มี build ค้างอยู่บนเซิร์ฟเวอร์"
+[ "$(value LAST_RESULT)" != running ] || block "การสลับรุ่นรอบก่อนยังทำงานอยู่"
+[ "$(value ARCH)" = x86_64 ] || block "เซิร์ฟเวอร์เป็น $(value ARCH) แต่ script นี้ build สำหรับ x86_64"
+[ "$(value BACKUP_FREE_MB)" -ge 2048 ] || block "พื้นที่สำหรับไฟล์สำรองเหลือน้อยกว่า 2 GB"
+[ "$(value DOCKER_FREE_MB)" -ge 6144 ] || block "พื้นที่ Docker เหลือน้อยกว่า 6 GB ลบ image rollback เก่าที่ไม่ใช้แล้ว"
+
+LOCAL_ARGS=$(compose config web 2>/dev/null | grep -E '^ {8}NEXT_PUBLIC_[A-Z0-9_]+:' | tr -d '\r') || stop "อ่าน .env.prod ไม่ได้"
+while IFS= read -r line; do
+  name=${line%%:*}; name=${name// /}
+  theirs=$(sed -n "s/^ARG $name //p" <<<"$STATUS")
+  [ -z "$theirs" ] || [ "$theirs" = "$(printf '%s' "$line" | sha256sum | cut -c1-16)" ] || block "$name ใน .env.prod ของเครื่องนี้ไม่ตรงกับเซิร์ฟเวอร์"
+done <<<"$LOCAL_ARGS"
+
+MISSING=$(sed -n 's/^MISSING //p' <<<"$STATUS")
+if [ -n "$MISSING" ]; then
+  block "ฐานข้อมูลขาด migration:"; sed 's#^#    db/migrations/#' <<<"$MISSING"
+fi
+# The readiness check leaves some files out on purpose, so also name every file new to the server.
+if git cat-file -e "$RUNNING^{commit}" 2>/dev/null; then
+  NEW=$(git diff --name-only --diff-filter=AM "$RUNNING" "$COMMIT" -- 'db/migrations/*.sql')
+else
+  NEW="(ไม่รู้ commit ที่รันอยู่ ตรวจไฟล์ใหม่ใน db/migrations เอง)"
+fi
+if [ -n "$NEW" ]; then
+  echo "migration ที่ใหม่กว่ารุ่นที่รันอยู่:"; sed 's/^/    /' <<<"$NEW"
+  [ "$MIGRATIONS_DONE" = yes ] || block "อ่านหัวไฟล์เหล่านี้และรันบนฐานก่อน แล้วเรียกใหม่พร้อม --migrations-done"
+fi
+
+if [ "$MODE" = check ]; then
+  [ -z "$BLOCKED" ] || stop "ยัง deploy ไม่ได้ แก้รายการ ✗ ก่อน"
+  [ "$RUNNING" != "$COMMIT" ] || { say "เซิร์ฟเวอร์ใช้ $SHORT อยู่แล้ว"; exit 0; }
+  say "พร้อม deploy $SHORT"; exit 0
+fi
+[ -z "$BLOCKED" ] || stop "ยังไม่ได้เปลี่ยนอะไรบนเซิร์ฟเวอร์"
+if [ "$RUNNING" = "$COMMIT" ] && [ "$(value RUNNING_WS)" = "$COMMIT" ]; then say "เซิร์ฟเวอร์ใช้ $SHORT อยู่แล้ว"; exit 0; fi
+
+ARCHIVE_SHA=loaded
+if [ "$(value HAS_IMAGES)" = yes ]; then
+  say "3/6 ข้าม build: เซิร์ฟเวอร์มี image $SHORT แล้ว"
+else
+  revision() { docker image inspect "$1" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' 2>/dev/null || true; }
+  say "3/6 build บนเครื่องนี้"
+  [ "$(docker info --format '{{.MemTotal}}')" -ge 7500000000 ] || stop "Docker ต้องมีแรมอย่างน้อย 7.5 GB"
+  for service in ws web; do # one at a time: the web build alone needs more than 5 GB
+    if [ "$(revision "myapp-$service:$SHORT")" = "$COMMIT" ]; then echo "$service มีอยู่แล้ว"; continue; fi
+    BMS_SOURCE_COMMIT=$COMMIT compose build "$service" || stop "build $service ไม่ผ่าน"
+    [ "$(revision "myapp-$service:latest")" = "$COMMIT" ] || stop "image $service ไม่ตรงกับ $SHORT"
+    docker tag "myapp-$service:latest" "myapp-$service:$SHORT"
+  done
+  say "4/6 ส่งไปเซิร์ฟเวอร์"
+  ARCHIVE=.test-output/deploy/bms-$SHORT.tar.gz; mkdir -p .test-output/deploy
+  # Only version tags go in the archive, so loading it cannot move the server's "latest".
+  docker save "myapp-web:$SHORT" "myapp-ws:$SHORT" | gzip -1 >"$ARCHIVE"
+  ARCHIVE_SHA=$(sha256sum "$ARCHIVE" | cut -c1-64)
+  scp "${SSH_OPTIONS[@]}" "$ARCHIVE" "$HOST:bms-$SHORT.tar.gz" || stop "ส่งไฟล์ไม่สำเร็จ เรียกคำสั่งเดิมซ้ำได้"
+fi
+
+say "5/6 สำรองฐานและเตรียมรุ่นใหม่ (เว็บยังเป็นรุ่นเดิม)"
+remote prepare "$COMMIT" "$ARCHIVE_SHA" || stop "เตรียมไม่สำเร็จ เว็บยังเป็นรุ่นเดิม"
+
+confirm "พร้อมสลับ production เป็น $SHORT เว็บและ POS จะหลุดช่วงสั้น ๆ ควรทำนอกช่วงขาย" \
+  || stop "ยังไม่สลับ เว็บยังเป็นรุ่นเดิม เรียกคำสั่งเดิมอีกครั้งเมื่อพร้อม"
+
+say "6/6 สลับรุ่นและตรวจผล (ถ้ารุ่นใหม่ไม่ตอบ จะย้อนกลับเอง)"
+remote switch "$COMMIT" || stop "สลับไม่สำเร็จ หรือ SSH หลุดระหว่างทาง ตรวจผลด้วย --check"
+SITE=$(sed -nE 's/^ {8}NEXT_PUBLIC_BASE_URL: *"?([^"]*)"?$/\1/p' <<<"$LOCAL_ARGS")
+if [ -n "$SITE" ]; then
+  curl -fsS -m 20 --retry 5 --retry-delay 3 --retry-all-errors -o /dev/null "$SITE/admin/login" \
+    || stop "รุ่นใหม่รันแล้ว แต่ $SITE เปิดจากภายนอกไม่ได้ ย้อนกลับด้วย --rollback"
+fi
+say "เสร็จแล้ว: production ใช้ $SHORT"
+echo "ลอง login และขายหนึ่งบิล ถ้ามีปัญหาย้อนกลับด้วย --rollback"
+[ -z "$NEW" ] || echo "อ่านหัวไฟล์ migration ข้างบน บางไฟล์ต้องรันซ้ำหลัง deploy"

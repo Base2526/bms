@@ -1747,3 +1747,7 @@ Each finding and its test: [full-system-recheck-2026-12-23-round2.md](architectu
 - **Board game:** a booked table needs a recorded confirmation, and cancelling a table frees its unused deposit.
 - **Campaigns (`10.184`):** a draft nobody approved can be cancelled.
 - **POS on a phone:** the help button no longer covers the Settings tab.
+
+**Cloud deploy script (2026-12-24, no migration).** Production runs `2d142e25d` with `10.184` and `10.185` applied. The server cannot
+build the web image (exit 137), so [cloud-deploy.md](architecture/cloud-deploy.md) builds on a developer machine, backs up, asks,
+switches and rolls back a release that does not answer. Rehearsed on a throwaway Ubuntu server; not yet used for a real deployment.
