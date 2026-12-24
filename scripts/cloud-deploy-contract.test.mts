@@ -40,6 +40,10 @@ test("a new release that does not answer is replaced by the previous images", ()
   assert.match(body("detached"), /setsid nohup bash deploy\/cloud\/remote\.sh/);
 });
 
+test("the local half refuses to run inside the server checkout", () => {
+  inOrder(local, '"$(pwd -P)" != "$(cd "$DIR" 2>/dev/null && pwd -P)"', "remote rollback", "remote status", "compose build");
+});
+
 test("nothing is sent before the checks pass, and the switch needs a typed yes", () => {
   inOrder(local, "remote status", "READINESS_DONE", "MISSING=", "--migrations-done", '[ -z "$BLOCKED" ] || stop', "compose build", "scp ", "remote prepare", "confirm ", "remote switch");
   assert.match(local, /\[ "\$answer" = yes \]/);
