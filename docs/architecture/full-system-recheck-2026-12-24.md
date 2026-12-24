@@ -90,6 +90,7 @@ out `-contract.test.mts`.
 | Sending receipts | Unfinished bills refused with a reason, uncatalogued lines listed: `receipt-delivery-db` | VERIFIED |
 | Board-game split and time changes | Bought time is billed and kept: `board-game-reservation-hold-db` | VERIFIED |
 | Found in the browser: on a phone the POS help button covered the Settings tab, and the campaign tables pushed the page sideways | Fixed: `pos-confirm-actions`, `campaign-report-actions` | VERIFIED |
+| Found by the final gate: a reply sent while the chat was still refreshing stayed invisible, because the older answer replaced the newer one | Refreshes run one after another: `inbox-draft` browser smoke, five runs in a row | VERIFIED |
 
 Read without a finding: receivable lists, quotations, payroll and buffet exports, return evidence, Kiosk devices, mention list, chat
 booking. **Not reviewed:** the middle of `eventWorker.ts`, deposits through offline replay and Retail Local end to end, the channel
@@ -116,3 +117,16 @@ part of `retentionCampaigns.ts` in depth. Mobile has no staff chat operations.
 - Returned goods always lower the forecast, even damaged ones. Agree?
 - The registers of a suspended shop still sell; only its Kiosks stop. Keep it?
 
+## Final checks
+
+Run on `fd072faea`, the last commit that changes code or tests. Only this record was added after it.
+
+| Check | Result |
+| --- | --- |
+| `npm run gate` | exit 0 · pure 4,564 tests: 4,554 passed, 0 failed, 10 skipped · production build · 100 of 100 browser smokes |
+| `npm run test:db:suite` | exit 0 · 175 files, 1,566 passed, 0 failed, 3 skipped; `freemium-restored` is left out |
+| Mobile · Desktop · Kiosk Desktop | exit 0 each · 575, 209 and 41 passed; run on `785203353`, after which only the web Inbox page and its smoke changed |
+| Changed pages in a browser | Inbox, POS shift, POS receipt address, board-game tables, campaigns and the report schedule at 1280 and 390 px in Thai and English. Order, delivery and tax pages were checked by their existing smokes only |
+| Migration numbers, `schema.graphql`, readiness file, `git diff --check`, secret scan of the branch | no duplicate, no difference, clean |
+
+The first gate run, on `785203353`, failed on `inbox-draft` (99 of 100). That was the chat bug in section 6, not a fault in the check.

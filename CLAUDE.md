@@ -141,11 +141,12 @@ release identity diagnostic before applying it. `10.140` irreversibly nulls lega
 `bms_support_events.message` and non-coded context. `10.157`, `10.158` and `10.160` are read by
 POS sale, loyalty adjustment and order paths (declared in schema-readiness), so apply them before
 deploying current `develop`. `10.159` makes recognised Inbox/slip files private; never revert it to
-public. `10.163` (store credit issue) is also declared in schema-readiness, as are `10.165`–`10.181`, `10.183` and `10.184`; run `10.183` once more right after the web deploy;
+public. `10.163` (store credit issue) is also declared in schema-readiness, as are `10.165`–`10.181`, `10.183`
+and `10.184`; run `10.183` once more right after the web deploy;
 migrations left out on purpose carry a reason in `READINESS_EXEMPTIONS` (`scripts/schemaReadiness.mts`). The last
-recorded full local run is 2026-12-24 on the follow-up branch: 522 pure files, 165 DB contract files on a throwaway
+recorded full local run is 2026-12-24 on the follow-up branch: 526 pure files, 175 DB contract files on a throwaway
 database with synthetic shops, the production build and the PR browser smokes
-([round 2 ledger](docs/architecture/full-system-recheck-2026-12-23-round2.md#final-checks)). CI (`gate.yml`) now runs the gate and, in a separate `database` job,
+([third-pass ledger](docs/architecture/full-system-recheck-2026-12-24.md#final-checks)). CI (`gate.yml`) now runs the gate and, in a separate `database` job,
 every DB contract except `freemium-restored` on each PR. Neither establishes production deployment or
 that a migration works on real shop data.
 
