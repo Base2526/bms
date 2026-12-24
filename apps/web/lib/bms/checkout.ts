@@ -465,6 +465,9 @@ export async function submitCheckoutPaymentByToken(
     note: "แจ้งชำระผ่าน public checkout",
     actor: "customer:checkout",
   });
+  if (result.status === "DEPOSIT_OPEN") {
+    return { ok: false, reason: "ร้านรับมัดจำของออร์เดอร์นี้ไว้แล้ว กรุณาติดต่อร้านเพื่อชำระส่วนที่เหลือ" };
+  }
   if (
     result.status === "ORDER_NOT_FOUND" ||
     result.status === "BAD_METHOD" ||

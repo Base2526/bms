@@ -1937,7 +1937,8 @@ export default function PosPage() {
   const [boardGameCheckoutId, setBoardGameCheckoutId] = useState("");
   const [boardGameCheckout, setBoardGameCheckout] = useState<BoardGameCheckout | null>(null);
   const [boardGameCheckoutLoading, setBoardGameCheckoutLoading] = useState(false);
-  const [receiptTo, setReceiptTo] = useState("");
+  // The address belongs to the bill it was typed for, never to the next receipt that opens.
+  const [receiptToDraft, setReceiptToDraft] = useState({ orderId: "", to: "" });
   const [sendingReceipt, setSendingReceipt] = useState(false);
   // ---- คืนไม่มีใบเสร็จ (8.2) ----
   const [blindOpen, setBlindOpen] = useState(false);
@@ -4204,6 +4205,9 @@ export default function PosPage() {
         text: action === "settle" ? posText("รับยอดคงเหลือและปิดการขายแล้ว")
           : action === "close" ? posText("ปิดมัดจำเป็น {v0} แล้ว", { v0: depositOutcome === "FORFEITED" ? posText("ยึดมัดจำ") : posText("คืนมัดจำ") })
           : action === "take" ? posText("รับมัดจำแล้ว") : posText("รับเงินมัดจำเพิ่มแล้ว"),
+        ...(action === "close" && Number(data.refundableCash) > 0
+          ? { text: posText("ปิดมัดจำแล้ว · ถ้าคืนเงินสด {v0} บาทจากลิ้นชัก ให้บันทึกเงินออกยอดนี้ในกะปัจจุบันด้วย", { v0: Number(data.refundableCash).toFixed(2) }) }
+          : {}),
       });
       setDepositAmount("");
       setDepositReason("");
@@ -4272,7 +4276,7 @@ export default function PosPage() {
         headers: { ...authHeaders, "content-type": "application/json" },
         body: JSON.stringify({
           orderId, channel, cashierUserId: cashierId, pin,
-          to: receiptTo.trim() || null,
+          to: channel === "email" && receiptToDraft.orderId === orderId ? receiptToDraft.to.trim() || null : null,
         }),
       });
       const data = await res.json();
@@ -4280,7 +4284,7 @@ export default function PosPage() {
         setNotice({ type: "error", text: data.reason ?? data.error ?? posText("ส่งไม่สำเร็จ") });
         return;
       }
-      setReceiptTo("");
+      setReceiptToDraft({ orderId: "", to: "" });
       setNotice({ type: "ok", text: posText("ส่งใบเสร็จไปที่ {v0} แล้ว", { v0: data.to }) });
     } catch (e: any) {
       setNotice({ type: "error", text: String(e?.message ?? e) });
@@ -8672,7 +8676,7 @@ export default function PosPage() {
                         onClick={() => void doDepositAction("close")}>{posText("ปิดมัดจำ")}</button>
               </div>
               <div className="pos-block-hint">
-                {posText("การปิดจะคืนสินค้าที่จองไว้ทันที ส่วนการจ่ายเงินคืนลูกค้าให้ทำผ่าน refund ตามวิธีเดิม") + " "}</div>
+                {posText("การปิดจะคืนสินค้าที่จองไว้ทันที ส่วนการจ่ายเงินคืนลูกค้าให้ทำผ่าน refund ตามวิธีเดิม · ถ้าคืนเป็นเงินสดจากลิ้นชัก ต้องบันทึกเงินออกในกะปัจจุบันด้วย เพราะระบบไม่หักให้เอง") + " "}</div>
             </div>
             </section>
           </div>
@@ -11581,8 +11585,8 @@ export default function PosPage() {
             {receipt?.orderId && (!receipt.receiptType || receipt.receiptType === "sale") && (
               <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                 <input
-                  value={receiptTo}
-                  onChange={(e) => setReceiptTo(e.target.value)}
+                  value={receiptToDraft.orderId === receipt.orderId ? receiptToDraft.to : ""}
+                  onChange={(e) => setReceiptToDraft({ orderId: receipt.orderId!, to: e.target.value })}
                   placeholder={posText("อีเมลลูกค้า (เว้นว่าง = ใช้ของในระบบ)")}
                   style={{ flex: "1 1 220px", minWidth: 180, padding: "10px 12px", fontSize: 13 }}
                 />

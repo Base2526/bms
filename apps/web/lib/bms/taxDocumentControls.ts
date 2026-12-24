@@ -17,6 +17,11 @@ export class TaxControlError extends Error {
 }
 const fail = (message: string): never => { throw new TaxControlError(message, 409); };
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+/** The same report in one spelling: a jsonb column gives its keys back in another order. */
+const canonicalJson = (value: unknown) => JSON.stringify(JSON.parse(JSON.stringify(value)), (_key, item) =>
+  item && typeof item === "object" && !Array.isArray(item)
+    ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => (a < b ? -1 : 1)))
+    : item);
 const uuid = (v: unknown) => typeof v === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 function text(value: unknown, max = 1000) {
   if (typeof value !== "string" || !value.trim() || value.length > max || /[\u0000-\u001f]/.test(value))
@@ -100,7 +105,8 @@ export async function readTaxControlArchive(ctx: any, id: string, period: boolea
       const input = { from: `${snapshot.month}-01`, to: `${snapshot.month}-01`, locationId, allowedLocationIds: locations };
       const report = await getSalesTaxReport(tenant, input, client);
       const purchaseReport = await getInputVatReport(tenant, input, client);
-      drifted = digest({ report, purchaseReport }) !== digest({ report: snapshot.report, purchaseReport: snapshot.purchaseReport });
+      drifted = canonicalJson({ report, purchaseReport })
+        !== canonicalJson({ report: snapshot.report, purchaseReport: snapshot.purchaseReport });
     }
     await client.query("COMMIT");
     return period ? { ...snapshot, drifted } : snapshot;
