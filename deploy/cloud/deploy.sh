@@ -25,12 +25,14 @@ setting() { sed -n "s/^$1=//p" .env.deploy | tail -1 | tr -d '\r'; }
 compose() { docker compose --env-file .env.prod -f docker-compose.yml -f docker-compose.prod.yml "$@"; }
 confirm() { local answer; printf '\n%s\nพิมพ์ yes เพื่อทำต่อ: ' "$1"; read -r answer || answer=; [ "$answer" = yes ]; }
 
-[ -f .env.deploy ] || stop "ไม่มีไฟล์ .env.deploy คัดลอกจาก deploy/cloud/deploy.env.example แล้วใส่ค่า"
+[ -f .env.deploy ] || stop "ไม่มีไฟล์ .env.deploy (รันจากเครื่องนักพัฒนา ไม่ใช่บนเซิร์ฟเวอร์) คัดลอกจาก deploy/cloud/deploy.env.example แล้วใส่ค่า"
 [ -f .env.prod ] || stop "ไม่มีไฟล์ .env.prod"
 HOST=$(setting BMS_DEPLOY_HOST); DIR=$(setting BMS_DEPLOY_DIR)
 # Both values end up in a remote command line, so accept plain names only.
 [[ "$HOST" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || stop "BMS_DEPLOY_HOST ต้องเป็นรูปแบบ user@host"
 [[ "$DIR" =~ ^/[A-Za-z0-9._/-]+$ ]] || stop "BMS_DEPLOY_DIR ต้องเป็น path เต็มบนเซิร์ฟเวอร์"
+# On the server it would connect to itself and build there, so refuse before any SSH.
+[ "$(pwd -P)" != "$(cd "$DIR" 2>/dev/null && pwd -P)" ] || stop "นี่คือเซิร์ฟเวอร์ ให้รันจากเครื่อง PC ของคุณ: powershell -ExecutionPolicy Bypass -File deploy/cloud/deploy.ps1"
 SSH_OPTIONS=(-o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=8)
 
 remote() { # action commit [archive-sha]
