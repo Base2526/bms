@@ -30,15 +30,15 @@ after(async () => {
   await removeBoardGameShop(shop.tenantId);
 });
 
-async function sell(location: string, sku: string, qty: number, daysAgo: number, returned = 0, packQty = qty) {
+async function sell(location: string, sku: string, qty: number, daysAgo: number, returned = 0, packQty = qty, note = "[CUSTOMER_CHANGE] FAKE", status = "COMPLETED") {
   const order = (await query<{ id: string }>(`INSERT INTO bms_orders (tenant_id, location_id, channel, status, total_amount, paid_at, created_at)
-    VALUES ($1,$2,'pos','COMPLETED',0,now()-make_interval(days=>$3),now()-make_interval(days=>$3)) RETURNING id`,
-  [shop.tenantId, location, daysAgo])).rows[0].id;
+    VALUES ($1,$2,'pos',$4,0,now()-make_interval(days=>$3),now()-make_interval(days=>$3)) RETURNING id`,
+  [shop.tenantId, location, daysAgo, status])).rows[0].id;
   const item = (await query<{ id: string }>(`INSERT INTO bms_order_items (tenant_id, order_id, location_id, product_sku, size, qty, pack_qty, unit_price, receipt_unit_price, line_amount)
     VALUES ($1,$2,$3,$4,'M',$5,$6,10,10,10) RETURNING id`, [shop.tenantId, order, location, sku, qty, packQty])).rows[0].id;
   if (!returned) return;
-  const posReturn = (await query<{ id: string }>(`INSERT INTO bms_pos_returns (tenant_id, order_id, pos_device_id, returned_by)
-    VALUES ($1,$2,$3,$4) RETURNING id`, [shop.tenantId, order, shop.deviceId, shop.staffId])).rows[0].id;
+  const posReturn = (await query<{ id: string }>(`INSERT INTO bms_pos_returns (tenant_id, order_id, pos_device_id, returned_by, note)
+    VALUES ($1,$2,$3,$4,$5) RETURNING id`, [shop.tenantId, order, shop.deviceId, shop.staffId, note])).rows[0].id;
   await query(`INSERT INTO bms_pos_return_items (tenant_id, pos_return_id, order_item_id, qty) VALUES ($1,$2,$3,$4)`,
     [shop.tenantId, posReturn, item, returned]);
 }
@@ -53,6 +53,17 @@ test("returned singles, packs and sets leave the demand they were counted in", a
   const item = await branch(shop.locationId);
   assert.equal(item.soldInWindow, 1 + 6 + 6 + 5);
   assert.equal(item.soldPreviousWindow, 6);
+});
+
+test("goods that came back damaged were still wanted", async () => {
+  const before = (await branch(shop.locationId)).soldInWindow;
+  await sell(shop.locationId, SKU, 5, 1, 2, 5, "[DAMAGED] FAKE broken");
+  assert.equal((await branch(shop.locationId)).soldInWindow, before + 5, "part of a bill");
+  await sell(shop.locationId, SKU, 4, 1, 4, 4, "[DAMAGED] FAKE broken", "RETURNED");
+  assert.equal((await branch(shop.locationId)).soldInWindow, before + 9, "a whole bill");
+  await sell(shop.locationId, SKU, 6, 1, 6, 6, "[WRONG_ITEM] FAKE", "RETURNED");
+  await sell(shop.locationId, SKU, 6, 1, 0, 6, "", "RETURNED");
+  assert.equal((await branch(shop.locationId)).soldInWindow, before + 9, "any other full return is no demand");
 });
 
 test("goods in transit count once: on the way, then on the shelf", async () => {
@@ -80,8 +91,9 @@ test("forecast accuracy compares with what customers kept", async () => {
   const snapshot = await recordInventoryForecastSnapshot({ tenantId: shop.tenantId, windowDays: 30, coverageDays: 30, horizonDays: 7 });
   await query("UPDATE bms_inventory_forecast_runs SET generated_at=now()-interval '20 days' WHERE id=$1", [snapshot.runId]);
   await sell(shop.locationId, SKU, 10, 15, 9);
+  await sell(shop.locationId, SKU, 3, 15, 3, 3, "[DAMAGED] FAKE broken", "RETURNED");
   await evaluateDueInventoryForecasts(shop.tenantId);
   const actual = (await query<{ actual_qty: string }>(`SELECT actual_qty FROM bms_inventory_forecast_items
     WHERE run_id=$1 AND location_id=$2 AND product_sku=$3`, [snapshot.runId, shop.locationId, SKU])).rows[0];
-  assert.equal(Number(actual.actual_qty), 1);
+  assert.equal(Number(actual.actual_qty), 1 + 3);
 });

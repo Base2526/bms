@@ -6,6 +6,7 @@
 // permission: inbox.view (อ่าน) / inbox.reply (ตอบ) / inbox.manage (จัดการ)
 // =============================================================
 
+import { allowedBranches } from "./branchGuard";
 import {
   listConversations, getConversation, listMessages,
   assignConversation, setConversationStatus, setConversationTags, markRead,
@@ -88,7 +89,7 @@ export const bmsInboxResolvers = {
     async bmsConversationTimeline(_p: unknown, args: { id: string; limit?: number | null }, ctx: any) {
       await requirePermission(ctx, "inbox.view");
       await requireConversationAccess(ctx, args.id);
-      return getTimeline(getTenantId(ctx), args.id, args.limit ?? undefined, readScope(ctx));
+      return getTimeline(getTenantId(ctx), args.id, args.limit ?? undefined, readScope(ctx), await allowedBranches(ctx));
     },
 
     async bmsAssignableStaff(_p: unknown, _a: unknown, ctx: any) {

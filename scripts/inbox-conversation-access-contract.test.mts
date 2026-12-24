@@ -68,6 +68,7 @@ function graphqlHarness(allowed: boolean, role = "Sales") {
     },
   };
   const loaded = loadWithStubs("apps/web/graphql/bmsInbox.ts", {
+    "./branchGuard": { allowedBranches: async () => null },
     "@/lib/bms/inboxMedia": { safeInboxAttachmentUrl: (url: unknown) => typeof url === "string" ? url : null },
     "@/lib/bms/inbox": inbox,
     "@/lib/bms/permissions": { requirePermission: async () => {} },

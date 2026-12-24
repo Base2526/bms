@@ -1594,7 +1594,7 @@ list ทุกร้าน + สถิติ (users/products/orders/revenue). `b
 Permission: platform admin
 
 ## bmsSetTenantActive() / bmsSetTenantPlan()
-เปิด/ปิดร้าน (ระงับใช้งาน) · เปลี่ยน plan ให้ร้าน. audit ทุกครั้ง.
+เปิด/ปิดร้าน (ระงับใช้งาน) · เปลี่ยน plan ให้ร้าน. audit ทุกครั้ง. ร้านที่ถูกระงับ: Kiosk หยุดทันที, POS เปิดกะใหม่ไม่ได้ แต่กะที่เปิดอยู่ทำต่อจนปิดได้.
 Permission: platform admin
 
 ## bmsEnterTenant() / bmsExitTenant() — drill-down

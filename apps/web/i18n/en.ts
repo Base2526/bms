@@ -4289,6 +4289,7 @@ const en = {
     plan_update_error: "Plan change failed",
     activate_confirm_title: "Activate this shop?",
     suspend_confirm_title: "Suspend this shop?",
+    suspend_confirm_detail: "Kiosks stop taking orders at once and registers cannot open a new shift. A shift that is already open can still sell, refund and close until it is closed.",
     plan_confirm_title: "Change this shop's plan?",
     confirm_yes: "Confirm change",
     confirm_cancel: "Cancel",

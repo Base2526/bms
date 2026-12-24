@@ -1481,6 +1481,7 @@ mutation MobilePosDeposit($input: BmsPosDepositInput!) {
     replayed
     refundable
     refundableCash
+    cashOutRecorded
     forfeited
     expected
     received

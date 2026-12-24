@@ -36,9 +36,19 @@ function requireOrderBranch(locationId: string | null | undefined, allowed: stri
   if (allowed && !(locationId && allowed.includes(locationId))) throw new Error("DELIVERY_FINANCE_BRANCH_FORBIDDEN");
 }
 
+/** One row of the statement list, without the money of branches the reader may not see. */
+function branchShare(row: any) {
+  const { own_gross, own_fee, own_refund, own_adjustment, own_expected, own_actual, ...statement } = row;
+  return !statement.partial ? statement : {
+    ...statement, gross_amount: own_gross, fee_amount: own_fee, refund_amount: own_refund, adjustment_amount: own_adjustment,
+    expected_net_amount: own_expected, actual_net_amount: own_actual, discount_amount: null, commission_amount: null, status: null,
+  };
+}
+
 /**
- * A provider statement can cover several branches. Staff limited to branches see a statement only when every
- * line of it is an order of theirs, and only their own lines, adjustments and disputes.
+ * A provider statement can cover several branches. Staff limited to branches see the statements holding an
+ * order of theirs, and only their own lines, adjustments and disputes. When other lines exist too, the row is
+ * `partial`: its amounts are the sum of their own lines, and what describes the whole statement is null.
  */
 export async function listDeliveryFinance(tenantId: string, limit = 100, allowedLocationIds: string[] | null) {
   const client = await getClient();
@@ -47,17 +57,25 @@ export async function listDeliveryFinance(tenantId: string, limit = 100, allowed
     const bounded = Math.min(Math.max(Math.trunc(limit), 1), 200);
     const [settlements, lines, adjustments, disputes, integrations, availableLocations, orders] = await Promise.all([
       client.query<any>(
-        `SELECT s.*, i.environment
+        `SELECT s.*, i.environment, ($3::uuid[] IS NOT NULL AND own.lines < own.all_lines) AS partial,
+                own.gross AS own_gross, own.fee AS own_fee, own.refund AS own_refund,
+                own.adjustment AS own_adjustment, own.expected AS own_expected, own.actual AS own_actual
            FROM bms_delivery_settlements s
            JOIN bms_delivery_integrations i ON i.tenant_id=s.tenant_id AND i.id=s.integration_id
+           CROSS JOIN LATERAL (
+             SELECT count(*) AS all_lines, count(*) FILTER (WHERE x.mine) AS lines,
+                    SUM(x.gross_amount) FILTER (WHERE x.mine) AS gross, SUM(x.fee_amount) FILTER (WHERE x.mine) AS fee,
+                    SUM(x.refund_amount) FILTER (WHERE x.mine) AS refund,
+                    SUM(x.adjustment_amount) FILTER (WHERE x.mine) AS adjustment,
+                    SUM(x.expected) FILTER (WHERE x.mine) AS expected, SUM(x.actual_net_amount) FILTER (WHERE x.mine) AS actual
+               FROM (SELECT sl.*, (sl.safe_detail->>'expectedNet')::numeric AS expected,
+                            COALESCE(o.location_id = ANY($3::uuid[]), FALSE) AS mine
+                       FROM bms_delivery_settlement_lines sl
+                       LEFT JOIN bms_delivery_orders o ON o.tenant_id=sl.tenant_id AND o.id=sl.delivery_order_id
+                      WHERE sl.tenant_id=s.tenant_id AND sl.settlement_id=s.id) x
+           ) own
           WHERE s.tenant_id=$1
-            AND ($3::uuid[] IS NULL OR (
-              EXISTS (SELECT 1 FROM bms_delivery_settlement_lines x WHERE x.tenant_id=s.tenant_id AND x.settlement_id=s.id)
-              AND NOT EXISTS (
-                SELECT 1 FROM bms_delivery_settlement_lines x
-                  LEFT JOIN bms_delivery_orders o ON o.tenant_id=x.tenant_id AND o.id=x.delivery_order_id
-                 WHERE x.tenant_id=s.tenant_id AND x.settlement_id=s.id
-                   AND (o.location_id = ANY($3::uuid[])) IS NOT TRUE)))
+            AND ($3::uuid[] IS NULL OR own.lines > 0)
           ORDER BY s.period_end DESC, s.created_at DESC LIMIT $2`,
         [tenantId, bounded, allowedLocationIds],
       ),
@@ -117,7 +135,7 @@ export async function listDeliveryFinance(tenantId: string, limit = 100, allowed
     ) : { rows: [] };
     await client.query("COMMIT");
     return {
-      settlements: settlements.rows, lines: lines.rows, adjustments: adjustments.rows, disputes: disputes.rows,
+      settlements: settlements.rows.map(branchShare), lines: lines.rows, adjustments: adjustments.rows, disputes: disputes.rows,
       integrations: integrations.rows, availableLocations: availableLocations.rows, orders: orders.rows,
       evidence: evidence.rows,
     };

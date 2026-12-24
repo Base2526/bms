@@ -1752,3 +1752,11 @@ Each finding and its test: [full-system-recheck-2026-12-23-round2.md](architectu
 build the web image (exit 137), so [cloud-deploy.md](architecture/cloud-deploy.md) builds on a developer machine, backs up, asks,
 switches and rolls back a release that does not answer. Rehearsed on a throwaway Ubuntu server; first real
 deployment the same day (`4f2af9087`). After a good switch it also removes older release images, keeping the running and previous ones.
+
+**Six owner decisions (2026-12-24; branch `claude/owner-decisions-20261224`, no migration, not deployed).** Details:
+[recheck ledger](architecture/full-system-recheck-2026-12-24.md#decisions-for-the-owner).
+- Returning a deposit in cash records the cash out of the shift by itself; staff can say the money came from elsewhere.
+- Staff limited to branches see a customer's orders and spending of those branches only, and their share of a delivery statement.
+- They can no longer save or test delivery and chat connections, which every branch shares.
+- Goods returned as damaged still count as demand.
+- A suspended shop cannot open a new shift; an open one can finish. Retail Local is exempt.

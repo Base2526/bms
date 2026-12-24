@@ -5825,6 +5825,10 @@ type BmsPosDeposit {
 }
 
 type BmsPosDepositActionResult {
+  """
+  Cash this register paid out for the returned deposit. Already recorded; do not record it again.
+  """
+  cashOutRecorded: Float
   deposit: BmsPosDeposit
   docNo: String
   expected: Float
@@ -5834,9 +5838,7 @@ type BmsPosDepositActionResult {
   received: Float
   refundable: Float
 
-  """
-  The cash part of refundable. Handing it back needs its own cash-out record in the current shift.
-  """
+  """The cash part of refundable that no drawer has paid out."""
   refundableCash: Float
   replayed: Boolean
   saleLocationId: ID
@@ -5855,6 +5857,11 @@ type BmsPosDepositCandidateOrder {
 input BmsPosDepositInput {
   action: String!
   amount: Float
+
+  """
+  For action close with outcome CANCELLED: DRAWER (default) records the cash part as cash out of this shift, OTHER does not.
+  """
+  cashRefundFrom: String
   cashierUserId: ID!
   customerNote: String
   dueAt: String

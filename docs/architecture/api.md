@@ -451,7 +451,7 @@ used the old token is signed out.
 
 Mutating routes verify both layers — `/api/pos/park` is the single deliberate exception:
 
-- `POST /api/pos/shift` — open/close the device drawer; close is blocked by pending refund settlement.
+- `POST /api/pos/shift` — open/close the device drawer; close is blocked by pending refund settlement, and a suspended shop opens no new shift (409 `SHOP_SUSPENDED`).
 - `POST /api/pos/shifts` — PIN + `pos.shift.report`; recent shifts belonging to the authenticated device. The PIN stays in the JSON body, never the URL.
 - `POST /api/pos/shift-report/export` — PIN + `pos.shift.report`; device-scoped XLSX source ledger for one X/Z report. The PIN stays in the JSON body.
 - `POST /api/pos/sale` — server-resolved product/pack prices, multi-payment, idempotent atomic close.
@@ -904,7 +904,7 @@ inside the same transaction as the stock movement, with `actor` stored as a raw 
 | Route | Guard | Purpose |
 | --- | --- | --- |
 | `POST /api/bms/delivery/[provider]/webhook/[integrationId]` | provider verification + `rateLimit()`; the opaque integration id derives the tenant | Writes a sanitized durable inbox row only; no order is created in the request |
-| `GET`/`POST /api/bms/delivery/integrations` | `delivery.integration.view` / `.manage` | Tenant store authorization and integration state |
+| `GET`/`POST /api/bms/delivery/integrations` | `delivery.integration.view` / `.manage` | Tenant store authorization and integration state; `POST` answers 403 `SHOP_WIDE_SETTING` to a user limited to branches |
 | `GET`/`POST /api/bms/delivery/mappings` | `delivery.integration.view` / `delivery.mapping.manage` | Store, item, variant and modifier mappings (only `VERIFIED` ones create orders) |
 | `/api/bms/delivery/operations` | `delivery.integration.view` + per-action permission | Intake pause/resume, review, handoff |
 | `/api/bms/delivery/settlements` · `/analytics` | `delivery.settlement.view` (+ `.manage` for writes) | Statement import/reconciliation · provider analytics that keep sales date separate from payout |
@@ -975,9 +975,9 @@ Readiness reports Open Banking as `NOT_CONFIGURED`. The four permissions are see
 | --- | --- |
 | `bmsProducts.ts` | products (`bmsProducts` list plus lazy `bmsProductBySku` configuration detail), categories, stock adjustments and reorder points (`stock.adjust` plus branch access through `userCanAccessLocation`), bulk CSV/XLSX product/menu import (`bmsImportProducts`), catalog variants and sales surfaces, publish readiness (`bmsPublishProduct`), draft configuration cloning (`bmsDuplicateProduct`), shop-maintained customer facts on `BmsProduct` (`allergenCodes`, `allergenInformationProvided`, `dietaryTags`, `foodSafetyNote` from `10.43`; `medicineLabel` from `10.44`; written through the normal `product.edit` upsert, and an empty unreviewed declaration means unknown), and reservation drill-down (`bmsVariantReservations`, gated on `order.view` because the answer carries bill ids and customer contact) |
 | `bmsOrders.ts` | order lifecycle transitions, staff create/reorder, invoice projection, shipping-address eligibility |
-| `bmsCustomers.ts` | CRM: profile, addresses, tags, merge. `bmsCustomerOrderDetail(customerId, orderId)` (`customer.view`) returns one purchase's exact sale lines, totals and points. A merge is reviewed: `bmsCustomerMergePreview` (`customer.edit`) returns a ten-minute signed preview with server-counted impact, and `bmsMergeCustomers` requires its `review` input (preview token, reason, verification method, evidence reference, `confirmed`) — old callers without a review are refused. See [../business/crm.md](../business/crm.md) |
+| `bmsCustomers.ts` | CRM: profile, addresses, tags, merge. Orders, order counts and spending follow the caller's branches. `bmsCustomerOrderDetail(customerId, orderId)` (`customer.view`) returns one purchase's exact sale lines, totals and points. A merge is reviewed: `bmsCustomerMergePreview` (`customer.edit`) returns a ten-minute signed preview with server-counted impact, and `bmsMergeCustomers` requires its `review` input (preview token, reason, verification method, evidence reference, `confirmed`) — old callers without a review are refused. See [../business/crm.md](../business/crm.md) |
 | `bmsInbox.ts` | conversations, messages, notes, timeline, diagnostic Inbox message creation (`bmsCreateInboxDiagnosticMessage`). Outbound `status` includes `PENDING`/`PARTIAL`/`SENT`/`DELIVERED`/`READ`/`FAILED` (null = legacy row): LINE/Meta replies commit as `PENDING` before provider I/O; Meta delivery/read webhooks advance confirmed sends without promoting an uncertain or partial row. `bmsRetryMessage` (`inbox.reply`) atomically claims only a `FAILED` push message as `PENDING` before external I/O. Assignment, helper, status, tag, unread and note writes recheck Sales scope under a tenant transaction; mutation audit and note mentions commit with the write, with notifications after commit |
-| `bmsChannels.ts` | per-tenant channel credentials (settings page) + Channel Health status/test (`bmsChannelHealth`, `bmsChannelHealthCount`, `bmsTestChannel`) + realtime signal probe (`bmsEmitInboxDiagnosticEvent`) |
+| `bmsChannels.ts` | per-tenant channel credentials (settings page) + Channel Health status/test (`bmsChannelHealth`, `bmsChannelHealthCount`, `bmsTestChannel`) + realtime signal probe (`bmsEmitInboxDiagnosticEvent`); saving, testing and the Messenger profile are refused to a user limited to branches |
 | `bmsPurchase.ts` | supplier purchase orders; `bmsReceivePurchaseOrder(id, items, idempotencyKey)` (`purchase.receive`) — see § transition routes for the retry ledger and lot/expiry rules |
 | `bmsBankReconciliation.ts` | `10.110` bank accounts, statement imports/entries, match candidates/links, month periods — `bank_reconciliation.view`/`.import`/`.review`/`.close`, feature-flagged (see § Bank reconciliation) |
 | `bmsPayments.ts` | payment submission/confirmation/refund |

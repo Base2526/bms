@@ -466,6 +466,8 @@ export const bmsPosDeviceTypeDefs = /* GraphQL */ `
     lines: [BmsPosDepositSerialLineInput!]
     outcome: String
     reason: String
+    "For action close with outcome CANCELLED: DRAWER (default) records the cash part as cash out of this shift, OTHER does not."
+    cashRefundFrom: String
   }
 
   input BmsPosExpenseInput {
@@ -2102,8 +2104,10 @@ export const bmsPosDeviceTypeDefs = /* GraphQL */ `
     deposit: BmsPosDeposit
     replayed: Boolean
     refundable: Float
-    "The cash part of refundable. Handing it back needs its own cash-out record in the current shift."
+    "The cash part of refundable that no drawer has paid out."
     refundableCash: Float
+    "Cash this register paid out for the returned deposit. Already recorded; do not record it again."
+    cashOutRecorded: Float
     forfeited: Float
     expected: Float
     received: Float
@@ -5847,6 +5851,8 @@ export const bmsPosDeviceResolvers = {
           reason: typeof input.reason === "string" ? input.reason : "",
           actorUserId: actor.userId,
           locationId: device.locationId,
+          register: { deviceId: device.id, shiftId },
+          cashRefundFrom: input.cashRefundFrom === "OTHER" ? "OTHER" : "DRAWER",
         });
       }
       return badPosInput("action ไม่ถูกต้อง");

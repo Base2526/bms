@@ -30,28 +30,33 @@ import { listCustomerCouponWallet } from "./coupons";
 import { resolveActiveCustomerId } from "./customers";
 import { inboxReadScopeSql } from "./inbox";
 
+// Every read of orders below takes the branches of a branch-limited staff member; `null` = every branch.
+type Branches = string[] | null;
+
 const PAID_STATUSES = ["PAID", "PACKING", "SHIPPED", "COMPLETED"];
 const jIso = (d: any): string | null => (d instanceof Date ? d.toISOString() : d == null ? null : String(d));
 
 // ---------------------------------------------------------------
 // Section 1+2 — profile / contact / connected accounts
 // ---------------------------------------------------------------
-export async function getCustomerProfile(tenantId: string, customerId: string) {
+export async function getCustomerProfile(tenantId: string, customerId: string, branches: Branches = null) {
   const [cust, identities, addresses] = await Promise.all([
     query(
       `SELECT c.id, c.name, c.phone, c.email, c.note, c.tags, c.created_at,
               c.preferred_language, c.timezone,
               COALESCE(agg.order_count, 0) AS order_count,
-              COALESCE(agg.total_spent, 0) AS total_spent
+              COALESCE(agg.total_spent, 0) AS total_spent,
+              COALESCE(agg.shop_order_count, 0) AS shop_order_count
          FROM bms_customers c
          LEFT JOIN (
            SELECT customer_id,
-                  COUNT(*) FILTER (WHERE status = ANY($3)) AS order_count,
-                  SUM(total_amount) FILTER (WHERE status = ANY($3)) AS total_spent
+                  COUNT(*) FILTER (WHERE status = ANY($3)) AS shop_order_count,
+                  COUNT(*) FILTER (WHERE status = ANY($3) AND ($4::uuid[] IS NULL OR location_id = ANY($4::uuid[]))) AS order_count,
+                  SUM(total_amount) FILTER (WHERE status = ANY($3) AND ($4::uuid[] IS NULL OR location_id = ANY($4::uuid[]))) AS total_spent
              FROM bms_orders WHERE tenant_id = $1 GROUP BY customer_id
          ) agg ON agg.customer_id = c.id
         WHERE c.tenant_id = $1 AND c.id = $2 AND c.deleted_at IS NULL`,
-      [tenantId, customerId, PAID_STATUSES]
+      [tenantId, customerId, PAID_STATUSES, branches]
     ),
     query(
       `SELECT channel, external_ref FROM bms_customer_identities
@@ -81,9 +86,9 @@ export async function getCustomerProfile(tenantId: string, customerId: string) {
       timezone: row.timezone,
       orderCount: Number(row.order_count),
       totalSpent: Number(row.total_spent),
-      // "ลูกค้าใหม่/ลูกค้าประจำ" คำนวณสด ไม่เก็บเป็น tag (ดู migration 6.2)
-      isNewCustomer: Number(row.order_count) <= 1,
-      isReturningCustomer: Number(row.order_count) > 1,
+      // "ลูกค้าใหม่/ลูกค้าประจำ" คำนวณสด ไม่เก็บเป็น tag (ดู migration 6.2) · นับทั้งร้านเสมอ
+      isNewCustomer: Number(row.shop_order_count) <= 1,
+      isReturningCustomer: Number(row.shop_order_count) > 1,
     },
     identities: identities.rows.map((r: any) => ({ channel: r.channel, externalRef: r.external_ref })),
     addresses: addresses.rows.map((r: any) => ({
@@ -95,7 +100,7 @@ export async function getCustomerProfile(tenantId: string, customerId: string) {
 // ---------------------------------------------------------------
 // Section 3 — statistics
 // ---------------------------------------------------------------
-export async function getCustomerStatistics(tenantId: string, customerId: string) {
+export async function getCustomerStatistics(tenantId: string, customerId: string, branches: Branches = null) {
   const [agg, lastConv, resp, refunds] = await Promise.all([
     query(
       `SELECT
@@ -105,8 +110,9 @@ export async function getCustomerStatistics(tenantId: string, customerId: string
          COALESCE(SUM(total_amount) FILTER (WHERE status = ANY($3)), 0) AS lifetime_value,
          COUNT(*) FILTER (WHERE status = ANY($3))::int AS paid_order_count,
          MAX(created_at) AS last_order_date
-       FROM bms_orders WHERE tenant_id = $1 AND customer_id = $2`,
-      [tenantId, customerId, PAID_STATUSES]
+       FROM bms_orders WHERE tenant_id = $1 AND customer_id = $2
+        AND ($4::uuid[] IS NULL OR location_id = ANY($4::uuid[]))`,
+      [tenantId, customerId, PAID_STATUSES, branches]
     ),
     query(
       `SELECT MAX(last_message_at) AS last_conv FROM bms_conversations
@@ -129,8 +135,9 @@ export async function getCustomerStatistics(tenantId: string, customerId: string
     query(
       `SELECT COUNT(*)::int AS c FROM bms_payments p
          JOIN bms_orders o ON o.id = p.order_id
-        WHERE o.tenant_id = $1 AND o.customer_id = $2 AND p.status = 'REFUNDED'`,
-      [tenantId, customerId]
+        WHERE o.tenant_id = $1 AND o.customer_id = $2 AND p.status = 'REFUNDED'
+          AND ($3::uuid[] IS NULL OR o.location_id = ANY($3::uuid[]))`,
+      [tenantId, customerId, branches]
     ),
   ]);
 
@@ -155,12 +162,13 @@ export async function getCustomerStatistics(tenantId: string, customerId: string
 // ---------------------------------------------------------------
 // Section 4 — recent orders across every connected channel
 // ---------------------------------------------------------------
-export async function getRecentOrders(tenantId: string, customerId: string, limit = 10) {
+export async function getRecentOrders(tenantId: string, customerId: string, limit = 10, branches: Branches = null) {
   const orders = await query(
     `SELECT id, channel, customer_ref, status, total_amount, discount_amount, coupon_code, created_at, updated_at
        FROM bms_orders WHERE tenant_id = $1 AND customer_id = $2
+        AND ($4::uuid[] IS NULL OR location_id = ANY($4::uuid[]))
        ORDER BY created_at DESC LIMIT $3`,
-    [tenantId, customerId, Math.min(Math.max(limit, 1), 50)]
+    [tenantId, customerId, Math.min(Math.max(limit, 1), 50), branches]
   );
   const ids = orders.rows.map((o: any) => o.id);
   if (ids.length === 0) return [];
@@ -218,7 +226,7 @@ export async function getRecentOrders(tenantId: string, customerId: string, limi
 // ---------------------------------------------------------------
 // Section 5 — products purchased
 // ---------------------------------------------------------------
-export async function getCustomerProducts(tenantId: string, customerId: string, limit = 5) {
+export async function getCustomerProducts(tenantId: string, customerId: string, limit = 5, branches: Branches = null) {
   const res = await query(
     `SELECT oi.product_sku AS sku, p.name, p.category,
             SUM(oi.qty)::int AS qty,
@@ -229,8 +237,9 @@ export async function getCustomerProducts(tenantId: string, customerId: string, 
        JOIN bms_orders o ON o.id = oi.order_id
        JOIN bms_products p ON p.tenant_id = oi.tenant_id AND p.sku = oi.product_sku
       WHERE oi.tenant_id = $1 AND o.customer_id = $2 AND o.status = ANY($3)
+        AND ($4::uuid[] IS NULL OR o.location_id = ANY($4::uuid[]))
       GROUP BY oi.product_sku, p.name, p.category`,
-    [tenantId, customerId, PAID_STATUSES]
+    [tenantId, customerId, PAID_STATUSES, branches]
   );
 
   const rows = res.rows.map((r: any) => ({
@@ -261,14 +270,15 @@ export async function getCustomerProducts(tenantId: string, customerId: string, 
 // ไม่มีสถานะ DRAFT แยกในสคีมา (ดู docs/local-notes-archive.md) — ใช้ order PENDING
 // ล่าสุดที่ยังไม่มี payment ผูกอยู่แทน "ตะกร้า"
 // ---------------------------------------------------------------
-export async function getDraftOrder(tenantId: string, customerId: string) {
+export async function getDraftOrder(tenantId: string, customerId: string, branches: Branches = null) {
   const res = await query(
     `SELECT o.id, o.channel, o.total_amount, o.discount_amount, o.coupon_code, o.created_at
        FROM bms_orders o
       WHERE o.tenant_id = $1 AND o.customer_id = $2 AND o.status = 'PENDING'
         AND NOT EXISTS (SELECT 1 FROM bms_payments p WHERE p.order_id = o.id)
+        AND ($3::uuid[] IS NULL OR o.location_id = ANY($3::uuid[]))
       ORDER BY o.created_at DESC LIMIT 1`,
-    [tenantId, customerId]
+    [tenantId, customerId, branches]
   );
   const row = res.rows[0];
   if (!row) return null;
@@ -321,8 +331,9 @@ export async function getCustomerCoupons(tenantId: string, customerId: string) {
 export async function getCustomer360(
   tenantId: string,
   customerId: string,
-  opts?: { channel?: string | null; customerRef?: string | null; restrictedUserId?: string }
+  opts?: { channel?: string | null; customerRef?: string | null; restrictedUserId?: string; allowedLocationIds?: Branches }
 ) {
+  const branches = opts?.allowedLocationIds ?? null;
   const activeCustomerId = await resolveActiveCustomerId(tenantId, customerId, opts);
   if (!activeCustomerId) {
     return {
@@ -349,11 +360,11 @@ export async function getCustomer360(
   }
 
   const [profile, stats, recentOrders, products, draftOrder, notes, coupons] = await Promise.all([
-    getCustomerProfile(tenantId, activeCustomerId),
-    getCustomerStatistics(tenantId, activeCustomerId),
-    getRecentOrders(tenantId, activeCustomerId, 10),
-    getCustomerProducts(tenantId, activeCustomerId, 5),
-    getDraftOrder(tenantId, activeCustomerId),
+    getCustomerProfile(tenantId, activeCustomerId, branches),
+    getCustomerStatistics(tenantId, activeCustomerId, branches),
+    getRecentOrders(tenantId, activeCustomerId, 10, branches),
+    getCustomerProducts(tenantId, activeCustomerId, 5, branches),
+    getDraftOrder(tenantId, activeCustomerId, branches),
     getCustomerNotes(tenantId, activeCustomerId, opts?.restrictedUserId),
     getCustomerCoupons(tenantId, activeCustomerId),
   ]);
@@ -375,14 +386,17 @@ export async function getCustomer360(
 // Section 8 — timeline (lazy, expensive — every conversation + every
 // order/shipment/refund/note for this customer, merged chronologically)
 // ---------------------------------------------------------------
-export async function getCustomerTimeline(tenantId: string, customerId: string, restrictedUserId?: string) {
+export async function getCustomerTimeline(
+  tenantId: string, customerId: string, restrictedUserId?: string, branches: Branches = null
+) {
   const cust = await query(`SELECT created_at FROM bms_customers WHERE tenant_id = $1 AND id = $2`, [tenantId, customerId]);
   if (cust.rowCount === 0) return [];
 
   const orders = await query(
     `SELECT id, channel, status, total_amount, created_at FROM bms_orders
-      WHERE tenant_id = $1 AND customer_id = $2 ORDER BY created_at`,
-    [tenantId, customerId]
+      WHERE tenant_id = $1 AND customer_id = $2
+        AND ($3::uuid[] IS NULL OR location_id = ANY($3::uuid[])) ORDER BY created_at`,
+    [tenantId, customerId, branches]
   );
   const orderIds = orders.rows.map((o: any) => o.id);
 
@@ -418,7 +432,8 @@ export async function getCustomerTimeline(tenantId: string, customerId: string, 
     { type: "CUSTOMER_REGISTERED", at: jIso(cust.rows[0].created_at)!, text: "ลูกค้าลงทะเบียนในระบบ", ref: null },
   ];
 
-  const firstPaid = orders.rows.filter((o: any) => PAID_STATUSES.includes(o.status)).sort((a: any, b: any) => (a.created_at < b.created_at ? -1 : 1))[0];
+  // Staff of some branches cannot tell which purchase was the first, so the entry is left out for them.
+  const firstPaid = branches ? undefined : orders.rows.filter((o: any) => PAID_STATUSES.includes(o.status)).sort((a: any, b: any) => (a.created_at < b.created_at ? -1 : 1))[0];
   if (firstPaid) {
     entries.push({ type: "FIRST_PURCHASE", at: jIso(firstPaid.created_at)!, text: `ซื้อครั้งแรก · ออเดอร์ ${shortId(firstPaid.id)}`, ref: shortId(firstPaid.id) });
   }
@@ -517,11 +532,11 @@ async function claudeSummarize(
   };
 }
 
-async function buildCustomerFacts(tenantId: string, customerId: string): Promise<CustomerFacts | null> {
+async function buildCustomerFacts(tenantId: string, customerId: string, branches: Branches): Promise<CustomerFacts | null> {
   const [profile, stats, products] = await Promise.all([
-    getCustomerProfile(tenantId, customerId),
-    getCustomerStatistics(tenantId, customerId),
-    getCustomerProducts(tenantId, customerId, 1),
+    getCustomerProfile(tenantId, customerId, branches),
+    getCustomerStatistics(tenantId, customerId, branches),
+    getCustomerProducts(tenantId, customerId, 1, branches),
   ]);
   if (!profile.customer) return null;
 
@@ -546,9 +561,12 @@ async function buildCustomerFacts(tenantId: string, customerId: string): Promise
   };
 }
 
-export async function getCustomerInsights(tenantId: string, customerId: string) {
-  const facts = await buildCustomerFacts(tenantId, customerId);
+export async function getCustomerInsights(tenantId: string, customerId: string, branches: Branches = null) {
+  const facts = await buildCustomerFacts(tenantId, customerId, branches);
   if (!facts) return null;
+  // One summary is stored per customer and read by everybody. Numbers of some branches only are
+  // shown as plain text instead: no AI points spent, nothing stored.
+  if (branches) return { summary: templateSummary(facts), generatedAt: new Date().toISOString(), cached: false };
   const factsHash = hashFacts(facts);
 
   const cached = await query(

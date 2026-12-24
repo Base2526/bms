@@ -52,6 +52,7 @@ test("the mutation forwards the key and the message lists every safe file", asyn
       meta: { attachment: { url: "https://cdn.test/old.png", mimeType: "image/png" } } },
     { id: 3, direction: "IN", body: "x", sender: "customer", created_at: new Date(0), meta: null }];
   const { bmsInboxResolvers: resolvers } = loadWithStubs("apps/web/graphql/bmsInbox.ts", {
+    "./branchGuard": { allowedBranches: async () => null },
     "@/lib/bms/inbox": { sendStaffMessage: async (...args: any[]) => { sent.push(args); return { status: "REQUEST_MISMATCH" }; },
       getMessages: async () => rows, listMessages: async () => rows, channelSupportsPush: () => true, isImageMime: (mime: string) => /^image\//.test(mime) },
     "@/lib/bms/inboxMedia": { safeInboxAttachmentUrl: (url: unknown) => typeof url === "string" && !/^javascript:/.test(url) ? url : null },

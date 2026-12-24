@@ -484,7 +484,8 @@ export async function listCustomers(
   search = "",
   limit = 50,
   offset = 0,
-  enrolledLocationId?: string | null
+  enrolledLocationId?: string | null,
+  allowedLocationIds: string[] | null = null
 ) {
   const s = search.trim();
   const res = await query(
@@ -497,6 +498,7 @@ export async function listCustomers(
                 COUNT(*) FILTER (WHERE status = ANY($5)) AS order_count,
                 SUM(total_amount) FILTER (WHERE status = ANY($5)) AS total_spent
            FROM bms_orders WHERE tenant_id = $1 AND customer_id IS NOT NULL
+            AND ($7::uuid[] IS NULL OR location_id = ANY($7::uuid[]))
           GROUP BY customer_id
        ) agg ON agg.customer_id = c.id
       WHERE c.tenant_id = $1 AND c.deleted_at IS NULL
@@ -511,12 +513,13 @@ export async function listCustomers(
       Math.max(offset, 0),
       PAID_STATUSES,
       enrolledLocationId ?? null,
+      allowedLocationIds,
     ]
   );
   return res.rows;
 }
 
-export async function getCustomer(tenantId: string, id: string) {
+export async function getCustomer(tenantId: string, id: string, allowedLocationIds: string[] | null = null) {
   const res = await query(
     `SELECT c.tenant_id, c.id, c.name, c.phone, c.note, c.tags, c.created_at,
             COALESCE(agg.order_count, 0) AS order_count,
@@ -526,10 +529,11 @@ export async function getCustomer(tenantId: string, id: string) {
          SELECT customer_id,
                 COUNT(*) FILTER (WHERE status = ANY($3)) AS order_count,
                 SUM(total_amount) FILTER (WHERE status = ANY($3)) AS total_spent
-           FROM bms_orders WHERE tenant_id = $1 GROUP BY customer_id
+           FROM bms_orders WHERE tenant_id = $1 AND ($4::uuid[] IS NULL OR location_id = ANY($4::uuid[]))
+          GROUP BY customer_id
        ) agg ON agg.customer_id = c.id
       WHERE c.tenant_id = $1 AND c.id = $2 AND c.deleted_at IS NULL`,
-    [tenantId, id, PAID_STATUSES]
+    [tenantId, id, PAID_STATUSES, allowedLocationIds]
   );
   return res.rows[0] ?? null;
 }
@@ -563,21 +567,28 @@ export async function resolveActiveCustomerId(
   return (current.rowCount ?? 0) > 0 && current.rows[0] ? current.rows[0].id : null;
 }
 
-export async function customerOrders(tenantId: string, customerId: string) {
+/**
+ * What a customer bought. The customer belongs to the whole shop, the orders to their branches: staff
+ * limited to branches pass them here and in the reads below, `null` means every branch.
+ */
+export async function customerOrders(tenantId: string, customerId: string, allowedLocationIds: string[] | null = null) {
   const res = await query(
     `SELECT id, channel, customer_ref, customer_id, status, total_amount, created_at, updated_at
-       FROM bms_orders WHERE tenant_id = $1 AND customer_id = $2 ORDER BY created_at DESC`,
-    [tenantId, customerId]
+       FROM bms_orders WHERE tenant_id = $1 AND customer_id = $2
+        AND ($3::uuid[] IS NULL OR location_id = ANY($3::uuid[])) ORDER BY created_at DESC`,
+    [tenantId, customerId, allowedLocationIds]
   );
   return res.rows;
 }
 
 /** Read saved bill lines and ledger evidence, never today's catalog or earn settings. */
-export async function customerOrderDetail(tenantId: string, customerId: string, orderId: string) {
+export async function customerOrderDetail(
+  tenantId: string, customerId: string, orderId: string, allowedLocationIds: string[] | null = null
+) {
   const client = await getClient();
   try {
     await beginTenantTx(client, tenantId);
-    const detail = await customerOrderDetailInTx(client, tenantId, customerId, orderId);
+    const detail = await customerOrderDetailInTx(client, tenantId, customerId, orderId, allowedLocationIds);
     await client.query("COMMIT");
     return detail;
   } catch (error) {
@@ -589,7 +600,8 @@ export async function customerOrderDetail(tenantId: string, customerId: string, 
 }
 
 export async function customerOrderDetailInTx(
-  client: Pick<PoolClient, "query">, tenantId: string, customerId: string, orderId: string
+  client: Pick<PoolClient, "query">, tenantId: string, customerId: string, orderId: string,
+  allowedLocationIds: string[] | null = null
 ) {
   const res = await client.query(
     `SELECT o.id, o.total_amount AS "orderAmount", o.discount_amount AS "discountAmount",
@@ -617,8 +629,9 @@ export async function customerOrderDetailInTx(
            AND l.customer_id = o.customer_id AND l.kind IN ('EARN', 'REDEEM', 'REVERSE')), '[]'::jsonb) AS points
      FROM bms_orders o
      JOIN bms_customers c ON c.tenant_id = o.tenant_id AND c.id = o.customer_id AND c.deleted_at IS NULL
-     WHERE o.tenant_id = $1 AND o.customer_id = $2 AND o.id = $3`,
-    [tenantId, customerId, orderId]
+     WHERE o.tenant_id = $1 AND o.customer_id = $2 AND o.id = $3
+       AND ($4::uuid[] IS NULL OR o.location_id = ANY($4::uuid[]))`,
+    [tenantId, customerId, orderId, allowedLocationIds]
   );
   return res.rows[0] ?? null;
 }
@@ -628,7 +641,8 @@ export async function customerOrderHistory(
   tenantId: string,
   customerId: string,
   limit = 5,
-  offset = 0
+  offset = 0,
+  allowedLocationIds: string[] | null = null
 ) {
   const boundedLimit = Math.min(Math.max(Math.trunc(limit), 1), 10);
   const boundedOffset = Math.min(Math.max(Math.trunc(offset), 0), 10_000);
@@ -640,16 +654,18 @@ export async function customerOrderHistory(
                 COUNT(*) FILTER (WHERE status = ANY($5))::int AS successful_count
            FROM bms_orders
           WHERE tenant_id = $1 AND customer_id = $2
+            AND ($6::uuid[] IS NULL OR location_id = ANY($6::uuid[]))
        ) counts
        LEFT JOIN LATERAL (
          SELECT id, channel, status, total_amount, created_at
            FROM bms_orders
           WHERE tenant_id = $1 AND customer_id = $2
+            AND ($6::uuid[] IS NULL OR location_id = ANY($6::uuid[]))
           ORDER BY created_at DESC, id DESC
           LIMIT $3 OFFSET $4
        ) page ON TRUE
       ORDER BY page.created_at DESC, page.id DESC`,
-    [tenantId, customerId, boundedLimit, boundedOffset, PAID_STATUSES]
+    [tenantId, customerId, boundedLimit, boundedOffset, PAID_STATUSES, allowedLocationIds]
   );
   const totalCount = Number(res.rows[0]?.total_count ?? 0);
   const successfulCount = Number(res.rows[0]?.successful_count ?? 0);

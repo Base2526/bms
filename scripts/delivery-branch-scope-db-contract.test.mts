@@ -1,5 +1,5 @@
 // Delivery finance and mappings follow the staff member's branches; a timed pause reopens a branch that has
-// no live platform; a suspended shop's kiosk takes no orders.
+// no live platform; a suspended shop's kiosk takes no orders and its registers open no new shift.
 // Run: cd apps/web && npm run test:db:suite -- delivery-branch-scope
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -13,6 +13,7 @@ import { runDeliveryAutoResumeBatch } from "../apps/web/lib/bms/deliveryPlatform
 import {
   createDeliveryDispute, importManualDeliverySettlement, listDeliveryFinance, recordDeliveryAdjustment, transitionDeliveryDispute,
 } from "../apps/web/lib/bms/deliverySettlements.ts";
+import { closePosShift, openPosShift } from "../apps/web/lib/bms/pos.ts";
 import { restaurantKioskScope } from "../apps/web/lib/bms/restaurantKiosk.ts";
 import { withCostingFixture } from "./testing/restaurantCostingFixture.mts";
 
@@ -69,7 +70,13 @@ test("delivery finance of another branch is neither listed nor changed", async (
   await adjust({ settlementLineId: theirLine }, null);
 
   const seen = await listDeliveryFinance(f.tenant, 100, only);
-  assert.deepEqual(seen.settlements.map((row: any) => row.statement_reference), ["mine"], "a statement with another branch's money stays hidden");
+  const [mineOnly, shared] = ["mine", "both"].map((reference) => seen.settlements.find((row: any) => row.statement_reference === reference));
+  assert.deepEqual([mineOnly.partial, Number(mineOnly.actual_net_amount), mineOnly.status], [false, 100, "MATCHED"]);
+  assert.deepEqual([shared.partial, Number(shared.actual_net_amount), Number(shared.gross_amount), Number(shared.expected_net_amount)], [true, 100, 100, 100],
+    "a statement shared with another branch shows this branch's share");
+  assert.deepEqual([shared.status, shared.commission_amount, shared.discount_amount], [null, null, null], "what belongs to the whole statement is left out");
+  assert.equal(Number(all.settlements.find((row: any) => row.statement_reference === "both").actual_net_amount), 200);
+  assert.deepEqual((await listDeliveryFinance(f.tenant, 100, [randomUUID()])).settlements, [], "a branch without a line sees no statement");
   assert.deepEqual([...new Set(seen.lines.map((row: any) => row.delivery_order_id))], [mine.order]);
   assert.deepEqual(ids(seen.adjustments), [myAdjustment]);
   assert.deepEqual(ids(seen.disputes), [myDispute]);
@@ -146,6 +153,22 @@ test("the kiosk of a suspended shop takes no orders", async () => withCostingFix
     await query(`UPDATE bms_tenants SET active = FALSE WHERE id = $1`, [f.tenant]);
     await assert.rejects(restaurantKioskScope(token), (error: any) => error.code === "KIOSK_UNAVAILABLE");
   } finally { await query(`DELETE FROM bms_restaurant_kiosks WHERE tenant_id = $1`, [f.tenant]); }
+}));
+
+test("a suspended shop finishes the open shift but opens no new one, except on its own server", async () => withCostingFixture(async (f) => {
+  const { device, shift } = await f.register();
+  const open = () => openPosShift({ tenantId: f.tenant, deviceId: device, openedBy: f.actor, openingFloat: 0 });
+  await f.product("FAKE-SUSPENDED");
+  await query(`UPDATE bms_tenants SET active = FALSE WHERE id = $1`, [f.tenant]);
+  assert.equal((await open()).status, "ALREADY_OPEN");
+  await f.sale("FAKE-SUSPENDED");
+  const counted = await closePosShift({ tenantId: f.tenant, shiftId: shift, closedBy: f.actor, countedCash: 0 } as any);
+  assert.equal(counted.status, "CLOSED");
+  assert.equal((await open()).status, "SHOP_SUSPENDED");
+  assert.equal((await one(`SELECT count(*)::int AS n FROM bms_pos_shifts WHERE tenant_id = $1`, [f.tenant])).n, 1);
+  const mode = process.env.BMS_DEPLOYMENT_MODE;
+  try { process.env.BMS_DEPLOYMENT_MODE = "retail-local"; assert.equal((await open()).status, "OPENED"); }
+  finally { if (mode === undefined) delete process.env.BMS_DEPLOYMENT_MODE; else process.env.BMS_DEPLOYMENT_MODE = mode; }
 }));
 
 const randomToken = () => (randomUUID() + randomUUID()).replaceAll("-", "").slice(0, 43);

@@ -1,6 +1,7 @@
 // GraphQL resolver — BMS settings / channel connections (admin, per-tenant)
 import { GraphQLError } from "graphql/error";
 import { requireTenantSettingsAdministrator } from "./tenantSettingsAuth";
+import { requireEveryBranch } from "./branchGuard";
 import { requireAuth } from "@/lib/auth";
 import { query } from "@/lib/db";
 import { publishRealtimeHint } from "@/lib/pubsub";
@@ -81,6 +82,7 @@ export const bmsChannelsResolvers = {
       ctx: any
     ) {
       await requireTenantSettingsAdministrator(ctx);
+      await requireEveryBranch(ctx);
       await requireBusinessModules(ctx, ["CRM"]);
       if (!ALLOWED.includes(args.channel)) {
         throw new GraphQLError("channel ไม่ถูกต้อง", { extensions: { code: "BAD_USER_INPUT" } });
@@ -101,6 +103,7 @@ export const bmsChannelsResolvers = {
     },
     async bmsTestChannel(_p: unknown, args: { channel: string }, ctx: any) {
       await requireTenantSettingsAdministrator(ctx);
+      await requireEveryBranch(ctx);
       await requireBusinessModules(ctx, ["CRM"]);
       if (!ALLOWED.includes(args.channel)) {
         throw new GraphQLError("channel ไม่ถูกต้อง", { extensions: { code: "BAD_USER_INPUT" } });
@@ -115,6 +118,7 @@ export const bmsChannelsResolvers = {
       ctx: any,
     ) {
       await requireTenantSettingsAdministrator(ctx);
+      await requireEveryBranch(ctx);
       await requireBusinessModules(ctx, ["CRM"]);
       try {
         return await publishMessengerProfile(

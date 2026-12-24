@@ -64,7 +64,7 @@ async function handlePOST(req: NextRequest) {
     const status =
       result.status === "OPENED" || result.status === "ALREADY_OPEN" ? 200
       : result.status === "DEVICE_NOT_FOUND" ? 404
-      : result.status === "POLICY_NOT_READY" ? 409
+      : result.status === "POLICY_NOT_READY" || result.status === "SHOP_SUSPENDED" ? 409
       : 400;
     return NextResponse.json(result, { status });
   }

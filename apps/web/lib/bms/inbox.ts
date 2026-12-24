@@ -2384,6 +2384,8 @@ export async function getTimeline(
   conversationId: string,
   limitPerSource = TIMELINE_MAX_PER_SOURCE,
   restrictedUserId?: string,
+  /** Branches of a branch-limited staff member: orders of other branches are left out. */
+  allowedLocationIds: string[] | null = null,
 ): Promise<TimelineEntry[]> {
   const conv = await query<{ customer_id: string | null }>(
     `SELECT c.customer_id FROM bms_conversations c
@@ -2410,9 +2412,10 @@ export async function getTimeline(
                  FROM bms_orders o
                  JOIN bms_conversations c ON c.tenant_id = o.tenant_id AND c.customer_id = o.customer_id
                  WHERE o.tenant_id = $1 AND o.customer_id = $2 AND c.id = $3
-                   AND ${inboxReadScopeSql(5)}
+                   AND ${inboxReadScopeSql(6)}
+                   AND ($5::uuid[] IS NULL OR o.location_id = ANY($5::uuid[]))
                  ORDER BY o.created_at DESC LIMIT $4`,
-        [tenantId, customerId, conversationId, cap, restrictedUserId ?? null])
+        [tenantId, customerId, conversationId, cap, allowedLocationIds, restrictedUserId ?? null])
       : Promise.resolve({ rows: [] as any[] }),
     // มอบหมาย/ช่วยตอบ/เปลี่ยนสถานะ — reuse listSystemEvents เพื่อได้ "ชื่อคน" ไม่ใช่ UUID/email ดิบ
     listSystemEvents(tenantId, conversationId, 50, restrictedUserId),

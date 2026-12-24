@@ -137,6 +137,8 @@ async function handlePOST(req: NextRequest) {
       reason: typeof body.reason === "string" ? body.reason : "",
       actorUserId: auth.userId,
       locationId: device.locationId,
+      register: { deviceId: device.id, shiftId: shift.id },
+      cashRefundFrom: body.cashRefundFrom === "OTHER" ? "OTHER" : "DRAWER",
     });
     return NextResponse.json(result, { status: result.status === "INVALID" ? 400 : 200 });
   }
