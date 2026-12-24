@@ -3,14 +3,18 @@
 #
 #   status            read-only: what runs, free disk, migrations the database is missing
 #   prepare           back up the database, keep the running images, load the new ones
-#   switch, rollback  recreate web and ws; both continue if the SSH connection drops
+#   switch, rollback  recreate web and ws
+#
+# The last three keep working on the server if the SSH connection drops. Sending the same action
+# with the same job name again never starts it twice; it only shows the log and the result.
 #
 # It never builds, never applies a migration, never touches Postgres/Redis containers, and never
 # deletes an image or a backup. The only file it removes is the archive deploy.sh uploaded.
 set -euo pipefail
 umask 077
 
-ACTION=${1:-}; DIR=${2:-}; COMMIT=${3:-}; ARCHIVE_SHA=${4:-}
+ACTION=${1:-}; DIR=${2:-}; COMMIT=${3:-}; ARCHIVE_SHA=${4:-none}
+JOB=${5:-$ACTION-$(date +%Y%m%d-%H%M%S)}
 SHORT=${COMMIT:0:9}
 STATE="$HOME/bms-deploy"
 WAIT_SECONDS=${BMS_DEPLOY_WAIT_SECONDS:-120}
@@ -63,14 +67,17 @@ backup() {
   echo "BACKUP=$file ($(du -h "$file" | cut -f1))"
 }
 
-prepare() {
+# Runs before the detached half, which starts from the script in this checkout.
+update_code() {
   building && die "มี build ค้างอยู่บนเซิร์ฟเวอร์ หยุดก่อนแล้วลองใหม่"
-  STAMP=$(date +%Y%m%d-%H%M%S)
   [ -z "$(git status --porcelain --untracked-files=no)" ] || die "ไฟล์ที่ git ติดตามบนเซิร์ฟเวอร์ถูกแก้ไว้ ตรวจ git status ใน $DIR"
   git fetch -q origin develop </dev/null || die "เซิร์ฟเวอร์ดึงโค้ดจาก git ไม่ได้"
   git merge -q --ff-only "$COMMIT" </dev/null || die "เลื่อนโค้ดบนเซิร์ฟเวอร์ไปที่ $SHORT ไม่ได้"
   [ "$(git rev-parse HEAD)" = "$COMMIT" ] || die "โค้ดบนเซิร์ฟเวอร์ไม่ใช่ $SHORT"
+}
 
+prepare_now() {
+  STAMP=$(date +%Y%m%d-%H%M%S)
   local service id image
   for service in web ws; do
     id=$(container "$service"); [ -n "$id" ] || die "ไม่พบ container $service ที่รันอยู่"
@@ -92,7 +99,7 @@ prepare() {
     [ "$(revision_of "myapp-$service:$SHORT")" = "$COMMIT" ] || die "image $service ไม่ตรงกับ commit $SHORT"
   done
   printf '%s\n' "$COMMIT rollback-$STAMP" >"$STATE/prepared"
-  echo "PREPARED=$SHORT"
+  finish "PREPARED-$SHORT"
 }
 
 recreate() { # tag
@@ -134,31 +141,41 @@ rollback_now() {
   if recreate "$tag" && healthy; then finish "OK-$tag"; else finish "ROLLBACK-FAILED-$tag"; return 1; fi
 }
 
-# The switch must not stop halfway because a laptop lost its connection, so it runs detached from
-# the SSH session and this process only follows its log.
-detached() {
-  local log pid; log="$STATE/$1-$(date +%Y%m%d-%H%M%S).log"
+# A backup or a switch must not stop halfway because a laptop lost its connection, so the work runs
+# detached from the SSH session. It keeps the lock (fd 9) until it ends, and leaves its exit code.
+start() {
+  exec 9>"$STATE/lock"; flock -n 9 || die "มีการ deploy อื่นทำงานอยู่"
+  # git may leave a cleanup process behind; it must not inherit the lock.
+  [ "$ACTION" != prepare ] || update_code 9>&-
   echo running >"$STATE/last-result"
-  setsid nohup bash deploy/cloud/remote.sh "$1-now" "$DIR" "$COMMIT" >"$log" 2>&1 </dev/null &
-  pid=$!
-  tail -n +1 -f --pid="$pid" "$log" &
-  local code=0; wait "$pid" || code=$?
-  wait || true
+  setsid nohup bash deploy/cloud/remote.sh "$ACTION-now" "$DIR" "$COMMIT" "$ARCHIVE_SHA" "$JOB" >"$STATE/$JOB.log" 2>&1 </dev/null &
+  exec 9>&-
+}
+
+follow() {
+  local code
+  tail -n +1 -f "$STATE/$JOB.log" &
+  while [ ! -f "$STATE/$JOB.exit" ] && ! flock -n "$STATE/lock" true; do sleep 1; done
+  sleep 1; kill $! 2>/dev/null || true; wait || true
+  code=$(cat "$STATE/$JOB.exit" 2>/dev/null) || die "งานบนเซิร์ฟเวอร์หยุดกลางทาง ดู $STATE/$JOB.log"
   return "$code"
+}
+
+ended() { # exit code of the detached half
+  [ "$(cat "$STATE/last-result")" != running ] || echo "FAILED-${ACTION%-now}" >"$STATE/last-result"
+  echo "$1" >"$STATE/$JOB.exit.new"; mv "$STATE/$JOB.exit.new" "$STATE/$JOB.exit"
 }
 
 main() {
   case "$DIR" in /*) ;; *) die "ไม่ได้ระบุโฟลเดอร์" ;; esac
+  [[ "$JOB" =~ ^[a-z0-9-]+$ ]] || die "ชื่องานไม่ถูกต้อง"
   cd "$DIR"
   if [ "$ACTION" = status ]; then status; return; fi
   mkdir -p "$STATE"
-  # One deployment at a time. The detached half takes the lock itself.
+  case "$ACTION" in *-now) trap 'ended $?' EXIT ;; esac
   case "$ACTION" in
-    prepare|switch-now|rollback-now) exec 9>"$STATE/lock"; flock -n 9 || die "มีการ deploy อื่นทำงานอยู่" ;;
-  esac
-  case "$ACTION" in
-    prepare) prepare ;;
-    switch|rollback) detached "$ACTION" ;;
+    prepare|switch|rollback) [ -f "$STATE/$JOB.log" ] || start; follow ;;
+    prepare-now) prepare_now ;;
     switch-now) switch_now ;;
     rollback-now) rollback_now ;;
     *) die "ไม่รู้จักคำสั่ง $ACTION" ;;
