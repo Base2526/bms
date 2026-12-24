@@ -82,9 +82,9 @@ prepare() {
   echo "ROLLBACK=rollback-$STAMP"
   backup
 
-  local archive="$HOME/bms-$SHORT.tar.gz"
+  local archive="$HOME/bms-$SHORT-${ARCHIVE_SHA:0:12}.tar.gz"
   if [ "$ARCHIVE_SHA" != loaded ]; then
-    echo "$ARCHIVE_SHA  $archive" | sha256sum -c --quiet - || die "ไฟล์ image ที่ส่งมาไม่ครบ"
+    echo "$ARCHIVE_SHA  $archive" | sha256sum -c --quiet - || { rm -f "$archive"; die "ไฟล์ image ที่ส่งมาไม่ถูกต้อง เรียกคำสั่งเดิมเพื่อส่งใหม่"; }
     docker load -i "$archive" >/dev/null
     rm -f "$archive"
   fi
