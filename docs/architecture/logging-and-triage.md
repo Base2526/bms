@@ -55,10 +55,14 @@ An allowlisted name set by a new error class must be added to `ERROR_NAMES`
 (`error-evidence-contract` fails otherwise). Kiosk errors resolve their shop on the server from the
 device credential or public link; neither is stored. `app_version` stays the client's own version.
 
-A production build runs minified chunks. `experimental.serverSourceMaps` writes maps beside the
-server chunks, and `lib/log/faultEvidence.server.ts` reads one only when a throttled row is about to
-be stored. They are not served over HTTP; browser maps stay off. Without a map the row keeps the
-chunk position, which still works together with the release.
+A production build runs minified chunks. Building with `NEXT_SERVER_SOURCE_MAPS=1` (off by default)
+turns on `experimental.serverSourceMaps`, which writes maps beside the server chunks. Compiling with
+maps was killed at a 6.5 GB memory limit; without them it peaked near 4.5 GB, and the whole build
+passed at 6.5 GB but was killed at 5 GB (measured 2026-12-24, Linux container without swap). Enable maps
+only on a build host with more free memory. When maps exist,
+`lib/log/faultEvidence.server.ts` reads one only when a throttled row is about to be stored. They are
+not served over HTTP; browser maps stay off. Without a map the row keeps the chunk position, which
+still works together with the release.
 
 `removeConsole` strips **every** `console.*` call from the production web build, so older text that
 described a `console.error` fallback did not hold there. The fallback is one JSON line on stderr
