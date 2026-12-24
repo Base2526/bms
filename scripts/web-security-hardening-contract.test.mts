@@ -8,10 +8,13 @@ const read = (relative: string) => fs.readFileSync(path.join(ROOT, relative), "u
 
 test("development database tools bind to loopback without changing localhost ports", () => {
   const compose = read("docker-compose.yml");
+  const dev = read("docker-compose.dev.yml");
   assert.match(compose, /127\.0\.0\.1:\$\{POSTGRES_HOST_PORT:-5432\}:5432/);
-  assert.match(compose, /127\.0\.0\.1:\$\{PGADMIN_HOST_PORT:-5050\}:80/);
+  assert.match(dev, /127\.0\.0\.1:\$\{PGADMIN_HOST_PORT:-5050\}:80/);
   assert.doesNotMatch(compose, /^\s*-\s*"\$\{POSTGRES_HOST_PORT:-5432\}:5432"/m);
-  assert.doesNotMatch(compose, /^\s*-\s*"\$\{PGADMIN_HOST_PORT:-5050\}:80"/m);
+  assert.doesNotMatch(dev, /^\s*-\s*"\$\{PGADMIN_HOST_PORT:-5050\}:80"/m);
+  // Production starts from the base file, so pgAdmin must stay out of it.
+  assert.doesNotMatch(compose + read("docker-compose.prod.yml"), /pgadmin/i);
 });
 
 test("Next.js does not advertise itself and auth sessions do not expose provider credentials", () => {
