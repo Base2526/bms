@@ -1,5 +1,5 @@
 // Deposits on a real schema: the shift that holds the cash, which bills may take one, how one is
-// closed, the 10.183 backfill, and what the expiry job gives back.
+// closed, the 10.185 backfill, and what the expiry job gives back.
 // Run: cd apps/web && npm run test:db:suite -- deposit-recheck
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -128,13 +128,13 @@ test("a settlement or top-up whose answer was lost gets the same answer again", 
   assert.equal(await payments(orderId), 3);
 }));
 
-test("the 10.183 backfill also covers deposits on orders that never had a shift", async () => withCostingFixture(async (f) => {
+test("the 10.185 backfill also covers deposits on orders that never had a shift", async () => withCostingFixture(async (f) => {
   const s = await setup(f);
   const orderId = await order(f, "FAKE-D");
   assert.equal((await s.take(orderId)).status, "TAKEN");
   assert.equal((await one(`SELECT pos_shift_id FROM bms_orders WHERE id = $1`, [orderId])).pos_shift_id, null);
   await query(`UPDATE bms_payments SET received_shift_id = NULL WHERE order_id = $1`, [orderId]); // as the older build wrote it
-  const sql = readFileSync(new URL("../db/migrations/10.183__bms_payment_received_shift.sql", import.meta.url), "utf8");
+  const sql = readFileSync(new URL("../db/migrations/10.185__bms_deposit_shift_web_orders.sql", import.meta.url), "utf8");
   await query(sql); await query(sql);
   assert.equal((await one(`SELECT received_shift_id FROM bms_payments WHERE order_id = $1`, [orderId])).received_shift_id, s.shift);
   const today = await s.nextShift();

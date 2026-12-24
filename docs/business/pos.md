@@ -732,7 +732,7 @@ refund path. Deciding for the shop would be deciding about somebody else's money
 Closing does cancel the pending order and release its reserved stock in the same transaction as the
 deposit status change; otherwise goods can remain unavailable after the `OPEN` row disappears.
 
-**Deposit cash stays in the drawer that received it (`10.183`).** Each instalment remembers its shift, so settling on another day adds
+**Deposit cash stays in the drawer that received it (`10.183`, `10.185`).** Each instalment remembers its shift, so settling on another day adds
 only the balance to that day's drawer. A bill that was paid with a deposit from another shift is returned, not voided: a void would
 take today's drawer below what is in it. A deposit cannot be paid by `CREDIT` or `STORE_CREDIT`, and nothing can be added once the
 order is no longer pending.

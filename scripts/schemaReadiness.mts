@@ -1259,6 +1259,8 @@ export const MIGRATIONS: Migration[] = [
  * (`schema-readiness-coverage-contract` บังคับ) เพราะไม่มีบันทึกว่า production มีไฟล์ใดหลัง 9.93
  */
 export const READINESS_EXEMPTIONS: Record<string, string> = {
+  "10.185__bms_deposit_shift_web_orders.sql":
+    "Fills existing rows only and is run again after the deploy; new deposits already store their shift through 10.183",
   "10.182__bms_order_status_email_held_index.sql":
     "One index: the list of unsent order emails reads the same rows without it, only slower",
   "10.84__bms_master_data_phase8_corrections.sql":

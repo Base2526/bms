@@ -2,7 +2,7 @@
 
 Per-feature decision narrative moved out of [CLAUDE.md](../CLAUDE.md) on 2026-10-13 to keep the
 always-loaded agent context small. The moved text is unchanged; newest entries are at the end.
-Entries were brought up to date on 2026-12-23 (through migration `10.184`). The
+Entries were brought up to date on 2026-12-23 (through migration `10.185`). The
 detailed 2026-11-16 boundary and log notes are in [feature-log.md](feature-log.md). The compact area index lives in CLAUDE.md
 § Current status; full
 per-domain rules live in [agent-invariants.md](agent-invariants.md).
@@ -1736,9 +1736,9 @@ Each finding and its test: [full-system-recheck-2026-12-23-round2.md](architectu
 - **Held order emails:** a late success is recorded, stuck messages show even when no scheduled job runs, and long lists open in steps.
 - **Reliability:** a Redis outage costs one short wait, not one per call; public requests have a size limit.
 
-**Full-system recheck, third pass (2026-12-24; same branch, `10.184`, not applied to production).** One row per item:
+**Full-system recheck, third pass (2026-12-24; same branch, `10.184`–`10.185`, not applied to production).** One row per item:
 [full-system-recheck-2026-12-24.md](architecture/full-system-recheck-2026-12-24.md).
-- **Deposits:** wallet works again, money needs an open shift, and `10.183` also covers web and Inbox orders. Returning a deposit in
+- **Deposits:** wallet works again, money needs an open shift, and `10.185` covers web and Inbox orders. Returning a deposit in
   cash tells staff which cash-out to record.
 - **Branch limits:** order details, slips, tax documents, commission, lot recall and delivery finance follow the assigned branches.
 - **Chat:** drafts stay with their chat, a repeated reply is sent once, LINE text is saved before AI runs, group chats are not
