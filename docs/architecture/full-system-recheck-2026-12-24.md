@@ -136,3 +136,14 @@ Run on `fa638d9bc`, before the owner decisions above; their own run is at the en
 | Migration numbers, `schema.graphql`, readiness file, `git diff --check`, secret scan of the branch | no duplicate, no difference, clean |
 
 The first gate run, on `785203353`, failed on `inbox-draft` (99 of 100). That was the chat bug in section 6, not a fault in the check.
+
+### After the owner decisions
+
+Run on `aedd70461`, the same content as the merge `18abf49c6` (Base2526/bms#523). The gate steps ran side by side with the database suite.
+
+| Check | Result |
+| --- | --- |
+| Every step of `npm run gate` | exit 0 each · pure 4,581 tests: 4,571 passed, 0 failed, 10 skipped · production build · 101 of 101 browser smokes |
+| `npm run test:db:suite` | **exit 1** · 176 files, 1,572 passed, 1 failed, 3 skipped. `inventory-intelligence-sql-db` builds its own small schema, which lacked `bms_pos_returns`; the forecast now reads that table. The table exists in every real database since `7.91`. With the fixture corrected the whole suite was run again: exit 0 · 176 files, 1,573 passed, 0 failed, 3 skipped |
+| Mobile | exit 0 · 577 passed |
+| CI on the pull request | `database` failed on the same file |
