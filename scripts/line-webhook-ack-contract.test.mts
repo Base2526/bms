@@ -237,3 +237,67 @@ test("LINE rejects missing event ID, malformed text and null events before claim
   assert.equal(h.calls.claims.length, 0);
   assert.equal(h.calls.pipeline.length, 0);
 });
+
+test("LINE group and room messages are never answered; user and untyped sources work as before", async () => {
+  for (const type of ["group", "room"]) {
+    const h = webhookHarness("line", { lineBotExtra: {}, botSync: async () => { throw new Error("must not run"); } });
+    const text = { ...h.event("สถานะออร์เดอร์ของฉัน"), source: { type, groupId: "FAKE-group", userId: "FAKE-customer" } } as any;
+    const image = { type: "message", message: { id: "FAKE-group-image", type: "image" }, source: text.source } as any;
+    assert.equal((await h.post([text, image])).status, 200);
+    assert.equal(h.calls.claims.length, 0, `${type} is skipped before the claim`);
+    assert.equal(h.calls.pipeline.length, 0);
+    assert.equal(h.calls.logs.length + h.calls.inbound.length + h.calls.turns.length, 0);
+    assert.equal(h.calls.deliveries.length, 0, `${type} gets no reply and no media download`);
+    assert.equal(h.calls.incidents.length, 0);
+  }
+  for (const source of [{ userId: "FAKE-customer" }, { type: "user", userId: "FAKE-customer" }]) {
+    const h = webhookHarness("line");
+    assert.equal((await h.post([{ ...h.event("hello"), source } as any])).status, 200);
+    assert.equal(h.calls.pipeline.length, 1);
+    assert.equal(h.calls.deliveries.length, 1);
+  }
+});
+
+test("a group event in a mixed batch does not stop the private message beside it", async () => {
+  const h = webhookHarness("line");
+  const group = { ...h.event("in the group", "FAKE-g"), source: { type: "group", userId: "FAKE-member" } } as any;
+  assert.equal((await h.post([group, h.event("private", "FAKE-p")])).status, 200);
+  assert.deepEqual(h.calls.pipeline.map(args => args[0]), ["private"]);
+});
+
+test("LINE stores the customer's text before AI runs and hands the stored row to the final save", async () => {
+  const h = webhookHarness("line", { pipeline: async (text: string) => {
+    assert.equal(h.calls.claims.length, 1);
+    assert.deepEqual(h.calls.turns, [["FAKE-tenant", "line", "FAKE-customer", "hello", "FAKE-event"]],
+      "a process that dies inside AI must already have saved the text");
+    return { reply: text };
+  } });
+  assert.equal((await h.post()).status, 200);
+  assert.equal(h.calls.logs.length, 1);
+  assert.equal(h.calls.logs[0][8], "FAKE-in-1");
+  assert.equal(h.calls.logs[0][7].providerMessageId, "FAKE-event");
+
+  const failed = webhookHarness("line", { pipeline: async () => { throw new Error("FAKE provider failure"); } });
+  await failed.post();
+  assert.equal(failed.calls.logs[0][8], "FAKE-in-1", "the fallback answers the same stored row");
+});
+
+test("a failed early save keeps the old flow and never releases the claim", async () => {
+  const h = webhookHarness("line", { recordTurn: async () => null });
+  assert.equal((await h.post()).status, 200);
+  assert.equal(h.calls.pipeline.length, 1);
+  assert.equal(h.calls.logs[0][8], null);
+  assert.equal(h.calls.deliveries.length, 1);
+  assert.equal(h.calls.releases.length, 0);
+});
+
+test("a redelivered LINE text is stored if it was lost and checked for a stuck turn, without AI or a reply", async () => {
+  const h = webhookHarness("line", { claim: async () => false });
+  assert.equal((await h.post()).status, 200);
+  assert.deepEqual(h.calls.turns, [["FAKE-tenant", "line", "FAKE-customer", "hello", "FAKE-event"]]);
+  assert.deepEqual(h.calls.stuckChecks, [[{ tenantId: "FAKE-tenant", messageId: "FAKE-in-1" }]]);
+  assert.equal(h.calls.pipeline.length, 0);
+  assert.equal(h.calls.logs.length, 0);
+  assert.equal(h.calls.deliveries.length, 0);
+  assert.equal(h.calls.releases.length, 0);
+});

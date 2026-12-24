@@ -28,6 +28,7 @@ import { callAnthropicCompatibleMessages } from "./aiProvider";
 import { finalizeAiUsageEvent, recordAiProviderAttempt } from "./aiUsage";
 import { listCustomerCouponWallet } from "./coupons";
 import { resolveActiveCustomerId } from "./customers";
+import { inboxReadScopeSql } from "./inbox";
 
 const PAID_STATUSES = ["PAID", "PACKING", "SHIPPED", "COMPLETED"];
 const jIso = (d: any): string | null => (d instanceof Date ? d.toISOString() : d == null ? null : String(d));
@@ -291,14 +292,15 @@ export async function getDraftOrder(tenantId: string, customerId: string) {
 // Section 7 — notes across every conversation this customer has
 // (bms_conversation_notes อยู่ระดับแชทเดียว — รวมข้ามแชททั้งหมดของลูกค้า)
 // ---------------------------------------------------------------
-export async function getCustomerNotes(tenantId: string, customerId: string) {
+// restrictedUserId = Sales: only chats they own or help with, the same rule as listNotes()
+export async function getCustomerNotes(tenantId: string, customerId: string, restrictedUserId?: string) {
   const res = await query(
     `SELECT n.id, n.conversation_id, n.author, n.body, n.created_at
        FROM bms_conversation_notes n
        JOIN bms_conversations c ON c.id = n.conversation_id
-      WHERE c.tenant_id = $1 AND c.customer_id = $2
+      WHERE c.tenant_id = $1 AND c.customer_id = $2 AND ${inboxReadScopeSql(3)}
       ORDER BY n.created_at DESC`,
-    [tenantId, customerId]
+    [tenantId, customerId, restrictedUserId ?? null]
   );
   return res.rows.map((r: any) => ({
     id: String(r.id), conversationId: r.conversation_id, author: r.author, body: r.body, createdAt: jIso(r.created_at),
@@ -319,7 +321,7 @@ export async function getCustomerCoupons(tenantId: string, customerId: string) {
 export async function getCustomer360(
   tenantId: string,
   customerId: string,
-  opts?: { channel?: string | null; customerRef?: string | null }
+  opts?: { channel?: string | null; customerRef?: string | null; restrictedUserId?: string }
 ) {
   const activeCustomerId = await resolveActiveCustomerId(tenantId, customerId, opts);
   if (!activeCustomerId) {
@@ -352,7 +354,7 @@ export async function getCustomer360(
     getRecentOrders(tenantId, activeCustomerId, 10),
     getCustomerProducts(tenantId, activeCustomerId, 5),
     getDraftOrder(tenantId, activeCustomerId),
-    getCustomerNotes(tenantId, activeCustomerId),
+    getCustomerNotes(tenantId, activeCustomerId, opts?.restrictedUserId),
     getCustomerCoupons(tenantId, activeCustomerId),
   ]);
 
@@ -373,7 +375,7 @@ export async function getCustomer360(
 // Section 8 — timeline (lazy, expensive — every conversation + every
 // order/shipment/refund/note for this customer, merged chronologically)
 // ---------------------------------------------------------------
-export async function getCustomerTimeline(tenantId: string, customerId: string) {
+export async function getCustomerTimeline(tenantId: string, customerId: string, restrictedUserId?: string) {
   const cust = await query(`SELECT created_at FROM bms_customers WHERE tenant_id = $1 AND id = $2`, [tenantId, customerId]);
   if (cust.rowCount === 0) return [];
 
@@ -407,7 +409,7 @@ export async function getCustomerTimeline(tenantId: string, customerId: string) 
           [tenantId, orderIds]
         )
       : Promise.resolve({ rows: [] as any[] }),
-    getCustomerNotes(tenantId, customerId),
+    getCustomerNotes(tenantId, customerId, restrictedUserId),
     query(`SELECT generated_at FROM bms_customer_ai_summary WHERE tenant_id = $1 AND customer_id = $2`, [tenantId, customerId]),
   ]);
 

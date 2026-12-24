@@ -35,9 +35,12 @@ export function webhookHarness(channel: "line" | "facebook" | "instagram", optio
   profileSync?: Function;
   healthThrows?: boolean;
   inboundSaved?: boolean;
+  /** Result of storing the inbound text before AI (3.13); null = the early save failed. */
+  recordTurn?: Function;
 } = {}) {
   const calls = { claims: [] as any[][], pipeline: [] as any[][], logs: [] as any[][], deliveryStatuses: [] as any[][],
     deliveries: [] as any[][], incidents: [] as any[], routeFailures: [] as any[][], health: [] as any[][], inbound: [] as any[][], releases: [] as any[][],
+    turns: [] as any[][], stuckChecks: [] as any[][],
     profiles: 0, botSync: [] as any[][] };
   const verifiedExtra = { botBasicId: "@fake-shop", botInfoSyncedAt: new Date().toISOString(),
     botIdentityTokenHash: lineBotIdentity.lineBotTokenHash("FAKE-token") };
@@ -56,6 +59,7 @@ export function webhookHarness(channel: "line" | "facebook" | "instagram", optio
       logConversation: async (...args: any[]) => { calls.logs.push(args); return { outboundMessageId: `FAKE-out-${calls.logs.length}` }; },
       logInboundMessage: async (...args: any[]) => { calls.inbound.push(args); return options.inboundSaved === false ? null : "FAKE-conversation"; },
       notifyInboxConversationChanged() {},
+      flagStuckInboundTurns: async () => 0,
       recordAiReplyDelivery: async (...args: any[]) => { calls.deliveryStatuses.push(args); },
       deliverToChannelTracked: async (...args: any[]) => {
         calls.deliveries.push(args);
@@ -102,6 +106,9 @@ export function webhookHarness(channel: "line" | "facebook" | "instagram", optio
       recordAiReplyDelivery: async (...args: any[]) => { calls.deliveryStatuses.push(args); },
       logInboundMessage: async (...args: any[]) => { calls.inbound.push(args); return options.inboundSaved === false ? null : "FAKE-conversation"; },
       notifyInboxConversationChanged() {},
+      recordInboundTurn: async (...args: any[]) => { calls.turns.push(args); return options.recordTurn
+        ? options.recordTurn(...args) : { conversationId: "FAKE-conversation", messageId: `FAKE-in-${calls.turns.length}` }; },
+      flagStuckInboundTurns: async (...args: any[]) => { calls.stuckChecks.push(args); return 0; },
       deliverToChannel: async (...args: any[]) => { calls.deliveries.push(args); return options.deliver ? options.deliver(...args) : true; },
     },
     "@/lib/bms/channelHealth": {

@@ -409,6 +409,7 @@ const OPERATION_EXEMPTIONS = new Map<string, string>([
   ["bms_restaurant_staff_item_origins:INSERT", "append-only line evidence is committed with the POS check item; check views refetch after the add command"],
   ["bms_restaurant_qr_item_origins:INSERT", "append-only line evidence is committed with QR acceptance; check views refetch after acceptance"],
   ["bms_messages:UPDATE", "outbound delivery metadata; conversation invalidation is emitted after delivery"],
+  ["bms_messages:DELETE", "an early Meta echo folded into the message it repeats; the same save publishes MESSAGES_CHANGED after commit"],
   ["bms_orders:DELETE", "platform tenant teardown"],
   ["bms_payments:DELETE", "reservation fixture cleanup and platform tenant teardown"],
   ["bms_pharmacy_assessments:DELETE", "dev fixture cleanup before replacing seeded pharmacists"],

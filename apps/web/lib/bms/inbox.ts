@@ -125,7 +125,9 @@ export async function logConversation(
   reply: string,
   quality?: AiTurnQuality,
   incomingAttachment?: Attachment | null,
-  incomingMeta?: InboundMessageMeta | null
+  incomingMeta?: InboundMessageMeta | null,
+  /** Row that recordInboundTurn() stored before AI ran; only the reply is added to it. */
+  recordedInboundMessageId?: string | null
 ): Promise<{ conversationId: string; inboundMessageId: string; outboundMessageId: string } | null> {
   if (!customerRef || (channel === "test" && !isPersistedPharmacyLabConversation(channel, customerRef))) return null;
   let messagesPersisted = false;
@@ -166,12 +168,27 @@ export async function logConversation(
         AND direction='OUT' AND meta->'aiEvidence'->>'turnId'=$2 LIMIT 1`, [tenantId,evidence.id]);
       if (existing.rows.length) { await client.query("COMMIT"); return null; }
     }
+    // The early save already counted this message as unread, so its turn must not count it again.
+    let recordedId: string | null = null;
+    if (recordedInboundMessageId) {
+      const recorded = await client.query<{ id: string }>(
+        `UPDATE bms_messages m
+            SET meta = jsonb_set(m.meta, '{aiTurn,status}', '"DONE"'::jsonb)
+           FROM (SELECT id FROM bms_conversations
+                  WHERE tenant_id = $1 AND channel = $2 AND customer_ref = $3 FOR UPDATE) c
+          WHERE m.tenant_id = $1 AND m.id = $4 AND m.conversation_id = c.id
+            AND m.direction = 'IN' AND m.meta->'aiTurn' IS NOT NULL
+          RETURNING m.id`,
+        [tenantId, channel, customerRef, recordedInboundMessageId]
+      );
+      recordedId = recorded.rows[0]?.id ?? null;
+    }
     const conv = await client.query<{ id: string; inserted: boolean }>(
       `INSERT INTO bms_conversations
          (tenant_id, channel, customer_ref, customer_id, status, unread, last_message, last_message_at, last_sender_type)
        VALUES ($1, $2, $3, $4, 'OPEN', 1, $5, now(), 'ai')
        ON CONFLICT (tenant_id, channel, customer_ref) DO UPDATE
-         SET unread = bms_conversations.unread + 1,
+         SET unread = bms_conversations.unread + ${recordedId ? 0 : 1},
              last_message = EXCLUDED.last_message,
              last_message_at = now(),
              last_sender_type = 'ai',
@@ -188,7 +205,15 @@ export async function logConversation(
       ...(incomingAttachment && safeInboxAttachmentUrl(incomingAttachment.url)
         ? { attachment: incomingAttachment } : {}),
     });
-    const messages = await client.query<{ id: string; direction: "IN" | "OUT" }>(
+    const outboundMeta = JSON.stringify({ ...(quality ? { aiQuality: quality } : {}),
+      delivered: !channelSupportsPush(channel),
+      status: channelSupportsPush(channel) ? "PENDING" : "SENT" });
+    const messages = recordedId ? await client.query<{ id: string; direction: "IN" | "OUT" }>(
+      `INSERT INTO bms_messages (tenant_id, conversation_id, direction, body, sender, meta)
+       VALUES ($1, $2, 'OUT', $3, 'ai', $4::jsonb)
+       RETURNING id, direction`,
+      [tenantId, convId, reply, outboundMeta]
+    ) : await client.query<{ id: string; direction: "IN" | "OUT" }>(
       `INSERT INTO bms_messages (tenant_id, conversation_id, direction, body, sender, meta)
        VALUES
          ($1, $2, 'IN', $3, 'customer', $6::jsonb),
@@ -199,14 +224,13 @@ export async function logConversation(
         convId,
         incoming,
         reply,
-        JSON.stringify({ ...(quality ? { aiQuality: quality } : {}),
-          delivered: !channelSupportsPush(channel),
-          status: channelSupportsPush(channel) ? "PENDING" : "SENT" }),
+        outboundMeta,
         inboundMeta,
       ]
     );
     const aiMessage = messages.rows.find((message) => message.direction === "OUT");
-    const incomingMessage = messages.rows.find((message) => message.direction === "IN");
+    const incomingMessage = recordedId ? { id: recordedId, direction: "IN" as const }
+      : messages.rows.find((message) => message.direction === "IN");
     if (aiMessage && incomingMessage) {
       let status = evidence?.status ?? "NOT_CAPTURED";
       let reasons = evidence?.reasons ?? ["PIPELINE_EVIDENCE_UNAVAILABLE"];
@@ -261,7 +285,9 @@ export async function logConversation(
     if (conv.rows[0].inserted) {
       await autoAssignConversation(tenantId, convId);
     }
-    publishInboxChanged(tenantId, convId, "MESSAGES_CHANGED", "customer", incomingMessage?.id);
+    // The early save already announced the customer's message; announcing it twice would ring twice.
+    if (recordedId) publishInboxChanged(tenantId, convId, "MESSAGES_CHANGED", "ai", aiMessage?.id);
+    else publishInboxChanged(tenantId, convId, "MESSAGES_CHANGED", "customer", incomingMessage?.id);
   } catch (e) {
     if (client && !messagesPersisted) await client.query("ROLLBACK").catch(() => undefined);
     console.error("[BMS] logConversation failed:", e);
@@ -282,6 +308,126 @@ export async function logConversation(
   return persistedResult;
 }
 
+/** A turn still unanswered after this long was interrupted: no reply path runs for ten minutes. */
+const STUCK_TURN_MINUTES = 10;
+
+/**
+ * Store a customer's text before AI runs, exactly once per provider message, so a process that dies
+ * mid-turn cannot lose it. The row stays `aiTurn.status = PROCESSING` until logConversation() adds
+ * the reply to it; flagStuckInboundTurns() hands an interrupted turn to a person. Returns null when
+ * the save failed: the caller then keeps the old flow. Never releases the webhook claim.
+ */
+export async function recordInboundTurn(
+  tenantId: string, channel: string, customerRef: string, text: string, providerMessageId: string,
+): Promise<{ conversationId: string; messageId: string } | null> {
+  let client: PoolClient | null = null;
+  try {
+    const conversationId = await ensureConversationForPipeline(tenantId, channel, customerRef, text);
+    if (!conversationId) return null;
+    client = await getClient();
+    await beginTenantTx(client, tenantId);
+    await client.query("SET LOCAL statement_timeout = '5000ms'");
+    await client.query("SET LOCAL lock_timeout = '1500ms'");
+    // The conversation lock serializes this save with a redelivery of the same event.
+    await client.query(`SELECT id FROM bms_conversations WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
+      [tenantId, conversationId]);
+    const existing = await client.query<{ id: string }>(
+      `SELECT id FROM bms_messages
+        WHERE tenant_id = $1 AND conversation_id = $2 AND direction = 'IN'
+          AND meta->'inbound'->>'providerMessageId' = $3 LIMIT 1`,
+      [tenantId, conversationId, providerMessageId]
+    );
+    if (existing.rows[0]) {
+      await client.query("COMMIT");
+      return { conversationId, messageId: String(existing.rows[0].id) };
+    }
+    const inserted = await client.query<{ id: string }>(
+      `INSERT INTO bms_messages (tenant_id, conversation_id, direction, body, sender, meta)
+       VALUES ($1, $2, 'IN', $3, 'customer', $4::jsonb) RETURNING id`,
+      [tenantId, conversationId, text, JSON.stringify({
+        inbound: { type: "text", providerMessageId },
+        aiTurn: { status: "PROCESSING" },
+      })]
+    );
+    await client.query(
+      `UPDATE bms_conversations SET unread = unread + 1, last_message = $3, last_message_at = now(),
+         last_sender_type = 'customer', updated_at = now()
+       WHERE tenant_id = $1 AND id = $2`,
+      [tenantId, conversationId, text.slice(0, 500)]
+    );
+    await client.query("COMMIT");
+    const messageId = String(inserted.rows[0].id);
+    publishInboxChanged(tenantId, conversationId, "MESSAGES_CHANGED", "customer", messageId);
+    return { conversationId, messageId };
+  } catch (error) {
+    await client?.query("ROLLBACK").catch(() => undefined);
+    console.error("[BMS] recordInboundTurn failed:", error);
+    return null;
+  } finally {
+    client?.release();
+  }
+}
+
+/**
+ * Mark turns that stopped between the early save and the reply, put them back in the unread queue
+ * and alert the shop. Each turn is reported once. AI is never run again for them: the interrupted
+ * attempt may already have created an order. Without a scope it covers every shop's last 24 hours.
+ */
+export async function flagStuckInboundTurns(
+  scope: { tenantId?: string; messageId?: string } = {}
+): Promise<number> {
+  let flagged = 0;
+  try {
+    const stuck = await query<{ id: string; tenant_id: string; conversation_id: string; channel: string; customer_ref: string }>(
+      `SELECT m.id, m.tenant_id, m.conversation_id, c.channel, c.customer_ref
+         FROM bms_conversations c
+         JOIN bms_messages m ON m.tenant_id = c.tenant_id AND m.conversation_id = c.id
+        WHERE c.last_message_at > now() - interval '24 hours'
+          AND ($1::uuid IS NULL OR c.tenant_id = $1::uuid) AND ($2::bigint IS NULL OR m.id = $2::bigint)
+          AND m.direction = 'IN' AND m.meta->'aiTurn'->>'status' = 'PROCESSING'
+          AND m.created_at > now() - interval '24 hours'
+          AND m.created_at < now() - ($3::int * interval '1 minute')
+        ORDER BY m.id LIMIT 100`,
+      [scope.tenantId ?? null, scope.messageId ?? null, STUCK_TURN_MINUTES]
+    );
+    for (const turn of stuck.rows) {
+      const client = await getClient();
+      let marked = false;
+      try {
+        await beginTenantTx(client, turn.tenant_id);
+        await client.query(`SELECT id FROM bms_conversations WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
+          [turn.tenant_id, turn.conversation_id]);
+        const updated = await client.query(
+          `UPDATE bms_messages SET meta = jsonb_set(meta, '{aiTurn,status}', '"STUCK"'::jsonb)
+            WHERE tenant_id = $1 AND id = $2 AND meta->'aiTurn'->>'status' = 'PROCESSING'`,
+          [turn.tenant_id, turn.id]
+        );
+        marked = Boolean(updated.rowCount);
+        if (marked) await client.query(
+          `UPDATE bms_conversations SET unread = GREATEST(unread, 1), updated_at = now()
+            WHERE tenant_id = $1 AND id = $2`,
+          [turn.tenant_id, turn.conversation_id]
+        );
+        await client.query("COMMIT");
+      } catch (error) {
+        await client.query("ROLLBACK").catch(() => undefined);
+        throw error;
+      } finally {
+        client.release();
+      }
+      if (!marked) continue;
+      flagged += 1;
+      publishInboxChanged(turn.tenant_id, turn.conversation_id, "MESSAGES_CHANGED");
+      await reportBmsFailure({ tenantId: turn.tenant_id, code: "channel.reply_failed",
+        error: "INBOUND_TURN_INTERRUPTED_REQUIRES_REVIEW", surface: "customer", channel: turn.channel,
+        conversationId: turn.conversation_id, customerRef: turn.customer_ref, meta: { messageId: String(turn.id) } });
+    }
+  } catch (error) {
+    console.error("[BMS] stuck inbound turn check failed:", error);
+  }
+  return flagged;
+}
+
 /**
  * บันทึก inbound message ที่ไม่ควรเข้า AI tool-loop โดยตรง เช่น รูป ไฟล์ สติกเกอร์
  * หรือ location จากแพลตฟอร์มแชท. ข้อความยังเข้าคิว Inbox/assignment/realtime ปกติ
@@ -294,12 +440,16 @@ export async function logInboundMessage(
   input: {
     body?: string | null;
     attachment?: Attachment | null;
+    /** Every file of one message, when the channel can send several at once. */
+    attachments?: Attachment[];
     meta?: InboundMessageMeta | null;
   }
 ): Promise<string | null> {
   if (!customerRef || (channel === "test" && !isPersistedPharmacyLabConversation(channel, customerRef))) return null;
   const body = (input.body ?? "").trim();
-  const attachment = input.attachment?.url && safeInboxAttachmentUrl(input.attachment.url) ? input.attachment : null;
+  const attachments = (input.attachments ?? (input.attachment ? [input.attachment] : []))
+    .filter((item) => safeInboxAttachmentUrl(item.url));
+  const attachment = attachments[0] ?? null;
   const preview = messagePreview(body, attachment) || "[ข้อความที่ระบบยังไม่รองรับ]";
   let client: PoolClient | null = null;
   let persistedConversationId: string | null = null;
@@ -348,6 +498,7 @@ export async function logInboundMessage(
         JSON.stringify({
           inbound: input.meta ?? { unsupportedForAi: true },
           ...(attachment ? { attachment } : {}),
+          ...(attachments.length > 1 ? { attachments } : {}),
         }),
       ]
     );
@@ -710,7 +861,7 @@ export async function countUnreadConversations(tenantId: string, assignedTo?: st
 // A read must enforce Sales ownership in the same SQL statement that returns data.
 // Adapter-only checks can become stale when a conversation is reassigned between
 // the check and a nested GraphQL field or timeline read.
-function inboxReadScopeSql(parameter: number): string {
+export function inboxReadScopeSql(parameter: number): string {
   return `($${parameter}::uuid IS NULL OR c.assigned_to_user_id = $${parameter}::uuid
     OR EXISTS (SELECT 1 FROM bms_conversation_helpers h
       WHERE h.tenant_id = c.tenant_id AND h.conversation_id = c.id
@@ -866,7 +1017,7 @@ export async function ensureConversationForPipeline(
 }
 
 /**
- * P0 — ดึงบทสนทนาล่าสุดของลูกค้าคนนี้ (ไม่รวมข้อความปัจจุบัน) แปลงเป็น alternating user/assistant
+ * P0 — ดึงบทสนทนาล่าสุดของลูกค้าคนนี้ (ไม่รวมข้อความปัจจุบันที่บันทึกไว้ก่อนเรียก AI) แปลงเป็น alternating user/assistant
  * เพื่อป้อนกลับเข้า AI tool loop (เดิม pipeline.ts ส่งแค่ข้อความปัจจุบันข้อความเดียว ทำให้ AI ไม่เห็น
  * เลยว่าตัวเองเพิ่งถามอะไรไปเมื่อ turn ก่อนหน้า) รับ convId ที่ resolve ไว้แล้ว (null = ยังไม่มีบทสนทนา)
  */
@@ -880,6 +1031,7 @@ export async function getRecentAiHistory(
   const res = await query<{ direction: "IN" | "OUT"; body: string }>(
     `SELECT direction, body FROM bms_messages
       WHERE tenant_id = $1 AND conversation_id = $2 AND sender <> 'diagnostic'
+        AND COALESCE(meta->'aiTurn'->>'status', '') <> 'PROCESSING'
       ORDER BY created_at DESC, id DESC
       LIMIT $3`,
     [tenantId, convId, Math.min(Math.max(maxMessages, 1), 100)]
@@ -1588,7 +1740,8 @@ async function markMentionsReadInTenant(
 // ---- staff reply (persist + ยิงกลับช่องทาง) ------------------
 export type SendResult = { status: "SENT"; delivered: boolean; partial?: boolean; uncertain?: boolean;
   deliveryFailed?: boolean; statusUnconfirmed?: boolean;
-  messageId?: string; messageBody?: string } | { status: "NOT_FOUND" } | { status: "EMPTY" } | { status: "NOT_RETRYABLE" };
+  messageId?: string; messageBody?: string } | { status: "NOT_FOUND" } | { status: "EMPTY" } | { status: "NOT_RETRYABLE" }
+  | { status: "REQUEST_MISMATCH" };
 
 const META_GRAPH_VERSION = process.env.META_GRAPH_VERSION || "v26.0";
 
@@ -1615,9 +1768,46 @@ async function recordOutboundHealthBestEffort(tenantId: string, channel: string,
   }
 }
 
+/** Either the final result (nothing to send), or the provider call that is ready to run. */
+type PreparedDelivery = ChannelDeliveryResult | (() => Promise<ChannelDeliveryResult>);
+
 export async function deliverToChannelTracked(
   tenantId: string, channel: string, to: string | null, text: string, attachment?: Attachment | null
 ): Promise<ChannelDeliveryResult> {
+  const prepared = await prepareChannelDelivery(tenantId, channel, to, text, attachment);
+  return typeof prepared === "function" ? prepared() : prepared;
+}
+
+/**
+ * Send a message whose PENDING row is already committed. An error while preparing (media, channel
+ * settings, messaging window) happens before any provider request, so it is a plain failure that
+ * staff may send again. Only an error from the provider call itself is unknown, returned as null.
+ */
+async function deliverCommittedMessage(
+  tenantId: string, channel: string, to: string | null, text: string, attachment?: Attachment | null
+): Promise<ChannelDeliveryResult | null> {
+  let prepared: PreparedDelivery;
+  try {
+    prepared = await prepareChannelDelivery(tenantId, channel, to, text, attachment);
+  } catch (error) {
+    console.error("[BMS] Inbox outbound preparation failed before contacting the provider:", error);
+    return { delivered: false, providerMessageIds: [] };
+  }
+  if (typeof prepared !== "function") return prepared;
+  try {
+    return await prepared();
+  } catch (error) {
+    // We cannot prove whether an external request was accepted. Keep PENDING so
+    // a second click cannot automatically send the same message again.
+    console.error("[BMS] Inbox outbound delivery outcome is unknown:", error);
+    return null;
+  }
+}
+
+/** Everything that must be known before a provider is contacted. This function never contacts one. */
+async function prepareChannelDelivery(
+  tenantId: string, channel: string, to: string | null, text: string, attachment?: Attachment | null
+): Promise<PreparedDelivery> {
   if (!to) return { delivered: false, providerMessageIds: [] };
   // Fake-data conversations must exercise the Inbox flow without contacting real channel APIs.
   if (isFakeCustomerRef(to)) return { delivered: true, providerMessageIds: [] };
@@ -1639,7 +1829,7 @@ export async function deliverToChannelTracked(
     if (outText) messages.push({ type: "text", text: outText });
     if (img) messages.push({ type: "image", originalContentUrl: img, previewImageUrl: img });
     if (messages.length === 0) return { delivered: false, providerMessageIds: [] };
-    try {
+    return async () => { try {
       const resp = await fetch("https://api.line.me/v2/bot/message/push", {
         method: "POST",
         signal: AbortSignal.timeout(15_000),
@@ -1657,7 +1847,7 @@ export async function deliverToChannelTracked(
       console.error("[BMS] LINE push failed:", e);
       // A transport failure does not prove that LINE rejected the request.
       return { delivered: false, providerMessageIds: [], uncertain: true };
-    }
+    } };
   }
 
   if (channel === "facebook" || channel === "instagram") {
@@ -1697,6 +1887,7 @@ export async function deliverToChannelTracked(
       }
       return { response, bodyText, providerMessageId };
     };
+    return async () => {
     let ok = true;
     let acceptedParts = 0;
     let lastFailed: { response: Response; bodyText: string } | null = null;
@@ -1730,6 +1921,7 @@ export async function deliverToChannelTracked(
       return { delivered: false, providerMessageIds,
         ...(acceptedParts > 0 ? { partial: true } : { uncertain: true }) };
     }
+    };
   }
 
   // web (ตอบผ่าน HTTP response) / tiktok (ยังไม่ผูก API) → persist อย่างเดียว
@@ -1742,6 +1934,57 @@ export async function deliverToChannel(
   return (await deliverToChannelTracked(tenantId, channel, to, text, attachment)).delivered;
 }
 
+/**
+ * Lock the conversation before its messages, the same order as sends, retries and Meta echoes.
+ * With the lock held, an echo has either already written its own row (merged below) or will find
+ * the provider id we are about to save.
+ */
+async function lockConversationOfMessage(client: PoolClient, tenantId: string, messageId: string): Promise<void> {
+  await client.query(
+    `SELECT id FROM bms_conversations
+      WHERE tenant_id=$1 AND id=(SELECT conversation_id FROM bms_messages WHERE tenant_id=$1 AND id=$2)
+      FOR UPDATE`,
+    [tenantId, messageId]
+  );
+}
+
+/** Fold a Meta echo that arrived before we knew the provider id into the message it repeats. */
+async function mergeEarlyEchoes(
+  client: PoolClient, tenantId: string, messageId: string, providerMessageIds: string[], source: "staff" | "ai"
+): Promise<void> {
+  const merged = await client.query(
+    `WITH ours AS (
+       SELECT id, conversation_id FROM bms_messages WHERE tenant_id=$1 AND id=$2
+     ), echo AS (
+       DELETE FROM bms_messages e USING ours
+        WHERE e.tenant_id=$1 AND e.conversation_id=ours.conversation_id AND e.id<>ours.id
+          AND e.direction='OUT' AND e.sender LIKE 'provider:%' AND (e.meta->'providerMessageIds') ?| $3::text[]
+        RETURNING e.meta
+     ), seen AS (
+       SELECT MAX(meta->>'echoedAt') AS echoed, MAX(meta->>'deliveredAt') AS delivered, MAX(meta->>'readAt') AS read
+         FROM echo HAVING COUNT(*)>0
+     )
+     UPDATE bms_messages m
+        SET meta=m.meta || jsonb_strip_nulls(jsonb_build_object(
+              'echoedAt', seen.echoed, 'deliveredAt', seen.delivered, 'readAt', seen.read,
+              'status', CASE WHEN m.meta->>'status'<>'SENT' THEN NULL
+                             WHEN seen.read IS NOT NULL THEN 'READ'
+                             WHEN seen.delivered IS NOT NULL THEN 'DELIVERED' END))
+       FROM seen WHERE m.tenant_id=$1 AND m.id=$2
+      RETURNING m.conversation_id`,
+    [tenantId, messageId, providerMessageIds]
+  );
+  if (!merged.rowCount) return;
+  // The echo had marked the chat as answered from outside BMS; restore who really spoke last.
+  await client.query(
+    `UPDATE bms_conversations SET last_sender_type=$3, updated_at=now()
+      WHERE tenant_id=$1 AND id=$2
+        AND NOT EXISTS (SELECT 1 FROM bms_messages newer
+                         WHERE newer.tenant_id=$1 AND newer.conversation_id=$2 AND newer.id>$4::bigint)`,
+    [tenantId, merged.rows[0].conversation_id, source, messageId]
+  );
+}
+
 export async function recordAiReplyDelivery(
   tenantId: string,
   messageId: string,
@@ -1751,6 +1994,7 @@ export async function recordAiReplyDelivery(
   const client = await getClient();
   try {
     await beginTenantTx(client, tenantId);
+    if (bounded.length) await lockConversationOfMessage(client, tenantId, messageId);
     const updated = await client.query<{ conversation_id: string }>(
       `UPDATE bms_messages
           SET meta=meta || jsonb_build_object('delivered',
@@ -1765,6 +2009,7 @@ export async function recordAiReplyDelivery(
         RETURNING conversation_id`,
       [tenantId, messageId, delivery.delivered, JSON.stringify(bounded), Boolean(delivery.partial), Boolean(delivery.uncertain)],
     );
+    if (bounded.length) await mergeEarlyEchoes(client, tenantId, messageId, bounded, "ai");
     await client.query("COMMIT");
     if (updated.rows[0]) publishInboxChanged(tenantId, updated.rows[0].conversation_id, "MESSAGES_CHANGED", "ai", messageId);
   } catch (error) {
@@ -1783,6 +2028,8 @@ async function finalizeInboxOutbound(
   try {
     client = await getClient();
     await beginTenantTx(client, tenantId);
+    const providerIds = delivery.providerMessageIds.filter(Boolean);
+    if (providerIds.length) await lockConversationOfMessage(client, tenantId, messageId);
     await client.query(
       `UPDATE bms_messages SET meta = meta || $3::jsonb || jsonb_build_object(
           'delivered', CASE WHEN meta->>'status' IN ('DELIVERED','READ') THEN true
@@ -1795,6 +2042,7 @@ async function finalizeInboxOutbound(
         status: delivery.partial ? "PARTIAL" : delivery.uncertain ? "PENDING" : outboundStatus(channel, delivery.delivered),
         providerMessageIds: delivery.providerMessageIds })]
     );
+    if (providerIds.length) await mergeEarlyEchoes(client, tenantId, messageId, providerIds, source);
     await client.query("COMMIT");
     publishInboxChanged(tenantId, conversationId, "MESSAGES_CHANGED", source, messageId);
     return true;
@@ -1809,14 +2057,22 @@ async function finalizeInboxOutbound(
   }
 }
 
+const withCouponWalletLink = (text: string, link: string) => `${text}\n\nดูคูปองของคุณ / View your coupons:\n${link}`;
+
+/**
+ * `idempotencyKey` identifies one draft. Sending the same draft again returns the stored outcome
+ * without a second message; the same key with other content is refused. A caller without a key
+ * (older Mobile builds) keeps the previous behaviour.
+ */
 export async function sendStaffMessage(
   tenantId: string,
   conversationId: string,
   body: string,
   staff: string | null,
   attachment?: Attachment | null,
-  options: { restrictedUserId?: string } = {}
+  options: { restrictedUserId?: string; idempotencyKey?: string | null } = {}
 ): Promise<SendResult> {
+  const requestKey = options.idempotencyKey?.trim() || null;
   const text = (body || "").trim();
   const att = attachment?.url ? attachment : null;
   if (!text && !att) return { status: "EMPTY" };
@@ -1844,6 +2100,25 @@ export async function sendStaffMessage(
       await client.query("COMMIT");
       return { status: "NOT_FOUND" };
     }
+    if (requestKey) {
+      // The conversation lock above serializes two copies of the same request.
+      const earlier = await client.query<{ id: string; body: string; meta: any }>(
+        `SELECT id, body, meta FROM bms_messages
+          WHERE tenant_id = $1 AND conversation_id = $2 AND direction = 'OUT'
+            AND meta->>'idempotencyKey' = $3 LIMIT 1`,
+        [tenantId, conversationId, requestKey]
+      );
+      if (earlier.rows[0]) {
+        await client.query("COMMIT");
+        const { id, body: sentBody, meta } = earlier.rows[0];
+        const sameText = sentBody === (meta?.couponWalletLink ? withCouponWalletLink(text, meta.couponWalletLink) : text);
+        if (!sameText || (meta?.attachment?.url ?? null) !== (att?.url ?? null)) return { status: "REQUEST_MISMATCH" };
+        const state = meta?.status;
+        return { status: "SENT", delivered: meta?.delivered === true,
+          ...(state === "PARTIAL" ? { partial: true } : {}), ...(state === "PENDING" ? { uncertain: true } : {}),
+          ...(state === "FAILED" ? { deliveryFailed: true } : {}), messageId: String(id) };
+      }
+    }
     // Check conversation access before revealing whether an attachment exists.
     if (att) await outboundInboxMediaUrl(tenantId, att.url);
     channel = conv.rows[0].channel;
@@ -1861,7 +2136,7 @@ export async function sendStaffMessage(
         if (assigned) {
           const token = createCouponWalletToken({ tenantId, customerId });
           couponWalletLink = absoluteUrl(`/coupon/wallet?t=${encodeURIComponent(token)}`);
-          outgoingText = `${text}\n\nดูคูปองของคุณ / View your coupons:\n${couponWalletLink}`;
+          outgoingText = withCouponWalletLink(text, couponWalletLink);
         }
         await client.query("RELEASE SAVEPOINT inbox_coupon_assign");
       } catch (error) {
@@ -1876,7 +2151,7 @@ export async function sendStaffMessage(
       [tenantId, conversationId, outgoingText, `staff:${staff ?? "admin"}`, JSON.stringify({
         delivered: false, status: channelSupportsPush(channel) ? "PENDING" : "SENT",
         simulated: isFakeCustomerRef(customerRef), attachment: att, couponWalletLink,
-        providerMessageIds: [],
+        providerMessageIds: [], ...(requestKey ? { idempotencyKey: requestKey } : {}),
       })]
     );
     messageId = String(inserted.rows[0].id);
@@ -1899,15 +2174,8 @@ export async function sendStaffMessage(
     client.release();
   }
   publishInboxChanged(tenantId, conversationId, "MESSAGES_CHANGED", "staff", messageId);
-  let delivery: ChannelDeliveryResult;
-  try {
-    delivery = await deliverToChannelTracked(tenantId, channel, customerRef, outgoingText, att);
-  } catch (error) {
-    // We cannot prove whether an external request was accepted. Keep PENDING so
-    // a second click cannot automatically send the same message again.
-    console.error("[BMS] Inbox outbound delivery outcome is unknown:", error);
-    return { status: "SENT", delivered: false, uncertain: true, messageId };
-  }
+  const delivery = await deliverCommittedMessage(tenantId, channel, customerRef, outgoingText, att);
+  if (!delivery) return { status: "SENT", delivered: false, uncertain: true, messageId };
   const delivered = delivery.delivered;
   const statusSaved = await finalizeInboxOutbound(tenantId, conversationId, messageId, delivery, channel, "staff");
   return { status: "SENT", delivered, ...(delivery.partial ? { partial: true } : {}),
@@ -1979,13 +2247,8 @@ async function sendAutomatedInboxMessage(
     client.release();
   }
   publishInboxChanged(tenantId, conversationId, "MESSAGES_CHANGED", "ai", messageId);
-  let delivery: ChannelDeliveryResult;
-  try {
-    delivery = await deliverToChannelTracked(tenantId, channel, customerRef, text);
-  } catch (error) {
-    console.error("[BMS] Inbox automated delivery outcome is unknown:", error);
-    return { status: "SENT", delivered: false, uncertain: true, messageId };
-  }
+  const delivery = await deliverCommittedMessage(tenantId, channel, customerRef, text);
+  if (!delivery) return { status: "SENT", delivered: false, uncertain: true, messageId };
   const statusSaved = await finalizeInboxOutbound(tenantId, conversationId, messageId, delivery, channel, "ai");
   return { status: "SENT", delivered: delivery.delivered,
     ...(delivery.partial ? { partial: true } : {}), ...(delivery.uncertain ? { uncertain: true } : {}),
@@ -2039,7 +2302,21 @@ export async function retryMessage(
   let att: Attachment | null = null;
   try {
     await beginTenantTx(client, tenantId);
-    // The row lock serializes claims; the PENDING state survives a provider or DB outage.
+    // Conversation first, then message: the same order as saving a delivery result, so a retry
+    // cannot deadlock with it. The PENDING state survives a provider or DB outage.
+    const conv = await client.query<{ channel: string; customer_ref: string | null }>(
+      `SELECT channel, customer_ref FROM bms_conversations
+        WHERE tenant_id = $1
+          AND id = (SELECT conversation_id FROM bms_messages WHERE tenant_id = $1 AND id = $2 AND direction = 'OUT')
+          AND ($3::uuid IS NULL OR assigned_to_user_id = $3::uuid OR EXISTS (
+            SELECT 1 FROM bms_conversation_helpers h
+             WHERE h.tenant_id = bms_conversations.tenant_id
+               AND h.conversation_id = bms_conversations.id AND h.user_id = $3::uuid
+          ))
+        FOR UPDATE`,
+      [tenantId, messageId, options.restrictedUserId ?? null]
+    );
+    if (conv.rowCount === 0) { await client.query("COMMIT"); return { status: "NOT_FOUND" }; }
     const m = await client.query<{ conversation_id: string; body: string; meta: any }>(
       `SELECT conversation_id, body, meta FROM bms_messages
         WHERE tenant_id = $1 AND id = $2 AND direction = 'OUT' FOR UPDATE`,
@@ -2047,18 +2324,6 @@ export async function retryMessage(
     );
     if (m.rowCount === 0) { await client.query("COMMIT"); return { status: "NOT_FOUND" }; }
     const row = m.rows[0];
-    const conv = await client.query<{ channel: string; customer_ref: string | null }>(
-      `SELECT channel, customer_ref FROM bms_conversations
-        WHERE tenant_id = $1 AND id = $2
-          AND ($3::uuid IS NULL OR assigned_to_user_id = $3::uuid OR EXISTS (
-            SELECT 1 FROM bms_conversation_helpers h
-             WHERE h.tenant_id = bms_conversations.tenant_id
-               AND h.conversation_id = bms_conversations.id AND h.user_id = $3::uuid
-          ))
-        FOR UPDATE`,
-      [tenantId, row.conversation_id, options.restrictedUserId ?? null]
-    );
-    if (conv.rowCount === 0) { await client.query("COMMIT"); return { status: "NOT_FOUND" }; }
     channel = conv.rows[0].channel;
     const currentStatus = row.meta?.status ?? (typeof row.meta?.delivered === "boolean"
       ? outboundStatus(channel, row.meta.delivered) : null);
@@ -2089,13 +2354,8 @@ export async function retryMessage(
     client.release();
   }
   publishInboxChanged(tenantId, conversationId, "MESSAGES_CHANGED", "staff", messageId);
-  let delivery: ChannelDeliveryResult;
-  try {
-    delivery = await deliverToChannelTracked(tenantId, channel, customerRef, body, att);
-  } catch (error) {
-    console.error("[BMS] Inbox retry delivery outcome is unknown:", error);
-    return { status: "SENT", delivered: false, uncertain: true };
-  }
+  const delivery = await deliverCommittedMessage(tenantId, channel, customerRef, body, att);
+  if (!delivery) return { status: "SENT", delivered: false, uncertain: true };
   const statusSaved = await finalizeInboxOutbound(tenantId, conversationId, messageId, delivery, channel, "staff");
   return { status: "SENT", delivered: delivery.delivered,
     ...(delivery.partial ? { partial: true } : {}), ...(delivery.uncertain ? { uncertain: true } : {}),

@@ -132,6 +132,7 @@ test("staff file download denies unrelated Sales before reading storage", async 
     "@/lib/bms/adminRouteAuth": { authorizeAdminRoute: async () => ({ ok: true, tenantId: "tenant-a",
       adminId: "sales-a", admin: { role: "Sales" } }), authorizePlatformAdminRoute: async () => ({ ok: false, status: 403 }) },
     "@/lib/bms/inbox": { canAccessInboxConversation: async () => allowed },
+    "@/lib/bms/recordBranch": {},
     "@/lib/bms/storedFileKinds": storedFileKinds,
     "@/lib/bms/reportEngine": {}, "@/lib/bms/permissions": {},
     "@/lib/log/routeError": { withRouteErrorLog: (_name: string, handler: unknown) => handler },
