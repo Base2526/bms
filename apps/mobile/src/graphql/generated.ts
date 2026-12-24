@@ -3916,6 +3916,7 @@ export type SchemaBmsMenuProfitWeight = {
 export type SchemaBmsMessage = {
   __typename?: 'BmsMessage';
   attachment: Maybe<SchemaBmsMessageAttachment>;
+  attachments: Array<SchemaBmsMessageAttachment>;
   body: Scalars['String']['output'];
   canReportDelivery: Scalars['Boolean']['output'];
   createdAt: Scalars['String']['output'];
@@ -5354,6 +5355,8 @@ export type SchemaBmsPosBoardGameCopy = {
 /** แยกกลุ่มบิลหนึ่งกลุ่มไปเปิดเป็น session ใหม่บนโต๊ะว่าง */
 export type SchemaBmsPosBoardGameDetachBillingGroupInput = {
   allowOverCapacity: InputMaybe<Scalars['Boolean']['input']>;
+  /** ยืนยันโดยพนักงานเมื่อโต๊ะมีการจอง (ปฏิเสธครั้งแรกด้วย reason BOARD_GAME_RESERVATION_CONFLICT) */
+  allowReservationConflict: InputMaybe<Scalars['Boolean']['input']>;
   billingGroupId: Scalars['ID']['input'];
   cashierUserId: Scalars['ID']['input'];
   idempotencyKey: Scalars['String']['input'];
@@ -5458,6 +5461,8 @@ export type SchemaBmsPosBoardGameOpenInput = {
   alertBeforeMinutes: InputMaybe<Scalars['Int']['input']>;
   /** ยืนยันโดยพนักงานเมื่อจำนวนคนเกินที่นั่งของโต๊ะ */
   allowOverCapacity: InputMaybe<Scalars['Boolean']['input']>;
+  /** ยืนยันโดยพนักงานเมื่อโต๊ะมีการจอง (ปฏิเสธครั้งแรกด้วย reason BOARD_GAME_RESERVATION_CONFLICT) */
+  allowReservationConflict: InputMaybe<Scalars['Boolean']['input']>;
   billingMode: Scalars['String']['input'];
   cashierUserId: Scalars['ID']['input'];
   expectedDurationMinutes: InputMaybe<Scalars['Int']['input']>;
@@ -5575,6 +5580,8 @@ export type SchemaBmsPosBoardGameReturnCopyInput = {
 /** ย้ายหรือรวมที่นั่งโดยคง session กลุ่มบิล tab และออร์เดอร์เดิมทั้งหมด (9.91) */
 export type SchemaBmsPosBoardGameSeatingActionInput = {
   allowOverCapacity: InputMaybe<Scalars['Boolean']['input']>;
+  /** ยืนยันโดยพนักงานเมื่อโต๊ะมีการจอง (ปฏิเสธครั้งแรกด้วย reason BOARD_GAME_RESERVATION_CONFLICT) */
+  allowReservationConflict: InputMaybe<Scalars['Boolean']['input']>;
   cashierUserId: Scalars['ID']['input'];
   idempotencyKey: Scalars['String']['input'];
   pin: Scalars['String']['input'];
@@ -5871,6 +5878,8 @@ export type SchemaBmsPosBoardGameWaitlistEntry = {
 export type SchemaBmsPosBoardGameWaitlistSeatInput = {
   alertBeforeMinutes: InputMaybe<Scalars['Int']['input']>;
   allowOverCapacity: InputMaybe<Scalars['Boolean']['input']>;
+  /** ยืนยันโดยพนักงานเมื่อโต๊ะมีการจอง (ปฏิเสธครั้งแรกด้วย reason BOARD_GAME_RESERVATION_CONFLICT) */
+  allowReservationConflict: InputMaybe<Scalars['Boolean']['input']>;
   billingMode: Scalars['String']['input'];
   cashierUserId: Scalars['ID']['input'];
   entryId: Scalars['ID']['input'];
@@ -11481,6 +11490,8 @@ export type SchemaMutation = {
   bmsCancelOrder: Scalars['Boolean']['output'];
   bmsCancelPurchaseOrder: Scalars['Boolean']['output'];
   bmsCancelRestockSubscription: Scalars['Boolean']['output'];
+  /** Cancels a draft nobody approved and frees its customers for another campaign this month. */
+  bmsCancelRetentionCampaignDraft: SchemaBmsRetentionCampaignResult;
   bmsCancelShipment: Scalars['Boolean']['output'];
   bmsCancelStockCount: SchemaBmsMobileStockCountActionResult;
   bmsCancelStockTransfer: SchemaBmsMobileStockTransferActionResult;
@@ -12128,6 +12139,12 @@ export type SchemaMutationBmsCancelPurchaseOrderArgs = {
 
 export type SchemaMutationBmsCancelRestockSubscriptionArgs = {
   id: Scalars['ID']['input'];
+};
+
+
+export type SchemaMutationBmsCancelRetentionCampaignDraftArgs = {
+  campaignId: Scalars['ID']['input'];
+  confirmed: Scalars['Boolean']['input'];
 };
 
 
@@ -13515,6 +13532,7 @@ export type SchemaMutationBmsSendMessageArgs = {
   attachment: InputMaybe<SchemaBmsAttachmentInput>;
   body: InputMaybe<Scalars['String']['input']>;
   id: Scalars['ID']['input'];
+  idempotencyKey: InputMaybe<Scalars['String']['input']>;
 };
 
 
@@ -17290,6 +17308,8 @@ export type BmsPosBoardGameCheckoutCopyInput = {
 /** แยกกลุ่มบิลหนึ่งกลุ่มไปเปิดเป็น session ใหม่บนโต๊ะว่าง */
 export type BmsPosBoardGameDetachBillingGroupInput = {
   allowOverCapacity: boolean | null | undefined;
+  /** ยืนยันโดยพนักงานเมื่อโต๊ะมีการจอง (ปฏิเสธครั้งแรกด้วย reason BOARD_GAME_RESERVATION_CONFLICT) */
+  allowReservationConflict: boolean | null | undefined;
   billingGroupId: string | number;
   cashierUserId: string | number;
   idempotencyKey: string;
@@ -17327,6 +17347,8 @@ export type BmsPosBoardGameOpenInput = {
   alertBeforeMinutes: number | null | undefined;
   /** ยืนยันโดยพนักงานเมื่อจำนวนคนเกินที่นั่งของโต๊ะ */
   allowOverCapacity: boolean | null | undefined;
+  /** ยืนยันโดยพนักงานเมื่อโต๊ะมีการจอง (ปฏิเสธครั้งแรกด้วย reason BOARD_GAME_RESERVATION_CONFLICT) */
+  allowReservationConflict: boolean | null | undefined;
   billingMode: string;
   cashierUserId: string | number;
   expectedDurationMinutes: number | null | undefined;
@@ -17407,6 +17429,8 @@ export type BmsPosBoardGameReturnCopyInput = {
 /** ย้ายหรือรวมที่นั่งโดยคง session กลุ่มบิล tab และออร์เดอร์เดิมทั้งหมด (9.91) */
 export type BmsPosBoardGameSeatingActionInput = {
   allowOverCapacity: boolean | null | undefined;
+  /** ยืนยันโดยพนักงานเมื่อโต๊ะมีการจอง (ปฏิเสธครั้งแรกด้วย reason BOARD_GAME_RESERVATION_CONFLICT) */
+  allowReservationConflict: boolean | null | undefined;
   cashierUserId: string | number;
   idempotencyKey: string;
   pin: string;
@@ -17509,6 +17533,8 @@ export type BmsPosBoardGameWaitlistCloseInput = {
 export type BmsPosBoardGameWaitlistSeatInput = {
   alertBeforeMinutes: number | null | undefined;
   allowOverCapacity: boolean | null | undefined;
+  /** ยืนยันโดยพนักงานเมื่อโต๊ะมีการจอง (ปฏิเสธครั้งแรกด้วย reason BOARD_GAME_RESERVATION_CONFLICT) */
+  allowReservationConflict: boolean | null | undefined;
   billingMode: string;
   cashierUserId: string | number;
   entryId: string | number;

@@ -127,11 +127,15 @@ export const bmsInboxResolvers = {
   },
 
   Mutation: {
-    async bmsSendMessage(_p: unknown, args: { id: string; body?: string; attachment?: Attachment }, ctx: any) {
+    async bmsSendMessage(_p: unknown, args: { id: string; body?: string; attachment?: Attachment; idempotencyKey?: string | null }, ctx: any) {
       await requirePermission(ctx, "inbox.reply");
       await requireConversationAccess(ctx, args.id);
+      if ((args.idempotencyKey?.length ?? 0) > 200) {
+        throw new GraphQLError("idempotencyKey ยาวเกินไป", { extensions: { code: "BAD_USER_INPUT" } });
+      }
       const res = await sendStaffMessage(getTenantId(ctx), args.id, args.body ?? "", actorOf(ctx), args.attachment ?? null,
-        isRestrictedToOwn(ctx) ? { restrictedUserId: String(ctx.admin.id) } : {});
+        { ...(isRestrictedToOwn(ctx) ? { restrictedUserId: String(ctx.admin.id) } : {}),
+          ...(args.idempotencyKey ? { idempotencyKey: args.idempotencyKey } : {}) });
       if (res.status === "SENT") {
         return {
           status: "SENT",
@@ -146,7 +150,8 @@ export const bmsInboxResolvers = {
             res.delivered ? "ส่งข้อความแล้ว" : "บันทึกใน Inbox แล้ว ช่องทางนี้ยังไม่รองรับการส่งออกจาก Inbox",
         };
       }
-      const msg: Record<string, string> = { NOT_FOUND: "ไม่พบบทสนทนา", EMPTY: "ข้อความว่าง" };
+      const msg: Record<string, string> = { NOT_FOUND: "ไม่พบบทสนทนา", EMPTY: "ข้อความว่าง",
+        REQUEST_MISMATCH: "คำขอนี้เคยใช้ส่งข้อความอื่นแล้ว กรุณากดส่งอีกครั้ง" };
       return { status: res.status, delivered: false, needsReview: false, message: msg[res.status] ?? "ส่งไม่ได้" };
     },
 
@@ -299,12 +304,15 @@ export const bmsInboxResolvers = {
       const rows = await listMessages(getTenantId(ctx), p.id, args.limit ?? 80, readScope(ctx));
       const channel = p.channel;
       return rows.map((m: any) => {
-        const att = m.meta?.attachment;
-        // Staff history uses the session-protected route even after an external
-        // provider's 30-day media capability expires.
-        const privateMedia = typeof att?.url === "string"
-          ? /^\/api\/bms\/inbox\/media\/([1-9][0-9]*)\?token=/.exec(att.url)
-          : null;
+        const files = (Array.isArray(m.meta?.attachments) ? m.meta.attachments : m.meta?.attachment ? [m.meta.attachment] : [])
+          .filter((att: any) => safeInboxAttachmentUrl(att?.url))
+          .map((att: any) => {
+            // Staff history uses the session-protected route even after an external
+            // provider's 30-day media capability expires.
+            const privateMedia = /^\/api\/bms\/inbox\/media\/([1-9][0-9]*)\?token=/.exec(att.url);
+            return { url: privateMedia ? `/api/files/${privateMedia[1]}` : att.url,
+              name: att.name ?? null, mimeType: att.mimeType ?? null, isImage: isImageMime(att.mimeType) };
+          });
         // status เฉพาะ OUT · msg เก่า (ไม่มี meta.status) → derive จาก delivered
         const status = m.direction === "OUT"
           ? (m.meta?.status ?? (typeof m.meta?.delivered === "boolean" ? outboundStatus(channel, m.meta.delivered) : null))
@@ -312,10 +320,8 @@ export const bmsInboxResolvers = {
         return {
           id: String(m.id), direction: m.direction, body: m.body,
           sender: m.sender ?? null, createdAt: toISO(m.created_at),
-          attachment: safeInboxAttachmentUrl(att?.url)
-            ? { url: privateMedia ? `/api/files/${privateMedia[1]}` : att.url,
-                name: att.name ?? null, mimeType: att.mimeType ?? null, isImage: isImageMime(att.mimeType) }
-            : null,
+          attachment: files[0] ?? null,
+          attachments: files,
           status,
           canReportDelivery: channelSupportsPush(channel),
         };

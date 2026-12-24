@@ -6,6 +6,7 @@ import vm from "node:vm";
 import { resolveWebChatSession } from "../apps/web/lib/bms/webChatSession.ts";
 import { signCustomerToken } from "../apps/web/lib/bms/customerSecurityToken.ts";
 import { readBoundedWebhookText } from "../apps/web/lib/bms/webhookBody.ts";
+import { loadWithStubs } from "./testing/webhookHarness.mts";
 
 test("web sessions are server-issued, tenant-scoped and stable across messages", () => {
   const first = resolveWebChatSession("tenant-a", undefined);
@@ -62,6 +63,7 @@ test("real route keeps reply/sessionId contract, rejects forgery before pipeline
   const source = readFileSync(new URL("../apps/web/app/api/bms/web/webhook/[tenantId]/route.ts", import.meta.url), "utf8");
   const calls: any[] = [];
   const claimed = new Set<string>();
+  const buckets = new Map<string, number>();
   let crmEnabled = true;
   const mocks: Record<string, any> = {
     "next/server": { NextResponse: { json: (data: unknown, options: unknown) => ({ data, options }) } },
@@ -72,7 +74,12 @@ test("real route keeps reply/sessionId contract, rejects forgery before pipeline
     "@/lib/bms/businessModules": { isBusinessModuleAccessAllowed: async (_tenant: string, required: string[]) => {
       assert.equal(required.join(), "CRM"); return crmEnabled;
     } },
-    "@/lib/bms/rateLimit": { rateLimit: async () => ({ ok: true }) },
+    "@/lib/bms/rateLimit": { rateLimit: async (key: string, limit: number) => {
+      buckets.set(key, (buckets.get(key) ?? 0) + 1);
+      return { ok: buckets.get(key)! <= limit, retryAfter: 7 };
+    } },
+    "@/lib/bms/webhookRateLimit": loadWithStubs("apps/web/lib/bms/webhookRateLimit.ts",
+      { crypto: require("node:crypto"), "./rateLimit": { rateLimit: async () => ({ ok: true }) } }),
     "@/lib/bms/webhookBody": { readBoundedWebhookText },
     "@/lib/bms/inbox": { logConversation: async (...args: any[]) => { calls.push(args); } },
     "@/lib/bms/inboundEvents": { claimInboundEvent: async (_tenant: string, _channel: string, key: string | null) => {
@@ -152,4 +159,17 @@ test("real route keeps reply/sessionId contract, rejects forgery before pipeline
     assert.equal(unknown.options.status, 404, tenantId);
   }
   assert.equal(calls.length, beforeInvalid, "unknown or inactive shops must not run the pipeline");
+
+  // One noisy caller is stopped before the shop's own budget, whatever it sends.
+  buckets.clear();
+  const from = (ip: string) => ({ "x-forwarded-for": ip });
+  let blocked = 0;
+  for (let index = 0; index < 200; index += 1) {
+    const answer = await post(index % 2 ? { message: "FAKE spam" } : { message: "x", sessionId: "bad.token" }, TENANT_A, from("203.0.113.9"));
+    if (answer.options.status === 429) { blocked += 1; assert.equal(answer.options.headers["retry-after"], "7"); }
+  }
+  assert.equal(blocked, 140);
+  assert.ok(buckets.get(`web:${TENANT_A}`)! <= 60, "refused and invalid requests spend nothing of the shop");
+  assert.equal((await post({ message: "FAKE real customer" }, TENANT_A, from("203.0.113.10"))).data.reply, "FAKE reply");
+  assert.ok(![...buckets.keys()].some((key) => key.includes("203.0.113")), "an address is never stored as a key");
 });
