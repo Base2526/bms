@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
 
+import * as webhookBody from "../apps/web/lib/bms/webhookBody.ts";
+
 const require = createRequire(new URL("../apps/web/package.json", import.meta.url));
 const ts = require("typescript") as typeof import("typescript");
 const source = ts.transpileModule(
@@ -27,6 +29,7 @@ function routeHarness(hasPermission: boolean) {
     },
     "@/lib/bms/receiptDelivery": { sendReceipt: async () => { deliveries++; return { status: "SENT" }; } },
     "@/lib/bms/posApprovals": { posPermissionDeniedMessage: async () => "Ask a manager for pos.sell" },
+    "@/lib/bms/webhookBody": webhookBody,
     "@/lib/log/routeError": { withRouteErrorLog: (_name: string, handler: unknown) => handler },
   };
   new Function("require", "module", "exports", source)((name: string) => {
