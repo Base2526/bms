@@ -173,6 +173,60 @@ export type QueryClient = {
   query<T extends QueryResultRow = QueryResultRow>(text: string, params?: any[]): Promise<QueryResult<T>>;
 };
 
+/** A booked table needs an explicit staff confirmation before anybody else sits there. */
+export class BoardGameReservationConflictError extends Error {
+  constructor(readonly reservedFor: string) {
+    super("โต๊ะนี้มีการจองถัดไปและระยะเวลาเล่นอาจทับกัน — กรุณายืนยันการใช้โต๊ะที่มีการจอง");
+    this.name = "BoardGameReservationConflictError";
+  }
+}
+
+/** An open-ended visit has no known end; a booking later than this is another part of the day. */
+const OPEN_ENDED_VISIT_HOURS = 12;
+
+/**
+ * One rule for every way onto a table (open, seat a queue, move, merge, split): a booking that is
+ * not over yet and starts before the visit ends needs an explicit confirmation, which is recorded.
+ * The caller holds the table row, the same lock a new booking takes, so neither can miss the other.
+ */
+async function requireBookedTableConfirmedInTx(client: QueryClient, tenantId: string, input: {
+  locationId: string; tableId: string; until: Date | null; ownReservationId?: string | null; confirmed: boolean;
+}): Promise<string[]> {
+  const booked = await client.query<{ id: string; reserved_for: Date }>(
+    `SELECT id, reserved_for FROM bms_board_game_waitlist
+      WHERE tenant_id = $1 AND location_id = $2 AND reserved_table_id = $3
+        AND kind = 'RESERVATION' AND status IN ('CONFIRMED','WAITING','CALLED')
+        AND ($4::uuid IS NULL OR id <> $4)
+        AND reserved_for + make_interval(mins => reserved_duration_minutes) > now()
+        AND reserved_for < COALESCE($5::timestamptz, now() + make_interval(hours => $6))
+      ORDER BY reserved_for`,
+    [tenantId, input.locationId, input.tableId, input.ownReservationId ?? null, input.until, OPEN_ENDED_VISIT_HOURS]
+  );
+  if (booked.rows.length && !input.confirmed) {
+    throw new BoardGameReservationConflictError(new Date(booked.rows[0].reserved_for).toISOString());
+  }
+  return booked.rows.map((row) => row.id);
+}
+
+/** Read-only: when these visits leave the table, or null when one of them has no known end. */
+async function visitEndInTx(client: QueryClient, tenantId: string, sessionIds: string[]): Promise<Date | null> {
+  const row = await client.query<{ open_ended: boolean; ends_at: Date | null }>(
+    `SELECT bool_or(expected_end_at IS NULL) AS open_ended, max(expected_end_at) AS ends_at
+       FROM bms_board_game_sessions WHERE tenant_id = $1 AND id = ANY($2::uuid[])`,
+    [tenantId, sessionIds]
+  );
+  return row.rows[0]?.open_ended === false ? row.rows[0].ends_at : null;
+}
+
+async function auditReservationOverrideInTx(
+  client: QueryClient, tenantId: string, actorUserId: string | null | undefined, tableId: string,
+  reservationIds: string[], meta: Record<string, unknown>,
+) {
+  if (!reservationIds.length) return;
+  await auditInTx(client, tenantId, actorUserId, "board_game.reservation_conflict_override", tableId,
+    { reservationIds, ...meta });
+}
+
 function money(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;
 }
@@ -1156,10 +1210,14 @@ export async function openBoardGameSession(
     posShiftId?: string | null;
     note?: string | null;
     allowOverCapacity?: boolean | null;
+    /** Staff confirmed the table although it is booked. */
+    allowReservationConflict?: boolean | null;
   },
   actorUserId?: string | null,
   /** Existing tenant transaction used by queue seating. Omit everywhere else. */
   transactionClient?: PoolClient,
+  /** The booking being seated, which never conflicts with itself. */
+  ownReservationId?: string | null,
 ) {
   const key = requestKey(input.idempotencyKey);
   const locationId = uuid(input.locationId, "locationId");
@@ -1184,6 +1242,7 @@ export async function openBoardGameSession(
     locationId, tableId, mode, expected, alertBeforeMinutes, startedAt: requestedStartedAt?.toISOString() ?? null,
     posDeviceId, posShiftId, note: normalizedNote,
     allowOverCapacity: input.allowOverCapacity === true,
+    ...(input.allowReservationConflict === true ? { allowReservationConflict: true } : {}),
     participants: input.participants.map((row) => ({
       rateId: row.rateId ?? null,
       displayName: row.displayName?.trim() || null,
@@ -1235,6 +1294,9 @@ export async function openBoardGameSession(
       [tenantId, tableId]
     );
     if (occupied.rowCount) throw new Error("โต๊ะนี้มีลูกค้าอยู่แล้ว");
+    const overriddenReservations = await requireBookedTableConfirmedInTx(client, tenantId, {
+      locationId, tableId, until: expectedEndAt, ownReservationId, confirmed: input.allowReservationConflict === true,
+    });
     if (posDeviceId && posShiftId) {
       const shift = await client.query(
         `SELECT 1 FROM bms_pos_shifts
@@ -1323,6 +1385,8 @@ export async function openBoardGameSession(
       capacity: seats,
       overCapacity: preparedParticipants.length > seats,
     });
+    await auditReservationOverrideInTx(client, tenantId, actorUserId, tableId, overriddenReservations,
+      { action: "open", sessionId: newSessionId });
     if (ownsTransaction) await client.query("COMMIT");
     return mapSessionRow(result.rows[0]);
   } catch (error) {
@@ -1347,8 +1411,9 @@ export function openBoardGameSessionInTx(
   tenantId: string,
   input: Parameters<typeof openBoardGameSession>[1],
   actorUserId?: string | null,
+  ownReservationId?: string | null,
 ) {
-  return openBoardGameSession(tenantId, input, actorUserId, client);
+  return openBoardGameSession(tenantId, input, actorUserId, client, ownReservationId);
 }
 
 export async function addBoardGameParticipant(
@@ -1583,6 +1648,10 @@ export async function adjustBoardGameSessionTiming(
     const row = current.rows[0];
     const mode = input.billingMode ?? row.billing_mode;
     if (mode !== "OPEN_ENDED" && mode !== "FIXED_DURATION") throw new Error("รูปแบบการคิดเวลาไม่ถูกต้อง");
+    // One minute of difference between the register's clock and the server's is not the future.
+    if (requestedStartedAt && requestedStartedAt.getTime() > Date.now() + 60_000) {
+      throw new Error("เวลาเริ่มต้องไม่อยู่ในอนาคต");
+    }
     const startedAt = requestedStartedAt ?? new Date(row.started_at);
     const expectedDuration = mode === "FIXED_DURATION"
       ? integerInRange(
@@ -1605,8 +1674,13 @@ export async function adjustBoardGameSessionTiming(
     if (startedAt.getTime() !== previousStartedAt.getTime()) {
       await client.query(
         `UPDATE bms_board_game_session_participants
-            SET joined_at = $3, updated_at = now()
-          WHERE tenant_id = $1 AND session_id = $2 AND joined_at = $4`,
+            SET joined_at = $3::timestamptz,
+                -- A player who bought minutes keeps those minutes from the new start.
+                planned_end_at = CASE WHEN time_mode = 'DURATION'
+                                      THEN planned_end_at + ($3::timestamptz - $4::timestamptz)
+                                      ELSE planned_end_at END,
+                updated_at = now()
+          WHERE tenant_id = $1 AND session_id = $2 AND joined_at = $4::timestamptz`,
         [tenantId, sessionId, startedAt, previousStartedAt]
       );
     }
@@ -1618,6 +1692,18 @@ export async function adjustBoardGameSessionTiming(
         WHERE tenant_id = $1 AND id = $2`,
       [tenantId, sessionId, mode, startedAt, expectedDuration, expectedEndAt, alertBeforeMinutes]
     );
+    if (row.billing_mode === "OPEN_ENDED" && mode === "FIXED_DURATION") {
+      // The table now has an end, so everybody still playing on actual time buys the table's time.
+      // DURATION would mean minutes bought by one person; those players are left as they are.
+      await client.query(
+        `UPDATE bms_board_game_session_participants p
+            SET time_mode = 'SESSION_END', updated_at = now()
+           FROM bms_board_game_billing_groups g
+          WHERE p.tenant_id = $1 AND p.session_id = $2 AND p.time_mode = 'ACTUAL' AND p.left_at IS NULL
+            AND g.tenant_id = p.tenant_id AND g.id = p.billing_group_id AND g.status = 'OPEN'`,
+        [tenantId, sessionId]
+      );
+    }
     await client.query(
       `UPDATE bms_board_game_session_participants
           SET time_mode = CASE WHEN $3::timestamptz IS NULL THEN 'ACTUAL' ELSE 'SESSION_END' END,
@@ -1668,7 +1754,7 @@ async function relocateBoardGameSeating(
   tenantId: string,
   sessionIdInput: string,
   targetTableIdInput: string,
-  input: { idempotencyKey: string; allowOverCapacity?: boolean | null },
+  input: { idempotencyKey: string; allowOverCapacity?: boolean | null; allowReservationConflict?: boolean | null },
   action: BoardGameSeatingAction,
   actorUserId?: string | null
 ) {
@@ -1676,7 +1762,8 @@ async function relocateBoardGameSeating(
   const targetTableId = uuid(targetTableIdInput, "targetTableId");
   const key = requestKey(input.idempotencyKey);
   const actionKey = `seating.${action}`;
-  const hash = requestHash({ sessionId, targetTableId, allowOverCapacity: input.allowOverCapacity === true });
+  const hash = requestHash({ sessionId, targetTableId, allowOverCapacity: input.allowOverCapacity === true,
+    ...(input.allowReservationConflict === true ? { allowReservationConflict: true } : {}) });
   const client = await getClient();
   try {
     await beginTenantTx(client, tenantId, actorUserId ? { editorId: actorUserId } : undefined);
@@ -1791,6 +1878,11 @@ async function relocateBoardGameSeating(
       throw new Error(`โต๊ะปลายทางมี ${targetTable.rows[0].seats} ที่นั่ง แต่จะมี ${guestCount} คน — กรุณายืนยันการใช้โต๊ะเกินความจุ`);
     }
 
+    const overriddenReservations = await requireBookedTableConfirmedInTx(client, tenantId, {
+      locationId, tableId: targetTableId, confirmed: input.allowReservationConflict === true,
+      until: await visitEndInTx(client, tenantId, movingSessionIds),
+    });
+
     let movedSeatingId = destinationSeatingId;
     let movedSessionIds = sourceSessionIds;
 
@@ -1885,6 +1977,8 @@ async function relocateBoardGameSeating(
         overCapacity: guestCount > Number(targetTable.rows[0].seats),
       }
     );
+    await auditReservationOverrideInTx(client, tenantId, actorUserId, targetTableId, overriddenReservations,
+      { action, sessionIds: movedSessionIds });
     await client.query("COMMIT");
     return response;
   } catch (error) {
@@ -1899,7 +1993,7 @@ export function moveBoardGameSeating(
   tenantId: string,
   sessionId: string,
   targetTableId: string,
-  input: { idempotencyKey: string; allowOverCapacity?: boolean | null },
+  input: { idempotencyKey: string; allowOverCapacity?: boolean | null; allowReservationConflict?: boolean | null },
   actorUserId?: string | null
 ) {
   return relocateBoardGameSeating(
@@ -1911,7 +2005,7 @@ export function mergeBoardGameSeating(
   tenantId: string,
   sessionId: string,
   targetTableId: string,
-  input: { idempotencyKey: string; allowOverCapacity?: boolean | null },
+  input: { idempotencyKey: string; allowOverCapacity?: boolean | null; allowReservationConflict?: boolean | null },
   actorUserId?: string | null
 ) {
   return relocateBoardGameSeating(
@@ -1931,6 +2025,7 @@ export async function detachBoardGameBillingGroupToTable(
     loanIds?: string[] | null;
     identityHoldIds?: string[] | null;
     allowOverCapacity?: boolean | null;
+    allowReservationConflict?: boolean | null;
     idempotencyKey: string;
   },
   actorUserId?: string | null,
@@ -1940,7 +2035,8 @@ export async function detachBoardGameBillingGroupToTable(
   const loanIds = [...new Set((input.loanIds ?? []).map((id) => uuid(id, "loanId")))].sort();
   const holdIds = [...new Set((input.identityHoldIds ?? []).map((id) => uuid(id, "identityHoldId")))].sort();
   const key = requestKey(input.idempotencyKey);
-  const hash = requestHash({ billingGroupId, targetTableId, loanIds, holdIds, allowOverCapacity: input.allowOverCapacity === true });
+  const hash = requestHash({ billingGroupId, targetTableId, loanIds, holdIds, allowOverCapacity: input.allowOverCapacity === true,
+    ...(input.allowReservationConflict === true ? { allowReservationConflict: true } : {}) });
   const client = await getClient();
   try {
     await beginTenantTx(client, tenantId, actorUserId ? { editorId: actorUserId } : undefined);
@@ -2005,6 +2101,10 @@ export async function detachBoardGameBillingGroupToTable(
       [tenantId, groupRow.location_id, targetTableId]
     );
     if (occupied.rowCount) throw new Error("โต๊ะปลายทางมีลูกค้าอยู่แล้ว");
+    const overriddenReservations = await requireBookedTableConfirmedInTx(client, tenantId, {
+      locationId: groupRow.location_id, tableId: targetTableId, until: source.rows[0].expected_end_at,
+      confirmed: input.allowReservationConflict === true,
+    });
     const people = await client.query<{ active_count: number }>(
       `SELECT count(*) FILTER (WHERE left_at IS NULL)::int AS active_count
          FROM bms_board_game_session_participants
@@ -2117,6 +2217,8 @@ export async function detachBoardGameBillingGroupToTable(
       activeCount, loanCount: loanIds.length, identityHoldCount: movedHoldIds.length,
       overCapacity: activeCount > Number(target.rows[0].seats),
     });
+    await auditReservationOverrideInTx(client, tenantId, actorUserId, targetTableId, overriddenReservations,
+      { action: "detach", sessionId: newSessionId });
     await client.query("COMMIT");
     return response;
   } catch (error) {
@@ -4278,6 +4380,33 @@ export async function closeBoardGameSessionForBilling(
   }
 }
 
+/**
+ * The visit a deposit was paid for no longer exists. What no bill has used becomes refundable; the
+ * money itself still moves only when staff press refund. A deposit used up stays APPLIED.
+ */
+async function releaseReservationDepositInTx(
+  client: QueryClient, tenantId: string, sessionId: string, actorUserId?: string | null,
+) {
+  const released = await client.query<{ id: string; deposit_status: string; refundable: string }>(
+    `UPDATE bms_board_game_waitlist reservation
+        SET deposit_status = CASE WHEN rest.amount > 0 THEN 'REFUND_PENDING' ELSE 'APPLIED' END,
+            updated_at = now()
+       FROM (SELECT w.id, GREATEST(0, p.amount - COALESCE(p.refunded_amount, 0) - COALESCE((
+                      SELECT SUM(a.amount) FROM bms_board_game_reservation_deposit_applications a
+                       WHERE a.tenant_id = w.tenant_id AND a.reservation_id = w.id), 0)) AS amount
+               FROM bms_board_game_waitlist w
+               JOIN bms_payments p ON p.tenant_id = w.tenant_id AND p.id = w.deposit_payment_id AND p.status = 'CONFIRMED'
+              WHERE w.tenant_id = $1 AND w.seated_session_id = $2 AND w.deposit_status = 'PAID') rest
+      WHERE reservation.tenant_id = $1 AND reservation.id = rest.id AND reservation.deposit_status = 'PAID'
+      RETURNING reservation.id, reservation.deposit_status, rest.amount AS refundable`,
+    [tenantId, sessionId]
+  );
+  for (const row of released.rows) {
+    await auditInTx(client, tenantId, actorUserId, "board_game.reservation_deposit_release", row.id,
+      { sessionId, depositStatus: row.deposit_status, refundableAmount: Number(row.refundable) });
+  }
+}
+
 export async function cancelBoardGameSession(
   tenantId: string,
   sessionId: string,
@@ -4384,6 +4513,7 @@ export async function cancelBoardGameSession(
       [tenantId, scopedSessionId, reason]
     );
     await refreshSessionFromGroupsInTx(client, tenantId, scopedSessionId);
+    await releaseReservationDepositInTx(client, tenantId, scopedSessionId, actorUserId);
     await auditInTx(client, tenantId, actorUserId, "board_game.session_cancel", scopedSessionId, {
       previousAmountDue,
       groupCount: cancellable.length,

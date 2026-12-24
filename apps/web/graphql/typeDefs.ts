@@ -2313,6 +2313,7 @@ export const typeDefs = /* GraphQL */ `
     sender: String          # customer | ai | staff:<email>
     createdAt: String!
     attachment: BmsMessageAttachment
+    attachments: [BmsMessageAttachment!]!   # ทุกไฟล์ของข้อความ (attachment = ไฟล์แรก)
     status: String          # (OUT only) PENDING | SENT | DELIVERED | READ | FAILED · null = legacy ไม่มีสถานะ
     canReportDelivery: Boolean!   # ช่องนี้ push/รายงานผลได้ไหม (LINE/FB/IG=true · web/tiktok=false)
   }
@@ -5777,6 +5778,8 @@ export const typeDefs = /* GraphQL */ `
     bmsRevokeRetentionMarketingConsent(customerId: ID!, reason: String!, confirmed: Boolean!): BmsRetentionCampaignResult!
     bmsCreateRetentionCampaignDraft(title: String!, messageBody: String!, maxRecipients: Int!, requestKey: ID!, plannedBudget: String, scheduledStartAt: String, scheduledEndAt: String, targetSegments: [String!], targetMembershipTierIds: [ID!], linkedCouponId: ID, linkedPromotionIds: [ID!], plannedChannels: [String!], audienceFilter: JSON, issueLinkedCoupon: Boolean): BmsRetentionCampaignResult!
     bmsApproveRetentionCampaign(campaignId: ID!, expectedVersion: Int!, confirmed: Boolean!): BmsRetentionCampaignResult!
+    """Cancels a draft nobody approved and frees its customers for another campaign this month."""
+    bmsCancelRetentionCampaignDraft(campaignId: ID!, confirmed: Boolean!): BmsRetentionCampaignResult!
     bmsPauseRetentionCampaign(campaignId: ID!, confirmed: Boolean!): BmsRetentionCampaignResult!
     bmsDispatchRetentionCampaignRecipient(recipientId: ID!, confirmed: Boolean!): BmsRetentionCampaignResult!
     bmsDispatchRetentionCampaignBatch(campaignId: ID!, limit: Int!, confirmed: Boolean!): BmsRetentionBatchResult!
@@ -6018,7 +6021,7 @@ export const typeDefs = /* GraphQL */ `
     bmsSyncShipmentLive(id: ID!): BmsSyncShipmentLiveResult!
 
     # ===== BMS inbox (admin) =====
-    bmsSendMessage(id: ID!, body: String, attachment: BmsAttachmentInput): BmsSendResult!   # ตอบเอง (persist + ยิงกลับช่องทาง) · body หรือ attachment อย่างน้อยหนึ่ง
+    bmsSendMessage(id: ID!, body: String, attachment: BmsAttachmentInput, idempotencyKey: String): BmsSendResult!   # ตอบเอง (persist + ยิงกลับช่องทาง) · body หรือ attachment อย่างน้อยหนึ่ง
     bmsRetryMessage(id: ID!): BmsSendResult!                                                # ส่งข้อความเดิมซ้ำ (จากสถานะ FAILED)
     bmsAssignConversation(id: ID!, userId: ID!): Boolean!            # เปลี่ยน staff หลัก (โอนแชท) — ต้องมี user เสมอ
     bmsAddConversationHelper(id: ID!, userId: ID!): Boolean!         # เพิ่มคนช่วยตอบ (ไม่กระทบ staff หลัก)

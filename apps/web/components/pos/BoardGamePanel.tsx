@@ -623,7 +623,7 @@ export default function BoardGamePanel({ token, cashierUserId, pin, refreshSigna
     if (!response.ok) {
       const message = typeof data?.error === 'string' && data.error ? data.error : posText("ทำรายการไม่สำเร็จ");
       // 4xx = server ตัดสินแล้ว · 5xx/เน็ตหลุด = ไม่รู้ผล ต้องถือคีย์เดิมไว้ยิงซ้ำ
-      throw Object.assign(new Error(message), { decided: response.status < 500 });
+      throw Object.assign(new Error(message), { decided: response.status < 500, status: data?.status });
     }
     return data as Record<string, any>;
   }, [posText, cashierUserId, pin, takeBoardGameWorkspace, token]);
@@ -831,6 +831,7 @@ export default function BoardGamePanel({ token, cashierUserId, pin, refreshSigna
   ) {
     if (busy) return;
     setBusy(name); setError(''); setNotice('');
+    let retryConfirmed = false;
     try {
       const data = await call(action, { idempotencyKey: keyFor(name), ...payload });
       dropKey(name);
@@ -843,11 +844,18 @@ export default function BoardGamePanel({ token, cashierUserId, pin, refreshSigna
       return data;
     } catch (e: any) {
       if (e?.decided) dropKey(name);
-      setError(e instanceof Error ? e.message : posText("ทำรายการไม่สำเร็จ"));
-      return null;
+      if (e?.status === 'RESERVATION_CONFLICT' && payload.allowReservationConflict !== true
+        && window.confirm(posText("โต๊ะนี้มีการจองที่เวลาอาจทับกัน ยืนยันใช้โต๊ะนี้หรือไม่? ระบบจะบันทึกว่าคุณเป็นผู้ยืนยัน"))) {
+        retryConfirmed = true;
+      } else {
+        setError(e instanceof Error ? e.message : posText("ทำรายการไม่สำเร็จ"));
+      }
     } finally {
       setBusy('');
     }
+    // The refusal wrote nothing and its key was dropped, so the confirmed request is a new one.
+    if (!retryConfirmed) return null;
+    await run(name, action, { ...payload, allowReservationConflict: true }, after);
   }
 
   /**

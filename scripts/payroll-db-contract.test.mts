@@ -245,6 +245,11 @@ test("payroll: a mistaken rate can be replaced until its month is approved, othe
     assert.equal(run.blockingIssueCount, 0, "a deliberate workday stays payable");
     assert.equal((await approvePayrollRun(tenant, manager, { runId: run.id, expectedVersion: run.version, approvalNote: "Looks fine", confirmed: true })).status, "OK");
     assert.equal((await voidPayrollRate(tenant, owner, { rateId: right.rateId, reason: "FAKE too late", confirmed: true })).status, "PERIOD_LOCKED");
+    // The approved month was paid without this rate, so a rate from an earlier, still open month is refused too.
+    const backdated = (effectiveFrom: string) => addPayrollRate(tenant, owner,
+      { userId: staff, locationId: branch[0], payBasis: "DAILY", rate: "650", effectiveFrom });
+    assert.equal((await backdated("2031-05-01")).status, "PERIOD_LOCKED");
+    assert.equal((await backdated("2031-08-01")).status, "OK", "months after the approved one stay open");
 
     // bms_app may void a rate but never rewrite its amount.
     const c = await getClient();

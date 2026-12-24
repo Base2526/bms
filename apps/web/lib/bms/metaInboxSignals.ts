@@ -10,9 +10,9 @@ function eventDate(milliseconds: number): Date {
   return new Date(Math.min(milliseconds, Date.now() + 5 * 60_000));
 }
 
-function firstAttachment(signal: Extract<MetaInboxSignal, { kind: "ECHO" }>): Attachment | null {
-  const item = signal.attachments.find((attachment) => attachment.url);
-  return item?.url ? { url: item.url, name: item.title ?? undefined, mimeType: item.mimeType ?? undefined } : null;
+function echoAttachments(signal: Extract<MetaInboxSignal, { kind: "ECHO" }>): Attachment[] {
+  return signal.attachments.flatMap((item) => item.url ? [{ url: item.url, name: item.title ?? undefined,
+    mimeType: item.mimeType ?? (item.type === "image" ? "image/jpeg" : undefined) }] : []);
 }
 
 export async function applyMetaInboxSignals(
@@ -31,6 +31,12 @@ export async function applyMetaInboxSignals(
     for (const signal of signals.slice(0, 200)) {
       if (signal.kind === "ECHO") {
         const occurredAt = eventDate(signal.occurredAt);
+        // Wait for a send of this chat that is saving its provider id right now; if the id is saved
+        // after us instead, that save merges the row written below (inbox.ts mergeEarlyEchoes).
+        await client.query(
+          `SELECT id FROM bms_conversations WHERE tenant_id=$1 AND channel=$2 AND customer_ref=$3 FOR UPDATE`,
+          [tenantId, channel, signal.customerRef],
+        );
         const matched = await client.query<{ id: string; conversation_id: string }>(
           `SELECT m.id,m.conversation_id
              FROM bms_messages m
@@ -43,7 +49,7 @@ export async function applyMetaInboxSignals(
         if (matched.rows[0]) {
           await client.query(
             `UPDATE bms_messages
-                SET meta=meta || jsonb_build_object('echoedAt',$3,'status',
+                SET meta=meta || jsonb_build_object('echoedAt',$3::text,'status',
                   CASE WHEN meta->>'status' IN ('DELIVERED','READ','PARTIAL','PENDING','FAILED')
                     THEN meta->>'status' ELSE 'SENT' END)
               WHERE tenant_id=$1 AND id=$2`,
@@ -56,7 +62,8 @@ export async function applyMetaInboxSignals(
 
         const customerId = await resolveOrCreateCustomer(client, tenantId, channel, signal.customerRef);
         if (!customerId) continue;
-        const attachment = firstAttachment(signal);
+        const attachments = echoAttachments(signal);
+        const attachment = attachments[0] ?? null;
         const preview = messagePreview(signal.text, attachment).slice(0, 500);
         const conversation = await client.query<{ id: string }>(
           `INSERT INTO bms_conversations
@@ -84,7 +91,7 @@ export async function applyMetaInboxSignals(
           [tenantId, conversationId, signal.text, `provider:${channel}`,
             JSON.stringify({ delivered: true, status: "SENT", echoed: true,
               echoedAt: occurredAt.toISOString(), providerMessageIds: [signal.providerMessageId],
-              attachment, attachments: signal.attachments }),
+              attachment, attachments }),
             occurredAt, signal.providerMessageId],
         );
         if (inserted.rowCount) {
@@ -100,7 +107,7 @@ export async function applyMetaInboxSignals(
           `UPDATE bms_messages m
               SET meta=m.meta || jsonb_build_object(
                 'delivered',CASE WHEN m.meta->>'status'='PARTIAL' THEN false ELSE true END,
-                'deliveredAt',$4,
+                'deliveredAt',$4::text,
                 'status',CASE WHEN m.meta->>'status' IN ('READ','PARTIAL') THEN m.meta->>'status' ELSE 'DELIVERED' END)
              FROM bms_conversations c
             WHERE m.tenant_id=$1 AND c.tenant_id=$1 AND c.id=m.conversation_id
@@ -126,7 +133,7 @@ export async function applyMetaInboxSignals(
         `UPDATE bms_messages m
             SET meta=m.meta || jsonb_build_object(
               'delivered',CASE WHEN m.meta->>'status'='PARTIAL' THEN false ELSE true END,
-              'readAt',$4,
+              'readAt',$4::text,
               'status',CASE WHEN m.meta->>'status'='PARTIAL' THEN 'PARTIAL' ELSE 'READ' END)
            FROM bms_conversations c
           WHERE m.tenant_id=$1 AND c.tenant_id=$1 AND c.id=m.conversation_id

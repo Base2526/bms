@@ -6,7 +6,7 @@ import {
   List, Input, Button, Space, Tag, Segmented, message, Alert, Badge,
   Typography, Avatar, Select, Tabs, Empty, Divider, Popover, Tooltip, Switch, Statistic, Modal, Spin,
 } from "antd";
-import { memo, useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from "react";
+import { memo, useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useSyncExternalStore } from "react";
 import Link from "next/link";
 import {
   ReloadOutlined, SendOutlined, UserOutlined,
@@ -25,7 +25,9 @@ import { useBmsPermissions } from "@/app/hooks/useBmsPermissions";
 import { useGlobalInboxStore } from "@/store/globalInboxStore";
 import { useI18n } from "@/lib/i18nContext";
 import { safeStoredLinkUrl } from "@/lib/safeLinkUrl";
+import { newRequestKey } from "@/lib/clientRequestKey";
 import Customer360Panel from "./Customer360Panel";
+import { createInboxDraftStore, EMPTY_DRAFT, type InboxDraftStore } from "./inboxDrafts";
 import messageStyles from "./message.module.css";
 
 type Translate = (key: string, vars?: Record<string, string | number>) => string;
@@ -43,7 +45,7 @@ type Conversation = {
 type Attachment = { url: string; name: string | null; mimeType: string | null; isImage: boolean };
 type Msg = {
   id: string; direction: "IN" | "OUT"; body: string; sender: string | null; createdAt: string;
-  attachment?: Attachment | null; status?: string | null; canReportDelivery?: boolean;
+  attachment?: Attachment | null; attachments?: Attachment[]; status?: string | null; canReportDelivery?: boolean;
 };
 type Note = { id: string; author: string | null; body: string; createdAt: string; mentionedUserIds?: string[] };
 type ProductPickerItem = { sku: string; name: string; active: boolean; price: number; imageUrl?: string | null; variants?: { size: string; available: number }[] };
@@ -107,7 +109,7 @@ const Q_CONV = gql`
       id channel supportsOutboundPush customerRef customerId customerName customerAvatar sourceDisplayName sourceHandle sourceAvatar status tags unread lastMessageAt createdAt
       assignedStaff { ${STAFF_FIELDS} }
       helpers { ${STAFF_FIELDS} }
-      messages(limit: $messageLimit) { id direction body sender createdAt attachment { url name mimeType isImage } status canReportDelivery }
+      messages(limit: $messageLimit) { id direction body sender createdAt attachment { url name mimeType isImage } attachments { url name mimeType isImage } status canReportDelivery }
       systemEvents(limit: $eventLimit) { id kind at actorName targetName statusValue auto }
       notes(limit: $noteLimit) { id author body createdAt mentionedUserIds }
     }
@@ -150,7 +152,7 @@ const Q_COUPONS_PICKER = gql`
     }
   }
 `;
-const M_SEND = gql`mutation ($id: ID!, $body: String, $attachment: BmsAttachmentInput) { bmsSendMessage(id: $id, body: $body, attachment: $attachment) { status delivered needsReview message } }`;
+const M_SEND = gql`mutation ($id: ID!, $body: String, $attachment: BmsAttachmentInput, $idempotencyKey: String) { bmsSendMessage(id: $id, body: $body, attachment: $attachment, idempotencyKey: $idempotencyKey) { status delivered needsReview message } }`;
 const M_RETRY = gql`mutation ($id: ID!) { bmsRetryMessage(id: $id) { status delivered needsReview message } }`;
 const M_ASSIGN = gql`mutation ($id: ID!, $userId: ID!) { bmsAssignConversation(id: $id, userId: $userId) }`;
 const M_HELPER_ADD = gql`mutation ($id: ID!, $userId: ID!) { bmsAddConversationHelper(id: $id, userId: $userId) }`;
@@ -590,7 +592,13 @@ function Inbox() {
     fetchPolicy: "network-only",
     notifyOnNetworkStatusChange: true,
   });
-  const conv = convData?.bmsConversation?.id === activeId ? convData.bmsConversation : null;
+  const [drafts] = useState(() => createInboxDraftStore(newRequestKey));
+  // A refresh that is running or failed keeps the chat already on screen instead of taking it away.
+  const lastConvRef = useRef<any>(null);
+  const loadedConv = convData?.bmsConversation?.id === activeId ? convData.bmsConversation : null;
+  if (loadedConv || (convData && !convLoading && !convError)) lastConvRef.current = loadedConv;
+  const conv = loadedConv
+    ?? ((convLoading || convError) && lastConvRef.current?.id === activeId ? lastConvRef.current : null);
   const showCustomer360Pane = Boolean(conv && !isMobile && !isTablet);
   const selectedCouponCode = useMemo(
     () => latestCouponCodeFromMessages(conv?.messages || []),
@@ -609,6 +617,20 @@ function Inbox() {
   const readStateRef = useRef(new Map<string, { running: boolean; pending: boolean; latestMessageId: string }>());
   const activeIdRef = useRef(activeId);
   activeIdRef.current = activeId;
+  // One refresh at a time. A request that left before a message was saved answers without it, and Apollo
+  // shows whichever answer comes last, so a refresh asked for meanwhile runs after that answer.
+  const convLoadingRef = useRef(convLoading);
+  convLoadingRef.current = convLoading;
+  const convRefreshPending = useRef(false);
+  const refreshConv = useCallback((conversationId: string) => {
+    if (convLoadingRef.current) { convRefreshPending.current = true; return; }
+    void refetchConv(convVariables(conversationId)).catch(() => undefined);
+  }, [refetchConv, convVariables]);
+  useEffect(() => {
+    if (convLoading || !convRefreshPending.current) return;
+    convRefreshPending.current = false;
+    if (activeIdRef.current) refreshConv(activeIdRef.current);
+  }, [convLoading, refreshConv]);
 
   // Refresh the first event immediately, then cap sustained bursts at two list
   // queries per second while guaranteeing one trailing refresh is not lost.
@@ -653,7 +675,7 @@ function Inbox() {
         });
         void refetch();
         if (result.data?.bmsMarkConversationRead === false && activeIdRef.current === conversationId) {
-          void refetchConv(convVariables(conversationId)).catch(() => undefined);
+          refreshConv(conversationId);
         }
       } while (state.pending);
     } catch (error) {
@@ -662,7 +684,7 @@ function Inbox() {
     } finally {
       readStateRef.current.delete(conversationId);
     }
-  }, [markRead, refetch, refetchConv, convVariables]);
+  }, [markRead, refetch, refreshConv]);
 
   // The event contains no customer data; authoritative rows are fetched
   // through RBAC-scoped queries.
@@ -677,11 +699,11 @@ function Inbox() {
       convRefreshTimer.current = setTimeout(() => {
         convRefreshTimer.current = null;
         if (activeIdRef.current === event.conversationId) {
-          void refetchConv(convVariables(event.conversationId));
+          refreshConv(event.conversationId);
         }
       }, 150);
     }
-  }, [inboxChangedData, refetchConv, triggerListRefresh, convVariables]);
+  }, [inboxChangedData, refreshConv, triggerListRefresh]);
 
   useEffect(() => () => {
     if (listRefreshState.current.timer) clearTimeout(listRefreshState.current.timer);
@@ -747,9 +769,9 @@ function Inbox() {
   const handleConversationChanged = useCallback(() => {
     const conversationId = activeIdRef.current;
     if (!conversationId) return;
-    void refetchConv(convVariables(conversationId));
+    refreshConv(conversationId);
     void refetch();
-  }, [convVariables, refetch, refetchConv]);
+  }, [refetch, refreshConv]);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: isMobile ? "calc(100dvh - 48px)" : "calc(100vh - 48px)", minWidth: 0, maxWidth: "100%", overflow: "hidden" }}>
@@ -781,7 +803,7 @@ function Inbox() {
                 </Space>
               </Tooltip>
             )}
-            <Button size={isMobile ? "middle" : "small"} icon={<ReloadOutlined />} onClick={() => { refetch(); if (activeId) refetchConv(convVariables(activeId)); }} loading={loading}>{uiText("admin_ui.en_refresh_56e3b")}</Button>
+            <Button size={isMobile ? "middle" : "small"} icon={<ReloadOutlined />} onClick={() => { refetch(); if (activeId) refreshConv(activeId); }} loading={loading}>{uiText("admin_ui.en_refresh_56e3b")}</Button>
           </Space>
         </Space>
       </div>
@@ -937,9 +959,9 @@ function Inbox() {
         <div style={{ flex: "1 1 0", width: isMobile ? "100%" : undefined, minWidth: 0, minHeight: 0, overflow: "hidden", border: "1px solid var(--app-border, #eee)", borderRadius: 10, padding: isMobile ? 7 : 10, background: PANEL_SURFACE }}>
           {!activeId ? (
             <Empty description={t("admin_inbox.empty_select_conversation")} style={{ marginTop: 120 }} />
-          ) : convLoading ? (
+          ) : convLoading && !conv ? (
             <div style={{ display: "flex", justifyContent: "center", paddingTop: 120 }}><Spin /></div>
-          ) : convError ? (
+          ) : convError && !conv ? (
             <Alert
               closable
               type="error"
@@ -950,8 +972,22 @@ function Inbox() {
           ) : !conv ? (
             <Empty description={t("admin_inbox.conversation_not_found")} style={{ marginTop: 120 }} />
           ) : (
-            <MemoConversationPane key={conv.id} conv={conv} can={can} isMobile={isMobile} onBack={isMobile ? showConversationList : undefined}
-              gender={me?.gender} tenantSlug={tenantSlug} initialTab={initialTab} onChanged={handleConversationChanged} />
+            <div style={{ display: "flex", flexDirection: "column", height: "100%", minHeight: 0 }}>
+              {convError && (
+                <Alert
+                  type="warning"
+                  showIcon
+                  closable
+                  style={{ marginBottom: 6, flexShrink: 0 }}
+                  message={t("admin_inbox.conversation_refresh_failed")}
+                  action={<Button size="small" loading={convLoading} onClick={() => { void refetchConv(convVariables(activeId)).catch(() => undefined); }}>{t("admin_inbox.retry_load")}</Button>}
+                />
+              )}
+              <div style={{ flex: 1, minHeight: 0 }}>
+                <MemoConversationPane key={conv.id} conv={conv} drafts={drafts} can={can} isMobile={isMobile} onBack={isMobile ? showConversationList : undefined}
+                  gender={me?.gender} tenantSlug={tenantSlug} initialTab={initialTab} onChanged={handleConversationChanged} />
+              </div>
+            </div>
           )}
         </div>
         )}
@@ -963,16 +999,19 @@ function Inbox() {
   );
 }
 
-function ConversationPane({ conv, can, onChanged, isMobile = false, onBack, gender, tenantSlug, initialTab }: { conv: any; can: (p: string) => boolean; onChanged: () => void; isMobile?: boolean; onBack?: () => void; gender?: string | null; tenantSlug?: string | null; initialTab?: string | null }) {
+function ConversationPane({ conv, drafts, can, onChanged, isMobile = false, onBack, gender, tenantSlug, initialTab }: { conv: any; drafts: InboxDraftStore; can: (p: string) => boolean; onChanged: () => void; isMobile?: boolean; onBack?: () => void; gender?: string | null; tenantSlug?: string | null; initialTab?: string | null }) {
   const uiText = useUiText();
   const { t } = useI18n();
   // ควบคุม tab เอง (เดิม uncontrolled, default "แชท" เสมอ) เพื่อรองรับ deep-link ?tab=notes
   // จาก mention notification — ใช้ initialTab แค่ตอนเปิดแชทนี้ครั้งแรก ไม่บังคับทับถ้า staff สลับแท็บเอง
   const [activeTabKey, setActiveTabKey] = useState(initialTab === "notes" ? "notes" : "chat");
-  const [reply, setReply] = useState("");
-  const [note, setNote] = useState("");
+  const { reply, note, mentions: noteMentions, attachment: draftAttachment } =
+    useSyncExternalStore(drafts.subscribe, () => drafts.get(conv.id), () => EMPTY_DRAFT);
+  const setReply = (next: string | ((current: string) => string)) =>
+    drafts.patch(conv.id, (current) => ({ reply: typeof next === "function" ? next(current.reply) : next }));
+  const setNote = (next: string) => drafts.patch(conv.id, { note: next });
+  const setDraftAttachment = (next: Attachment | null) => drafts.patch(conv.id, { attachment: next });
   const [noteMentionQuery, setNoteMentionQuery] = useState<string | null>(null);
-  const [noteMentions, setNoteMentions] = useState<{ id: string; name: string }[]>([]);
   // ปิด mention picker (dropdown position:absolute) เสมอเมื่อสลับออกจากแท็บโน้ต — กัน dropdown
   // ค้างเปิดขวางพื้นที่ของแท็บอื่นถ้า pane ที่ไม่ active ยังไม่ถูก unmount เต็มที่
   useEffect(() => {
@@ -983,7 +1022,6 @@ function ConversationPane({ conv, can, onChanged, isMobile = false, onBack, gend
   const [imagePreviewIndex, setImagePreviewIndex] = useState<number | null>(null);
   const [newMessageCount, setNewMessageCount] = useState(0);
   const [uploadAction, setUploadAction] = useState<"image" | "file" | null>(null);
-  const [draftAttachment, setDraftAttachment] = useState<Attachment | null>(null);
   const [productPickerOpen, setProductPickerOpen] = useState(false);
   const [productSearch, setProductSearch] = useState("");
   const [couponPickerOpen, setCouponPickerOpen] = useState(false);
@@ -1027,15 +1065,17 @@ function ConversationPane({ conv, can, onChanged, isMobile = false, onBack, gend
   }, []);
 
   const [send, { loading: sending }] = useMutation(M_SEND, {
-    onCompleted: (d: any) => {
+    onCompleted: (d: any, options: any) => {
       const r = d?.bmsSendMessage;
       if (r?.status === "SENT") {
         (r.needsReview || !r.delivered ? message.warning : message.success)(r.message);
-        setReply("");
-        setDraftAttachment(null);
+        drafts.sent(conv.id, options?.variables?.body ?? "", options?.variables?.attachment?.url ?? null);
         onChanged();
       }
-      else onErr({ message: r?.message });
+      else {
+        if (r?.status === "REQUEST_MISMATCH") drafts.patch(conv.id, { request: null });
+        onErr({ message: r?.message });
+      }
     },
     onError: (e) => {
       forceBottomRef.current = false;
@@ -1055,7 +1095,7 @@ function ConversationPane({ conv, can, onChanged, isMobile = false, onBack, gend
   const [setStatus] = useMutation(M_STATUS, { onCompleted: onChanged, onError: onErr });
   const [saveTags] = useMutation(M_TAGS, { onCompleted: () => { message.success(t("admin_inbox.tags_saved")); onChanged(); }, onError: onErr });
   const [addNote, { loading: noting }] = useMutation(M_NOTE, {
-    onCompleted: () => { message.success(t("admin_inbox.note_added")); setNote(""); setNoteMentions([]); setNoteMentionQuery(null); onChanged(); }, onError: onErr,
+    onCompleted: () => { message.success(t("admin_inbox.note_added")); drafts.patch(conv.id, { note: "", mentions: [] }); setNoteMentionQuery(null); onChanged(); }, onError: onErr,
   });
   const [loadTimeline, { data: tlData, loading: tlLoading }] = useLazyQuery(Q_TIMELINE, { fetchPolicy: "network-only" });
   const [tlThisChatOnly, setTlThisChatOnly] = useState(false);
@@ -1307,6 +1347,7 @@ function ConversationPane({ conv, can, onChanged, isMobile = false, onBack, gend
         id: conv.id,
         body: body || null,
         attachment: attachment ? { url: attachment.url, name: attachment.name, mimeType: attachment.mimeType } : null,
+        idempotencyKey: drafts.requestKey(conv.id, body, attachment?.url ?? null),
       },
     });
   };
@@ -1377,11 +1418,12 @@ function ConversationPane({ conv, can, onChanged, isMobile = false, onBack, gend
   const msgs: Msg[] = conv.messages || [];
   const latestMessageId = msgs[msgs.length - 1]?.id ?? null;
   const chatImages = msgs
-    .filter((m) => m.attachment?.isImage && m.attachment?.url)
-    .map((m) => ({
+    .flatMap((m) => (m.attachments?.length ? m.attachments : m.attachment ? [m.attachment] : [])
+      .filter((file) => file.isImage && file.url).map((file) => ({ m, file })))
+    .map(({ m, file }) => ({
       id: m.id,
-      url: m.attachment!.url,
-      name: m.attachment?.name || "image",
+      url: file.url,
+      name: file.name || "image",
       sender: m.sender,
       createdAt: m.createdAt,
       body: m.body,
@@ -1520,8 +1562,8 @@ function ConversationPane({ conv, can, onChanged, isMobile = false, onBack, gend
     const coupon = isIn ? null : parseCouponShare(m.body);
     const rowClass = `${messageStyles.messageRow} ${isIn ? messageStyles.incomingRow : messageStyles.outgoingRow}`;
     const cardClass = `${messageStyles.card} ${isIn ? messageStyles.incomingCard : messageStyles.outgoingCard}`;
-    const openImage = () => {
-      const idx = chatImages.findIndex((image) => image.id === m.id);
+    const openImage = (url?: unknown) => {
+      const idx = chatImages.findIndex((image) => image.id === m.id && (typeof url !== "string" || image.url === url));
       setImagePreviewIndex(idx >= 0 ? idx : 0);
     };
 
@@ -1611,6 +1653,18 @@ function ConversationPane({ conv, can, onChanged, isMobile = false, onBack, gend
     return (
       <div key={`m-${m.id}`} className={rowClass} style={{ maxWidth: isMobile ? "94%" : "62%" }}>
         {content}
+        {(m.attachments?.length ?? 0) > 1 && (
+          <div data-message-kind="more-files" style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 6 }}>
+            {m.attachments!.slice(1).map((file, index) => file.isImage ? (
+              <button key={file.url} type="button" className={messageStyles.imageButton} style={{ width: 96, height: 96 }} onClick={() => openImage(file.url)}
+                aria-label={t("admin_inbox.view_image_aria", { name: file.name || `${t("admin_inbox.preview_image")} ${index + 2}` })}>
+                <img src={file.url} alt={file.name || uiText("admin_ui.en_image_0e762")} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+              </button>
+            ) : (
+              <a key={file.url} href={file.url} target="_blank" rel="noreferrer">{file.name || t("admin_inbox.file_attachment_fallback")}</a>
+            ))}
+          </div>
+        )}
         <Typography.Text type="secondary" className={messageStyles.meta}>
           {m.sender} · {timeLabel(m.createdAt, uiText)}{statusNode(m)}
         </Typography.Text>
@@ -1956,7 +2010,9 @@ function ConversationPane({ conv, can, onChanged, isMobile = false, onBack, gend
     const cut = noteMentionQuery === null ? note.length : note.length - (noteMentionQuery.length + 1);
     setNote(note.slice(0, cut) + "@" + label + " ");
     setNoteMentionQuery(null);
-    setNoteMentions((prev) => (prev.some((p) => p.id === s.id) ? prev : [...prev, { id: s.id, name: label }]));
+    drafts.patch(conv.id, ({ mentions }) => ({
+      mentions: mentions.some((p) => p.id === s.id) ? mentions : [...mentions, { id: s.id, name: label }],
+    }));
   };
   const submitNote = () => {
     if (!note.trim() || noting) return;   // Enter ยิงได้ทุกจังหวะแล้ว → กันโน้ตว่าง/กดรัวซ้อน mutation

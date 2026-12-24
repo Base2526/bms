@@ -15,6 +15,9 @@ import {
   restaurantRequestSummary,
 } from './restaurantRequestPolicy';
 import {
+  ALL_UNIT_PATTERN,
+  COUNT_UNIT_WORDS,
+  extractUnit,
   looksLikeRequestedItemList,
   parseRequestedItems,
   requestedItemTargetIndex,
@@ -74,6 +77,7 @@ import {
   type AiConversationState,
 } from "./inbox";
 import { listCategories } from "./productCategories";
+import { listProductPacks } from "./productPacks";
 import { listSellableProducts } from "./products";
 import { getStoreProfile, type PaymentAccount } from "./storeProfile";
 import { archetypeNeedsRestockEmphasis, commercePolicyForArchetype } from "./shopArchetypes";
@@ -752,6 +756,8 @@ type OrderMemory = {
   product: string | null;
   size: string | null;
   qty: number | null;
+  /** หน่วยที่ลูกค้านับ ("2 กล่อง") ของสินค้ารายการเดียว */
+  unit?: string | null;
   confirmed: boolean;
   /**
    * รายการทั้งหมดที่ลูกค้าขอ เมื่อขอมาหลายอย่าง
@@ -792,6 +798,28 @@ function availableForSize(product: CatalogSearchProduct, size: string): number {
       (variant) => normalizedCatalogValue(String(variant.size)) === wanted
     )?.available ?? 0
   );
+}
+
+/**
+ * The shop's selling unit for the word the customer counted in. Pieces are the base unit. A word
+ * that names no unit of this product, or more than one, is unknown: the caller must ask, never
+ * order loose pieces instead.
+ */
+async function resolveSellingUnit(
+  tenantId: string, sku: string, size: string, unit: string | null
+): Promise<{ unknown: false; packCode: string | null } | { unknown: true; options: string[] }> {
+  if (!unit) return { unknown: false, packCode: null };
+  const wanted = normalizedCatalogValue(unit);
+  const packs = (await listProductPacks(tenantId, sku)).filter((pack) => pack.active && (pack.size == null || pack.size === size));
+  const matches = new Map(packs.filter((pack) => normalizedCatalogValue(pack.unitName) === wanted)
+    .map((pack) => [pack.isBase ? null : pack.packCode, pack]));
+  if (matches.size === 1) return { unknown: false, packCode: [...matches.keys()][0] };
+  if (!matches.size && COUNT_UNIT_WORDS.some((word) => word === wanted)) return { unknown: false, packCode: null };
+  const base = packs.find((pack) => pack.isBase)?.unitName ?? "ชิ้น";
+  return {
+    unknown: true,
+    options: [...new Set([base, ...packs.filter((pack) => !pack.isBase).map((pack) => `${pack.unitName} (${pack.baseQty} ${base})`)])],
+  };
 }
 
 async function prepareResolvedBasketLines(
@@ -900,6 +928,9 @@ function qtyClaimFromCustomerText(text: string, parsedQty: number | null): numbe
   )[thaiNumber] ?? null;
 }
 
+/** "2 แพ็ค" and "3 ชิ้น" say how many, not which product. */
+const COUNTED_UNIT_RE = new RegExp(`\\d+\\s*(?:${ALL_UNIT_PATTERN}|pcs?|pieces?)`, "gi");
+
 function productHintFromCustomerText(text: string): string | null {
   if (
     /(?:สถานะ|ออร์เดอร์|order).*(?:ถึงไหน|เป็นยังไง|ตรวจ|เช็ค|ดู)/i.test(text) ||
@@ -933,7 +964,7 @@ function productHintFromCustomerText(text: string): string | null {
     .replace(/(?:อยากได้|ต้องการ|ขอซื้อ|ขอสั่ง|สั่งซื้อ|สั่ง|ซื้อ|เอา|รับ|จอง|ยืนยัน|จัดมา|ตกลง|โอเค|เลย)/gi, " ")
     .replace(/(?:เปลี่ยน(?:ไซซ์|size|ขนาด|จำนวน)?(?:เป็น)?|เพิ่มเป็น|ลดเหลือ|แทน)/gi, " ")
     .replace(/(?:ไซซ์|ไซ|size|ขนาด)\s*[:=-]?\s*[A-Za-z0-9.-]+/gi, " ")
-    .replace(/\d+\s*(?:ชิ้น|คู่|อัน|ตัว|ชุด|pcs?|pieces?)/gi, " ")
+    .replace(COUNTED_UNIT_RE, " ")
     .replace(/(?:หนึ่ง|นึง|สอง|สาม|สี่|ห้า)\s*(?:ชิ้น|คู่|อัน|ตัว|ชุด)/gi, " ")
     .replace(/(?:ชิ้น|คู่|อัน|ตัว|ชุด)(?:หนึ่ง|นึง)/gi, " ")
     .replace(/(?:จำนวน)\s*\d+/gi, " ")
@@ -1072,6 +1103,7 @@ function buildOrderMemory(
   let product: string | null = null;
   let size: string | null = null;
   let qty: number | null = null;
+  let unit: string | null = null;
   let items: OrderMemoryItem[] | null = null;
   let previousAssistant = "";
   for (const turn of turns) {
@@ -1082,7 +1114,10 @@ function buildOrderMemory(
     const text = turn.content;
     const parsed = understand(text);
     const hint = productHintFromCustomerText(text);
+    // หน่วยเป็นของสินค้าตัวนั้น ชื่อสินค้าใหม่จึงไม่รับหน่วยเดิมต่อ
+    if (hint && hint !== product) unit = null;
     if (hint) product = hint;
+    unit = extractUnit(text) ?? unit;
 
     // ข้อความที่ขอมาหลายรายการ: เก็บทั้งรายการไว้ ไม่ยุบเป็นชื่อเดียว
     // (productHintFromCustomerText ตัด `,`/`+` ออกแล้วยุบข้อความรวมกัน จึงคืนชื่อ
@@ -1166,7 +1201,7 @@ function buildOrderMemory(
     !explicitlyDeclined &&
     (/(?:ยืนยัน(?:สั่ง)?|สั่งเลย|เอาเลย|ตกลง|จัดมา|เอาค่ะ|เอาครับ)/i.test(message) ||
       /^(?:ขอ)?สั่ง(?:\s|$)/i.test(message.trim()));
-  return { product, size, qty, confirmed, ...(items ? { items } : {}) };
+  return { product, size, qty, ...(unit ? { unit } : {}), confirmed, ...(items ? { items } : {}) };
 }
 
 function orderMemoryHint(memory: OrderMemory | null): string | null {
@@ -1190,6 +1225,7 @@ function mergeStoredOrderMemory(state: AiConversationState, derived: OrderMemory
     product: derived?.product ?? state.product ?? null,
     size: derived?.size ?? state.size ?? null,
     qty: derived?.qty ?? state.qty ?? null,
+    ...(derived?.unit ? { unit: derived.unit } : {}),
     confirmed: derived?.confirmed ?? state.confirmed ?? false,
     ...(items && items.length > 1 ? { items } : {}),
   };
@@ -3662,7 +3698,7 @@ async function runPipelineInternal(
           product: orderMemory.product,
           size: orderMemory.size,
           qty: orderMemory.qty,
-          unit: null,
+          unit: orderMemory.unit ?? null,
           packCode: null,
         }]
       : null;
@@ -3704,7 +3740,9 @@ async function runPipelineInternal(
           product.name.trim().toLowerCase() === normalizedHint
       );
       const selected = exact.length === 1 ? exact[0] : products.length === 1 ? products[0] : null;
-      if (!selected) {
+      // หน่วยที่ร้านไม่ได้ขายต้องถามกลับ ห้ามเปลี่ยนเป็นชิ้นเงียบ ๆ
+      const sellingUnit = selected && !line.packCode ? await resolveSellingUnit(tenantId, selected.sku, line.size, line.unit) : null;
+      if (!selected || sellingUnit?.unknown) {
         unresolved = true;
         break;
       }
@@ -3713,7 +3751,7 @@ async function runPipelineInternal(
         name: selected.name,
         size: line.size,
         qty: line.qty,
-        packCode: line.packCode,
+        packCode: line.packCode ?? sellingUnit?.packCode ?? null,
       });
     }
 
@@ -4153,7 +4191,7 @@ async function runPipelineInternal(
           },
         ];
 
-    const orderItems: { sku: string; size: string; qty: number }[] = [];
+    const orderItems: { sku: string; size: string; qty: number; packCode?: string }[] = [];
     let reply: string | null = null;
 
     // resolve ทีละรายการ: ถ้ารายการใดไม่ครบ → ถามกลับ (ไม่สร้าง order)
@@ -4190,7 +4228,15 @@ async function runPipelineInternal(
           : `รับ ${product.name} ไซซ์ ${it.size} จำนวนกี่ชิ้นดีคะ?`;
         break;
       }
-      orderItems.push({ sku: product.sku, size: it.size, qty: it.qty });
+      const sellingUnit = await resolveSellingUnit(tenantId, product.sku, it.size, it.unit);
+      if (sellingUnit.unknown) {
+        const options = sellingUnit.options.join(", ");
+        reply = englishReply
+          ? `${product.name}, size ${it.size}, is not sold by "${it.unit}". It can be ordered by: ${options}. Which unit and how many would you like?`
+          : `${product.name} ไซซ์ ${it.size} ไม่มีหน่วยขาย “${it.unit}” ค่ะ สั่งได้เป็น: ${options} รับหน่วยไหน จำนวนเท่าไหร่ดีคะ?`;
+        break;
+      }
+      orderItems.push({ sku: product.sku, size: it.size, qty: it.qty, ...(sellingUnit.packCode ? { packCode: sellingUnit.packCode } : {}) });
     }
 
     if (!reply) {

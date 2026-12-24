@@ -10,7 +10,8 @@ async function handlePOST(req: NextRequest) {
   const auth = authorizeCronRequest(req);
   if (!auth.ok) return auth.response;
   try {
-    return NextResponse.json(await recordJobRun("tax-request-email", "cron", runTaxRequestEmailQueue));
+    return NextResponse.json(await recordJobRun("tax-request-email", "cron", runTaxRequestEmailQueue,
+      (run) => run.failed ? `${run.failed} shop(s) failed` : null));
   } catch {
     return NextResponse.json({ error: "Tax request email queue failed" }, { status: 500 });
   }

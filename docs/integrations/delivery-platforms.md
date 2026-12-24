@@ -171,6 +171,15 @@ and customer change.
 The 15-minute GitHub schedule is recovery polling. Production order/event latency needs a continuous
 worker; do not describe the recovery schedule as realtime.
 
+Workers claim one command or event at a time within a time budget, so an interrupted run leaves at most one claim to expire. A branch
+that no longer has a live platform is still resumed on time (`LOCAL_ONLY`).
+
+### Staff limited to a branch
+
+Operations, mappings, settlements, adjustments, disputes and their evidence follow the branches assigned to the user. A statement
+that contains another branch, or a line not matched to an order, is hidden from them, and only staff without a branch limit can import
+statements. A refused request answers 403. Integration credentials belong to the whole shop and are not split by branch.
+
 ## Finance and tax gate
 
 Settlement, lines, append-only adjustments, disputes and private evidence have tenant-scoped tables,

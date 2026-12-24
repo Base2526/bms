@@ -30,6 +30,7 @@ import { getVariantBasePriceInTx } from "../productPacks";
 import { sendStaffMessage, getAiConversationState, setAiConversationState } from "../inbox";
 import { createPendingConversationChoice, inputChoiceOptions, renderConversationChoices } from "../conversationChoices";
 import { getConversation, listMessages } from "../inbox";
+import { insertAuditInTx } from "../audit";
 import { recordPharmacyEvent } from "./events";
 import {
   ALLOWED_TRANSITIONS,
@@ -1999,51 +2000,91 @@ export async function approveAssessment(
 // ---------------------------------------------------------------
 export async function reopenAfterExpiry(tenantId: string, assessmentId: string, actorUserId: string, ctx?: any): Promise<boolean> {
   const ttlMinutes = pharmacyAssessmentTtlMinutes();
-  const res = await query(
-    `UPDATE bms_pharmacy_assessments
-        SET expires_at = now() + make_interval(mins => $3), version = version + 1, updated_at = now()
-      WHERE tenant_id = $1 AND id = $2 AND status = 'PHARMACIST_REVIEWING'`,
-    [tenantId, assessmentId, ttlMinutes]
-  );
-  const ok = (res.rowCount ?? 0) > 0;
-  if (ok) {
-    await recordPharmacyEvent({
-      tenantId,
-      assessmentId,
-      actor: ctx?.admin?.email || ctx?.admin?.id || actorUserId,
-      action: "assessment.reopened_after_expiry",
-      meta: {},
-      ctx,
-    });
+  const actor = String(ctx?.admin?.email || ctx?.admin?.id || actorUserId);
+  const client = await getClient();
+  try {
+    await beginTenantTx(client, tenantId, { editorId: actorUserId });
+    const res = await client.query(
+      `UPDATE bms_pharmacy_assessments
+          SET expires_at = now() + make_interval(mins => $3), version = version + 1, updated_at = now()
+        WHERE tenant_id = $1 AND id = $2 AND status = 'PHARMACIST_REVIEWING'`,
+      [tenantId, assessmentId, ttlMinutes]
+    );
+    if (res.rowCount) {
+      // Inlined, not recordPharmacyEvent(): that one uses its own connection and hides a failure.
+      await client.query(
+        `INSERT INTO bms_pharmacy_assessment_events (tenant_id, assessment_id, actor, action, meta)
+         VALUES ($1, $2, $3, 'assessment.reopened_after_expiry', '{}'::jsonb)`,
+        [tenantId, assessmentId, actor]
+      );
+      await insertAuditInTx(client, { tenantId, actor, actorUserId, actorKind: "STAFF",
+        action: "pharmacy.assessment.reopened_after_expiry", target: assessmentId });
+    }
+    await client.query("COMMIT");
+    return (res.rowCount ?? 0) > 0;
+  } catch (err) {
+    try {
+      await client.query("ROLLBACK");
+    } catch {}
+    throw err;
+  } finally {
+    client.release();
   }
-  return ok;
 }
 
 // ---------------------------------------------------------------
 // TTL sweep (cron) — closes stale OPEN cases, never touches terminal states
 // ---------------------------------------------------------------
 export async function expireStaleAssessments(): Promise<{ closed: number }> {
-  const res = await query<{ id: string; tenant_id: string; status: AssessmentStatus }>(
-    `UPDATE bms_pharmacy_assessments
-        SET status = 'CLOSED', decision_reason = 'expired_no_action', closed_at = now(),
-            version = version + 1, updated_at = now()
-      WHERE expires_at IS NOT NULL AND expires_at < now()
+  const stale = `expires_at IS NOT NULL AND expires_at < now()
         AND status NOT IN ('APPROVED','REJECTED','REFER_TO_DOCTOR','EMERGENCY_REFERRAL','CLOSED')
-        AND deleted_at IS NULL
-      RETURNING id, tenant_id, status`,
+        AND deleted_at IS NULL`;
+  const tenants = await query<{ tenant_id: string }>(
+    `SELECT DISTINCT tenant_id FROM bms_pharmacy_assessments WHERE ${stale}`,
     []
   );
-  for (const row of res.rows) {
-    await recordPharmacyEvent({
-      tenantId: row.tenant_id,
-      assessmentId: row.id,
-      actor: "system:pharmacy-expire-stale",
-      action: "assessment.expired",
-      nextState: "CLOSED",
-      meta: {},
-    });
+  let closed = 0;
+  const failed: string[] = [];
+  for (const { tenant_id: tenantId } of tenants.rows) {
+    // One transaction per shop: a case never closes without its event, and a shop that fails
+    // keeps its cases open for the next run without holding up the others.
+    const client = await getClient();
+    try {
+      await beginTenantTx(client, tenantId);
+      const res = await client.query(
+        `WITH due AS (
+           SELECT id, status FROM bms_pharmacy_assessments
+            WHERE tenant_id = $1 AND ${stale}
+            FOR UPDATE SKIP LOCKED
+         ), closed AS (
+           UPDATE bms_pharmacy_assessments a
+              SET status = 'CLOSED', decision_reason = 'expired_no_action', closed_at = now(),
+                  version = version + 1, updated_at = now()
+             FROM due WHERE a.tenant_id = $1 AND a.id = due.id
+           RETURNING a.id, due.status AS previous_state
+         )
+         INSERT INTO bms_pharmacy_assessment_events
+           (tenant_id, assessment_id, actor, action, previous_state, next_state, meta)
+         SELECT $1, id, 'system:pharmacy-expire-stale', 'assessment.expired', previous_state, 'CLOSED', '{}'::jsonb
+           FROM closed`,
+        [tenantId]
+      );
+      await client.query("COMMIT");
+      closed += res.rowCount ?? 0;
+    } catch (err) {
+      try {
+        await client.query("ROLLBACK");
+      } catch {}
+      console.error("[BMS] pharmacy expiry failed:", tenantId, err);
+      failed.push(tenantId);
+    } finally {
+      client.release();
+    }
   }
-  return { closed: res.rowCount ?? 0 };
+  if (failed.length) {
+    throw new Error(`pharmacy expiry: ${closed} cases closed, ${failed.length} shops not processed (${failed.slice(0, 20).join(", ")})`);
+  }
+  return { closed };
 }
 
 // ---------------------------------------------------------------

@@ -722,6 +722,11 @@ export default function OperationsScreen({
                             'CANCELLED',
                             'FORFEITED',
                           ]);
+                          const cash = Number(response.data?.bmsPosDeposit.refundableCash ?? 0);
+                          if (cash > 0) Alert.alert(
+                            posText("ปิดมัดจำ"),
+                            posText("ปิดมัดจำแล้ว · ถ้าคืนเงินสด {v0} บาทจากลิ้นชัก ให้บันทึกเงินออกยอดนี้ในกะปัจจุบันด้วย", { v0: cash.toFixed(2) }),
+                          );
                         },
                         () => deposits.refetch(),
                       )

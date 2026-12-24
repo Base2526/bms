@@ -10,10 +10,10 @@
 // document. The delivery module therefore reads the issued document and never
 // recomputes.
 //
-// Sending itself is not exercised here — no mail provider or LINE token in a test
-// environment, and stubbing them would only prove the stub works. What is proved
-// is the composition, the recipient resolution, and that a missing recipient is a
-// clear refusal rather than a thrown error mid-sale.
+// Real sending is not exercised here — no mail provider or LINE token in a test
+// environment. A capturing delivery only shows what would be sent. What is proved
+// is the composition, the refusals, the recipient resolution, and that a missing
+// recipient is a clear refusal rather than a thrown error mid-sale.
 //
 // Run from apps/web:
 //   POSTGRES_HOST=localhost POSTGRES_DB=bms POSTGRES_USER=app POSTGRES_PASSWORD=... \
@@ -74,6 +74,65 @@ test("setup: a shop, a product, and one order", async () => {
   orderId = created.orderId;
 });
 
+test("a bill that is not a finished sale is refused with a reason, before any recipient is used", async () => {
+  const attempts: string[] = [];
+  const delivery = { email: async () => { attempts.push("email"); }, line: async () => { attempts.push("line"); return true; } } as any;
+  const set = (status: string, voided = false) => query(
+    `UPDATE bms_orders SET status = $3, voided_at = CASE WHEN $4 THEN now() END WHERE tenant_id = $1 AND id = $2`,
+    [tenantId, orderId, status, voided]);
+  for (const [status, voided, reason] of [["PENDING", false, /ยังขายไม่เสร็จ/], ["CANCELLED", false, /ยังขายไม่เสร็จ/],
+    ["RETURNED", false, /คืนสินค้าทั้งบิล/], ["COMPLETED", true, /ถูกยกเลิก/], ["RETURNED", true, /ถูกยกเลิก/]] as const) {
+    await set(status, voided);
+    for (const channel of ["email", "line"] as const) {
+      const res = await sendReceipt({ tenantId, orderId, channel, to: `${TAG}@example.invalid` }, delivery);
+      assert.equal(res.status, "NOT_SENDABLE", `${status} voided=${voided} ${channel}`);
+      if (res.status === "NOT_SENDABLE") assert.match(res.reason, reason);
+    }
+  }
+  assert.deepEqual(attempts, []);
+  await set("COMPLETED");
+});
+
+test("service fees are listed with the amounts the total was built from", async () => {
+  await query(
+    `INSERT INTO bms_order_extra_lines (tenant_id, order_id, label, qty, unit_amount)
+     VALUES ($1,$2,'FAKE ค่าถุง <b>',2,3.50)`, [tenantId, orderId]);
+  await query(`UPDATE bms_orders SET total_amount = total_amount + 7 WHERE tenant_id = $1 AND id = $2`, [tenantId, orderId]);
+  const sent: any[] = [];
+  const delivery = { email: async (message: any) => { sent.push(message); },
+    line: async (_tenant: string, _channel: string, _to: string, text: string) => { sent.push({ text }); return true; } } as any;
+  const send = async (channel: "email" | "line") => {
+    assert.equal((await sendReceipt({ tenantId, orderId, channel, to: `${TAG}@example.invalid` }, delivery)).status, "SENT");
+    return sent.at(-1);
+  };
+  const email = await send("email");
+  const line = await send("line");
+  for (const text of [email.text, line.text]) {
+    assert.match(text, /2x FAKE ค่าถุง <b>  ฿7\.00/);
+    assert.match(text, /รวม ฿507\.00/);
+    assert.doesNotMatch(text, /ส่วนลด/, "a fee is not a hidden discount");
+  }
+  assert.match(email.html, /2x FAKE ค่าถุง &lt;b&gt;/);
+});
+
+test("a weighed line shows what was charged, not a rounded price per gram", async () => {
+  let text = "";
+  const delivery = { line: async (_tenant: string, _channel: string, _to: string, body: string) => { text = body; return true; } } as any;
+  // 333 g at 150.50/kg is 50.12, while the stored per-gram price (0.15) times 333 is 49.95.
+  const before = (await query<any>(
+    `SELECT id, qty, line_amount, receipt_unit_price, pricing_snapshot FROM bms_order_items WHERE tenant_id = $1 AND order_id = $2`,
+    [tenantId, orderId])).rows[0];
+  await query(`UPDATE bms_order_items SET qty = 333, line_amount = 50.12, receipt_unit_price = 0.15,
+      pricing_snapshot = COALESCE(pricing_snapshot, '{}'::jsonb) || '{"weightedKg":{}}'::jsonb WHERE id = $1`, [before.id]);
+  await query(`UPDATE bms_orders SET total_amount = 57.12 WHERE tenant_id = $1 AND id = $2`, [tenantId, orderId]);
+  assert.equal((await sendReceipt({ tenantId, orderId, channel: "line", to: "U-fake" }, delivery)).status, "SENT");
+  assert.match(text, /333x .*฿50\.12/);
+  assert.match(text, /รวม ฿57\.12/);
+  await query(`UPDATE bms_order_items SET qty = $2, line_amount = $3, receipt_unit_price = $4, pricing_snapshot = $5 WHERE id = $1`,
+    [before.id, before.qty, before.line_amount, before.receipt_unit_price, before.pricing_snapshot]);
+  await query(`UPDATE bms_orders SET total_amount = 507 WHERE tenant_id = $1 AND id = $2`, [tenantId, orderId]);
+});
+
 test("an unknown order is reported as not found, not as a crash", async () => {
   const res = await sendReceipt({
     tenantId, orderId: "00000000-0000-0000-0000-000000000000", channel: "email",
@@ -131,6 +190,7 @@ test("a LINE identity on the customer is found in bms_customer_identities", asyn
 
 test("teardown: remove every row this suite created", async () => {
   if (orderId) {
+    await query(`DELETE FROM bms_order_extra_lines WHERE tenant_id = $1 AND order_id = $2`, [tenantId, orderId]);
     await query(`DELETE FROM bms_order_items WHERE order_id = $1`, [orderId]);
     await query(`DELETE FROM bms_orders WHERE tenant_id = $1 AND id = $2`, [tenantId, orderId]);
   }

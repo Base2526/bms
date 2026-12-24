@@ -700,6 +700,15 @@ Consequences that fall out of it, all intended:
   sits in the deposit list fully paid with nobody closing it. The same rule applies when a later
   instalment equals the remaining balance: use `settle`, not `add`.
 - Paying the wrong balance is refused rather than accepted, the same reasoning as `PAYMENT_MISMATCH`.
+- Closing a deposit never moves drawer cash. The answer carries `refundable` and `refundableCash` (the
+  part taken in cash); the register and the mobile app tell the cashier to record that amount as a cash
+  out in the current shift if the cash goes back from the drawer. Until that is recorded the shift
+  still expects the money. Whether the system should record it by itself is the owner's decision.
+- Table bills and board-game bills take no deposit, and an order with an open deposit takes no full slip:
+  the balance is collected at the register. A deposit whose order was already cancelled can be closed.
+- Taking or adding a deposit needs the shift to be open at that moment. A repeat of a request that was
+  already stored is answered even after the shift closed, and a settlement repeated with the same tender
+  in the same shift returns the finished sale.
 - Taking and adding deposit payments require a stable client idempotency key. Retrying after a lost
   response returns the existing result and never inserts the same payment twice.
 - If the reserved order contains serial-tracked goods, the collecting cashier scans the physical
@@ -723,7 +732,7 @@ refund path. Deciding for the shop would be deciding about somebody else's money
 Closing does cancel the pending order and release its reserved stock in the same transaction as the
 deposit status change; otherwise goods can remain unavailable after the `OPEN` row disappears.
 
-**Deposit cash stays in the drawer that received it (`10.183`).** Each instalment remembers its shift, so settling on another day adds
+**Deposit cash stays in the drawer that received it (`10.183`, `10.185`).** Each instalment remembers its shift, so settling on another day adds
 only the balance to that day's drawer. A bill that was paid with a deposit from another shift is returned, not voided: a void would
 take today's drawer below what is in it. A deposit cannot be paid by `CREDIT` or `STORE_CREDIT`, and nothing can be added once the
 order is no longer pending.

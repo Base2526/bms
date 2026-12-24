@@ -13,7 +13,7 @@ import { getChannel } from "@/lib/bms/channels";
 import { verifyLineSignature } from "@/lib/bms/crypto";
 import { rateLimit } from "@/lib/bms/rateLimit";
 import { limitUnverifiedWebhook } from "@/lib/bms/webhookRateLimit";
-import { logConversation, notifyInboxConversationChanged, logInboundMessage, recordAiReplyDelivery, type Attachment, type ChannelDeliveryResult } from "@/lib/bms/inbox";
+import { logConversation, notifyInboxConversationChanged, logInboundMessage, recordAiReplyDelivery, recordInboundTurn, flagStuckInboundTurns, type Attachment, type ChannelDeliveryResult } from "@/lib/bms/inbox";
 import { fallbackEvidenceQuality } from "@/lib/bms/customerAnswerEvidence";
 import { persistBuffer, buildFileUrlById } from "@/lib/storage";
 import { syncLineBotInfo, syncLineUserProfile } from "@/lib/bms/lineProfile";
@@ -38,7 +38,7 @@ export const dynamic = "force-dynamic";
 type LineEvent = {
   type: string;
   replyToken?: string;
-  source?: { userId?: string };
+  source?: { type?: string; userId?: string };
   message?: {
     id?: string;
     type: string;
@@ -223,7 +223,14 @@ async function processLineEvent(
     return { replyToken: ev.replyToken, handled: false, error: "LINE_SOURCE_USER_ID_MISSING" };
   }
   const eventId = ev.message.id ?? ev.replyToken;
+  const text = ev.message.type === "text" ? ev.message.text?.trim() ?? "" : "";
   if (!(await claimInboundEvent(tenantId, "line", eventId))) {
+    // The first attempt may have died after its claim. Store the text if it never reached the Inbox
+    // and hand a stuck turn to a person; never run AI again, it may already have written an order.
+    if (text) {
+      const turn = await recordInboundTurn(tenantId, "line", userId, text, String(eventId));
+      if (turn) await flagStuckInboundTurns({ tenantId, messageId: turn.messageId });
+    }
     return { replyToken: ev.replyToken, duplicate: true, handled: true };
   }
 
@@ -255,13 +262,17 @@ async function processLineEvent(
     return { replyToken: ev.replyToken, logged: ev.message.type, handled: true };
   }
 
-  const text = ev.message.text?.trim() ?? "";
   if (!text) return { replyToken: ev.replyToken, handled: false };
+  // Save the customer's words before AI runs, so a process that dies mid-turn cannot lose them.
+  // If this early save fails, logConversation() below still writes both messages as before.
+  const turn = await recordInboundTurn(tenantId, "line", userId, text, String(eventId));
+  const inboundMeta = { type: "text", providerMessageId: String(eventId) };
   try {
     const result = await runPipeline(text, "line", tenantId, userId, { assistantMode });
 
     // บันทึกลง inbox (เข้า+ออก) — best-effort
-    const persisted = await logConversation(tenantId, "line", userId, text, result.reply, result.quality);
+    const persisted = await logConversation(tenantId, "line", userId, text, result.reply, result.quality,
+      null, inboundMeta, turn?.messageId ?? null);
 
     // ตอบกลับด้วย token ของร้าน (ถ้ามี)
     const delivery = cfg.access_token && ev.replyToken
@@ -296,7 +307,8 @@ async function processLineEvent(
       customerRef: userId,
       meta: { messageId: ev.message?.id ?? null },
     });
-    const persisted = await logConversation(tenantId, "line", userId, text, fallbackReply, fallbackEvidenceQuality(error, fallbackReply));
+    const persisted = await logConversation(tenantId, "line", userId, text, fallbackReply, fallbackEvidenceQuality(error, fallbackReply),
+      null, inboundMeta, turn?.messageId ?? null);
     const delivery = cfg.access_token && ev.replyToken
       ? await pushLineReply(tenantId, cfg.access_token, ev.replyToken, fallbackReply, userId)
       : { delivered: false, providerMessageIds: [] };
@@ -354,7 +366,7 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ tena
   if (!body || typeof body !== "object" || !Array.isArray(body.events)) {
     return NextResponse.json({ error: "events array required" }, { status: 400 });
   }
-  const events = body.events;
+  let events = body.events;
   if (events.length > 200) return NextResponse.json({ error: "too many events" }, { status: 413 });
   if (events.some((ev) => {
     if (!ev || typeof ev !== "object") return true;
@@ -367,6 +379,9 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ tena
   })) {
     return NextResponse.json({ error: "invalid message event" }, { status: 400 });
   }
+  // Everyone in a LINE group or room reads the reply, so order, address or point details must not be
+  // answered there. Only a one-to-one chat continues; an event without a type keeps the old behaviour.
+  events = events.filter((ev) => !ev.source?.type || ev.source.type === "user");
 
   // The BMS prospect assistant is selected only from LINE's bot identity, never from
   // message content or a caller-provided tenant/body field. Refresh before processing so

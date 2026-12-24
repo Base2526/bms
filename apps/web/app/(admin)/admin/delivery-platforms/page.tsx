@@ -32,7 +32,7 @@ type Analytics = {
 async function jsonFetch(url: string, init?: RequestInit) {
   const response = await fetch(url, { cache: "no-store", ...init, headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) } });
   const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(body.error ?? `HTTP_${response.status}`);
+  if (!response.ok) throw Object.assign(new Error(body.error ?? `HTTP_${response.status}`), { code: body.code });
   return body;
 }
 
@@ -98,7 +98,9 @@ export default function DeliveryPlatformsPage() {
       if (analyticsLocationId) params.set("locationId", analyticsLocationId);
       setAnalytics(await jsonFetch(`/api/bms/delivery/analytics?${params.toString()}`));
     } catch (error: any) {
-      message.error(error?.message ?? L("โหลดข้อมูลวิเคราะห์ไม่สำเร็จ", "Unable to load delivery analytics"));
+      setAnalytics((current) => ({ ...current, providers: [], trend: [] }));
+      if (error?.code === "PICK_BRANCH") message.info(L("เลือกสาขาก่อนดูข้อมูลวิเคราะห์", "Choose a branch to see analytics"));
+      else message.error(error?.message ?? L("โหลดข้อมูลวิเคราะห์ไม่สำเร็จ", "Unable to load delivery analytics"));
     } finally { setAnalyticsLoading(false); }
   };
 

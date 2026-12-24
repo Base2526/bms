@@ -14,6 +14,7 @@ import {
   type FollowupRuleInput,
 } from "@/lib/bms/followups";
 import { query } from "@/lib/db";
+import { inboxReadScopeSql } from "@/lib/bms/inbox";
 import { requireAuth } from "@/lib/auth";
 import { getRetentionAnalytics, listRetentionCases, refreshRetentionCases, transitionRetentionCase } from "@/lib/bms/retention";
 import { FeatureAccessError } from "@/lib/bms/featurePolicy";
@@ -34,12 +35,16 @@ export const bmsFollowupsResolvers = {
       await requirePermission(ctx, "followup.view");
       const limit = Math.min(Math.max(args.limit ?? 50, 1), 200);
       const tenantId = getTenantId(ctx);
-      const rows = args.conversationId
-        ? await query(
-            `SELECT * FROM bms_followup_history WHERE tenant_id = $1 AND conversation_id = $2 ORDER BY created_at DESC LIMIT $3`,
-            [tenantId, args.conversationId, limit]
-          )
-        : await query(`SELECT * FROM bms_followup_history WHERE tenant_id = $1 ORDER BY created_at DESC LIMIT $2`, [tenantId, limit]);
+      // Message text of a chat: Sales read it only as owner or helper, with or without a conversation id.
+      const restrictedUserId = ctx?.admin?.role === "Sales" ? String(ctx.admin.id) : null;
+      const rows = await query(
+        `SELECT h.* FROM bms_followup_history h
+          WHERE h.tenant_id = $1 AND ($2::uuid IS NULL OR h.conversation_id = $2::uuid)
+            AND EXISTS (SELECT 1 FROM bms_conversations c
+                         WHERE c.tenant_id = h.tenant_id AND c.id = h.conversation_id AND ${inboxReadScopeSql(4)})
+          ORDER BY h.created_at DESC LIMIT $3`,
+        [tenantId, args.conversationId ?? null, limit, restrictedUserId]
+      );
       return rows.rows.map((r: any) => ({
         id: r.id,
         jobId: r.job_id,

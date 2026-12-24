@@ -820,7 +820,7 @@ function InvoiceModal({
   const uiText = useUiText();
   const { t } = useI18n();
   const [orderId, setOrderId] = useState<string | null>(null);
-  const [load, { data, loading }] = useLazyQuery(Q_INVOICE, { fetchPolicy: "network-only" });
+  const [load, { data, loading, error }] = useLazyQuery(Q_INVOICE, { fetchPolicy: "network-only" });
 
   useEffect(() => {
     if (!open) { setOrderId(null); return; }
@@ -849,7 +849,9 @@ function InvoiceModal({
         onChange={pick}
       />
       {loading ? <SectionLoading /> : !doc ? (
-        <Empty description={t("admin_inbox_customer360.invoice_select_empty")} image={Empty.PRESENTED_IMAGE_SIMPLE} />
+        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t(!orderId ? "admin_inbox_customer360.invoice_select_empty"
+          // No invoice and no error: the order belongs to a branch this account does not work in.
+          : error ? "admin_inbox_customer360.invoice_load_failed" : "admin_inbox_customer360.invoice_unavailable")} />
       ) : (
         <div>
           <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 12 }}>

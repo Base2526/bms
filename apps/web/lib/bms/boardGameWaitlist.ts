@@ -1544,7 +1544,8 @@ export async function expireOverdueBoardGameReservations(now = new Date()) {
       WHERE kind = 'RESERVATION' AND (
         (status = 'REQUESTED' AND (request_expires_at <= $1 OR reserved_for <= $1))
         OR (status = 'CONFIRMED' AND deposit_status = 'PENDING' AND deposit_due_at <= $1)
-        OR (status = 'CONFIRMED' AND reserved_for < $1::timestamptz - INTERVAL '6 hours')
+        OR (status = 'CONFIRMED' AND deposit_status <> 'SUBMITTED'
+            AND reserved_for < $1::timestamptz - INTERVAL '6 hours')
       )`,
     [now],
   );
@@ -1590,6 +1591,8 @@ export async function expireOverdueBoardGameReservations(now = new Date()) {
         `WITH due AS (
            SELECT id FROM bms_board_game_waitlist
             WHERE tenant_id = $1 AND kind = 'RESERVATION' AND status = 'CONFIRMED'
+              -- A slip waits for a person: closing the booking first would make it impossible to accept.
+              AND deposit_status <> 'SUBMITTED'
               AND reserved_for < $2::timestamptz - INTERVAL '6 hours'
             ORDER BY reserved_for FOR UPDATE SKIP LOCKED LIMIT 200
          )
@@ -1842,6 +1845,7 @@ export async function seatBoardGameWaitlistEntry(input: {
   participants: BoardGameParticipantInput[];
   note?: string | null;
   allowOverCapacity?: boolean | null;
+  allowReservationConflict?: boolean | null;
 }) {
   const idempotency = boardGameIdempotency("waitlist.seat", input.idempotencyKey, {
     locationId: input.locationId, entryId: input.entryId, tableId: input.tableId,
@@ -1851,6 +1855,7 @@ export async function seatBoardGameWaitlistEntry(input: {
     participants: input.participants,
     note: boundedText(input.note, 300),
     allowOverCapacity: input.allowOverCapacity === true,
+    ...(input.allowReservationConflict === true ? { allowReservationConflict: true } : {}),
   });
   const client = await getClient();
   try {
@@ -1893,20 +1898,6 @@ export async function seatBoardGameWaitlistEntry(input: {
         `โต๊ะนี้มี ${table.rows[0].seats} ที่นั่ง แต่กำลังพาไปนั่ง ${input.participants.length} คน — กรุณายืนยันการใช้โต๊ะเกินความจุ`,
       );
     }
-    const bookingConflict = await client.query(
-      `SELECT 1 FROM bms_board_game_waitlist
-        WHERE tenant_id = $1 AND location_id = $2 AND reserved_table_id = $3
-          AND id <> $4 AND kind = 'RESERVATION' AND status IN ('CONFIRMED','WAITING','CALLED')
-          AND reserved_for + make_interval(mins => reserved_duration_minutes) > now()
-          AND ($5::boolean OR reserved_for < now() + make_interval(mins => $6))
-        LIMIT 1`,
-      [input.tenantId, input.locationId, input.tableId, input.entryId,
-        (input.billingMode ?? "OPEN_ENDED") === "OPEN_ENDED",
-        input.expectedDurationMinutes ?? 0],
-    );
-    if (bookingConflict.rowCount) {
-      throw new Error("โต๊ะนี้มีการจองถัดไปและระยะเวลาเล่นอาจทับกัน");
-    }
     const session = await openBoardGameSessionInTx(client, input.tenantId, {
       idempotencyKey: `waitlist-seat:${idempotency.requestHash}`,
       locationId: input.locationId,
@@ -1919,7 +1910,8 @@ export async function seatBoardGameWaitlistEntry(input: {
       posShiftId: input.shiftId,
       note: boundedText(input.note, 300),
       allowOverCapacity: input.allowOverCapacity,
-    }, input.actorUserId);
+      allowReservationConflict: input.allowReservationConflict,
+    }, input.actorUserId, input.entryId);
     const sessionId = String((session as { id?: unknown }).id ?? "");
     if (!sessionId) throw new Error("เปิด session จากคิวไม่สำเร็จ");
     await client.query(

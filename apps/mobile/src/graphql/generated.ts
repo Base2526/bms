@@ -3916,6 +3916,7 @@ export type SchemaBmsMenuProfitWeight = {
 export type SchemaBmsMessage = {
   __typename?: 'BmsMessage';
   attachment: Maybe<SchemaBmsMessageAttachment>;
+  attachments: Array<SchemaBmsMessageAttachment>;
   body: Scalars['String']['output'];
   canReportDelivery: Scalars['Boolean']['output'];
   createdAt: Scalars['String']['output'];
@@ -5354,6 +5355,8 @@ export type SchemaBmsPosBoardGameCopy = {
 /** แยกกลุ่มบิลหนึ่งกลุ่มไปเปิดเป็น session ใหม่บนโต๊ะว่าง */
 export type SchemaBmsPosBoardGameDetachBillingGroupInput = {
   allowOverCapacity: InputMaybe<Scalars['Boolean']['input']>;
+  /** ยืนยันโดยพนักงานเมื่อโต๊ะมีการจอง (ปฏิเสธครั้งแรกด้วย reason BOARD_GAME_RESERVATION_CONFLICT) */
+  allowReservationConflict: InputMaybe<Scalars['Boolean']['input']>;
   billingGroupId: Scalars['ID']['input'];
   cashierUserId: Scalars['ID']['input'];
   idempotencyKey: Scalars['String']['input'];
@@ -5458,6 +5461,8 @@ export type SchemaBmsPosBoardGameOpenInput = {
   alertBeforeMinutes: InputMaybe<Scalars['Int']['input']>;
   /** ยืนยันโดยพนักงานเมื่อจำนวนคนเกินที่นั่งของโต๊ะ */
   allowOverCapacity: InputMaybe<Scalars['Boolean']['input']>;
+  /** ยืนยันโดยพนักงานเมื่อโต๊ะมีการจอง (ปฏิเสธครั้งแรกด้วย reason BOARD_GAME_RESERVATION_CONFLICT) */
+  allowReservationConflict: InputMaybe<Scalars['Boolean']['input']>;
   billingMode: Scalars['String']['input'];
   cashierUserId: Scalars['ID']['input'];
   expectedDurationMinutes: InputMaybe<Scalars['Int']['input']>;
@@ -5575,6 +5580,8 @@ export type SchemaBmsPosBoardGameReturnCopyInput = {
 /** ย้ายหรือรวมที่นั่งโดยคง session กลุ่มบิล tab และออร์เดอร์เดิมทั้งหมด (9.91) */
 export type SchemaBmsPosBoardGameSeatingActionInput = {
   allowOverCapacity: InputMaybe<Scalars['Boolean']['input']>;
+  /** ยืนยันโดยพนักงานเมื่อโต๊ะมีการจอง (ปฏิเสธครั้งแรกด้วย reason BOARD_GAME_RESERVATION_CONFLICT) */
+  allowReservationConflict: InputMaybe<Scalars['Boolean']['input']>;
   cashierUserId: Scalars['ID']['input'];
   idempotencyKey: Scalars['String']['input'];
   pin: Scalars['String']['input'];
@@ -5871,6 +5878,8 @@ export type SchemaBmsPosBoardGameWaitlistEntry = {
 export type SchemaBmsPosBoardGameWaitlistSeatInput = {
   alertBeforeMinutes: InputMaybe<Scalars['Int']['input']>;
   allowOverCapacity: InputMaybe<Scalars['Boolean']['input']>;
+  /** ยืนยันโดยพนักงานเมื่อโต๊ะมีการจอง (ปฏิเสธครั้งแรกด้วย reason BOARD_GAME_RESERVATION_CONFLICT) */
+  allowReservationConflict: InputMaybe<Scalars['Boolean']['input']>;
   billingMode: Scalars['String']['input'];
   cashierUserId: Scalars['ID']['input'];
   entryId: Scalars['ID']['input'];
@@ -6112,6 +6121,8 @@ export type SchemaBmsPosDepositActionResult = {
   reason: Maybe<Scalars['String']['output']>;
   received: Maybe<Scalars['Float']['output']>;
   refundable: Maybe<Scalars['Float']['output']>;
+  /** The cash part of refundable. Handing it back needs its own cash-out record in the current shift. */
+  refundableCash: Maybe<Scalars['Float']['output']>;
   replayed: Maybe<Scalars['Boolean']['output']>;
   saleLocationId: Maybe<Scalars['ID']['output']>;
   status: Scalars['String']['output'];
@@ -11479,6 +11490,8 @@ export type SchemaMutation = {
   bmsCancelOrder: Scalars['Boolean']['output'];
   bmsCancelPurchaseOrder: Scalars['Boolean']['output'];
   bmsCancelRestockSubscription: Scalars['Boolean']['output'];
+  /** Cancels a draft nobody approved and frees its customers for another campaign this month. */
+  bmsCancelRetentionCampaignDraft: SchemaBmsRetentionCampaignResult;
   bmsCancelShipment: Scalars['Boolean']['output'];
   bmsCancelStockCount: SchemaBmsMobileStockCountActionResult;
   bmsCancelStockTransfer: SchemaBmsMobileStockTransferActionResult;
@@ -12126,6 +12139,12 @@ export type SchemaMutationBmsCancelPurchaseOrderArgs = {
 
 export type SchemaMutationBmsCancelRestockSubscriptionArgs = {
   id: Scalars['ID']['input'];
+};
+
+
+export type SchemaMutationBmsCancelRetentionCampaignDraftArgs = {
+  campaignId: Scalars['ID']['input'];
+  confirmed: Scalars['Boolean']['input'];
 };
 
 
@@ -13513,6 +13532,7 @@ export type SchemaMutationBmsSendMessageArgs = {
   attachment: InputMaybe<SchemaBmsAttachmentInput>;
   body: InputMaybe<Scalars['String']['input']>;
   id: Scalars['ID']['input'];
+  idempotencyKey: InputMaybe<Scalars['String']['input']>;
 };
 
 
@@ -17288,6 +17308,8 @@ export type BmsPosBoardGameCheckoutCopyInput = {
 /** แยกกลุ่มบิลหนึ่งกลุ่มไปเปิดเป็น session ใหม่บนโต๊ะว่าง */
 export type BmsPosBoardGameDetachBillingGroupInput = {
   allowOverCapacity: boolean | null | undefined;
+  /** ยืนยันโดยพนักงานเมื่อโต๊ะมีการจอง (ปฏิเสธครั้งแรกด้วย reason BOARD_GAME_RESERVATION_CONFLICT) */
+  allowReservationConflict: boolean | null | undefined;
   billingGroupId: string | number;
   cashierUserId: string | number;
   idempotencyKey: string;
@@ -17325,6 +17347,8 @@ export type BmsPosBoardGameOpenInput = {
   alertBeforeMinutes: number | null | undefined;
   /** ยืนยันโดยพนักงานเมื่อจำนวนคนเกินที่นั่งของโต๊ะ */
   allowOverCapacity: boolean | null | undefined;
+  /** ยืนยันโดยพนักงานเมื่อโต๊ะมีการจอง (ปฏิเสธครั้งแรกด้วย reason BOARD_GAME_RESERVATION_CONFLICT) */
+  allowReservationConflict: boolean | null | undefined;
   billingMode: string;
   cashierUserId: string | number;
   expectedDurationMinutes: number | null | undefined;
@@ -17405,6 +17429,8 @@ export type BmsPosBoardGameReturnCopyInput = {
 /** ย้ายหรือรวมที่นั่งโดยคง session กลุ่มบิล tab และออร์เดอร์เดิมทั้งหมด (9.91) */
 export type BmsPosBoardGameSeatingActionInput = {
   allowOverCapacity: boolean | null | undefined;
+  /** ยืนยันโดยพนักงานเมื่อโต๊ะมีการจอง (ปฏิเสธครั้งแรกด้วย reason BOARD_GAME_RESERVATION_CONFLICT) */
+  allowReservationConflict: boolean | null | undefined;
   cashierUserId: string | number;
   idempotencyKey: string;
   pin: string;
@@ -17507,6 +17533,8 @@ export type BmsPosBoardGameWaitlistCloseInput = {
 export type BmsPosBoardGameWaitlistSeatInput = {
   alertBeforeMinutes: number | null | undefined;
   allowOverCapacity: boolean | null | undefined;
+  /** ยืนยันโดยพนักงานเมื่อโต๊ะมีการจอง (ปฏิเสธครั้งแรกด้วย reason BOARD_GAME_RESERVATION_CONFLICT) */
+  allowReservationConflict: boolean | null | undefined;
   billingMode: string;
   cashierUserId: string | number;
   entryId: string | number;
@@ -18461,7 +18489,7 @@ export type MobilePosDepositMutationVariables = Exact<{
 }>;
 
 
-export type MobilePosDepositMutation = { bmsPosDeposit: { status: string, reason: string | null, replayed: boolean | null, refundable: number | null, forfeited: number | null, expected: number | null, received: number | null, orderId: string | null, saleLocationId: string | null, total: number | null, docNo: string | null, deposit: { id: string, orderId: string, totalAmount: number, depositPaid: number, balanceDue: number, status: string, dueAt: string | null } | null } };
+export type MobilePosDepositMutation = { bmsPosDeposit: { status: string, reason: string | null, replayed: boolean | null, refundable: number | null, refundableCash: number | null, forfeited: number | null, expected: number | null, received: number | null, orderId: string | null, saleLocationId: string | null, total: number | null, docNo: string | null, deposit: { id: string, orderId: string, totalAmount: number, depositPaid: number, balanceDue: number, status: string, dueAt: string | null } | null } };
 
 export type MobilePosExpenseMutationVariables = Exact<{
   input: BmsPosExpenseInput;
@@ -19107,7 +19135,7 @@ export const MobilePosEnrollMemberDocument = {"kind":"Document","definitions":[{
 export const MobilePosCollectArDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"mutation","name":{"kind":"Name","value":"MobilePosCollectAr"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"input"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosCollectArInput"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosCollectAr"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"input"},"value":{"kind":"Variable","name":{"kind":"Name","value":"input"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"reason"}},{"kind":"Field","name":{"kind":"Name","value":"receiptId"}},{"kind":"Field","name":{"kind":"Name","value":"balanceAfter"}},{"kind":"Field","name":{"kind":"Name","value":"outstanding"}},{"kind":"Field","name":{"kind":"Name","value":"requested"}},{"kind":"Field","name":{"kind":"Name","value":"replayed"}},{"kind":"Field","name":{"kind":"Name","value":"allocations"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"invoiceId"}},{"kind":"Field","name":{"kind":"Name","value":"orderId"}},{"kind":"Field","name":{"kind":"Name","value":"amount"}}]}}]}}]}}]} as unknown as DocumentNode<MobilePosCollectArMutation, MobilePosCollectArMutationVariables>;
 export const MobilePosReceivePurchaseDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"mutation","name":{"kind":"Name","value":"MobilePosReceivePurchase"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"input"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosReceivePurchaseInput"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosReceivePurchase"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"input"},"value":{"kind":"Variable","name":{"kind":"Name","value":"input"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"message"}},{"kind":"Field","name":{"kind":"Name","value":"poId"}}]}}]}}]} as unknown as DocumentNode<MobilePosReceivePurchaseMutation, MobilePosReceivePurchaseMutationVariables>;
 export const MobilePosSendReceiptDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"mutation","name":{"kind":"Name","value":"MobilePosSendReceipt"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"input"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosSendReceiptInput"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosSendReceipt"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"input"},"value":{"kind":"Variable","name":{"kind":"Name","value":"input"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"channel"}},{"kind":"Field","name":{"kind":"Name","value":"to"}},{"kind":"Field","name":{"kind":"Name","value":"reason"}}]}}]}}]} as unknown as DocumentNode<MobilePosSendReceiptMutation, MobilePosSendReceiptMutationVariables>;
-export const MobilePosDepositDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"mutation","name":{"kind":"Name","value":"MobilePosDeposit"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"input"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosDepositInput"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosDeposit"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"input"},"value":{"kind":"Variable","name":{"kind":"Name","value":"input"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"reason"}},{"kind":"Field","name":{"kind":"Name","value":"replayed"}},{"kind":"Field","name":{"kind":"Name","value":"refundable"}},{"kind":"Field","name":{"kind":"Name","value":"forfeited"}},{"kind":"Field","name":{"kind":"Name","value":"expected"}},{"kind":"Field","name":{"kind":"Name","value":"received"}},{"kind":"Field","name":{"kind":"Name","value":"orderId"}},{"kind":"Field","name":{"kind":"Name","value":"saleLocationId"}},{"kind":"Field","name":{"kind":"Name","value":"total"}},{"kind":"Field","name":{"kind":"Name","value":"docNo"}},{"kind":"Field","name":{"kind":"Name","value":"deposit"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"orderId"}},{"kind":"Field","name":{"kind":"Name","value":"totalAmount"}},{"kind":"Field","name":{"kind":"Name","value":"depositPaid"}},{"kind":"Field","name":{"kind":"Name","value":"balanceDue"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"dueAt"}}]}}]}}]}}]} as unknown as DocumentNode<MobilePosDepositMutation, MobilePosDepositMutationVariables>;
+export const MobilePosDepositDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"mutation","name":{"kind":"Name","value":"MobilePosDeposit"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"input"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosDepositInput"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosDeposit"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"input"},"value":{"kind":"Variable","name":{"kind":"Name","value":"input"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"reason"}},{"kind":"Field","name":{"kind":"Name","value":"replayed"}},{"kind":"Field","name":{"kind":"Name","value":"refundable"}},{"kind":"Field","name":{"kind":"Name","value":"refundableCash"}},{"kind":"Field","name":{"kind":"Name","value":"forfeited"}},{"kind":"Field","name":{"kind":"Name","value":"expected"}},{"kind":"Field","name":{"kind":"Name","value":"received"}},{"kind":"Field","name":{"kind":"Name","value":"orderId"}},{"kind":"Field","name":{"kind":"Name","value":"saleLocationId"}},{"kind":"Field","name":{"kind":"Name","value":"total"}},{"kind":"Field","name":{"kind":"Name","value":"docNo"}},{"kind":"Field","name":{"kind":"Name","value":"deposit"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"orderId"}},{"kind":"Field","name":{"kind":"Name","value":"totalAmount"}},{"kind":"Field","name":{"kind":"Name","value":"depositPaid"}},{"kind":"Field","name":{"kind":"Name","value":"balanceDue"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"dueAt"}}]}}]}}]}}]} as unknown as DocumentNode<MobilePosDepositMutation, MobilePosDepositMutationVariables>;
 export const MobilePosExpenseDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"mutation","name":{"kind":"Name","value":"MobilePosExpense"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"input"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosExpenseInput"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosExpense"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"input"},"value":{"kind":"Variable","name":{"kind":"Name","value":"input"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"reason"}},{"kind":"Field","name":{"kind":"Name","value":"drawerAfter"}},{"kind":"Field","name":{"kind":"Name","value":"pettyCashAfter"}},{"kind":"Field","name":{"kind":"Name","value":"balanceAfter"}},{"kind":"Field","name":{"kind":"Name","value":"available"}},{"kind":"Field","name":{"kind":"Name","value":"replayed"}},{"kind":"Field","name":{"kind":"Name","value":"expense"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"kind"}},{"kind":"Field","name":{"kind":"Name","value":"category"}},{"kind":"Field","name":{"kind":"Name","value":"description"}},{"kind":"Field","name":{"kind":"Name","value":"fundingSource"}},{"kind":"Field","name":{"kind":"Name","value":"advancedAmount"}},{"kind":"Field","name":{"kind":"Name","value":"actualAmount"}},{"kind":"Field","name":{"kind":"Name","value":"returnedAmount"}},{"kind":"Field","name":{"kind":"Name","value":"extraCashOut"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}},{"kind":"Field","name":{"kind":"Name","value":"settledAt"}}]}},{"kind":"Field","name":{"kind":"Name","value":"entry"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"direction"}},{"kind":"Field","name":{"kind":"Name","value":"amount"}},{"kind":"Field","name":{"kind":"Name","value":"source"}},{"kind":"Field","name":{"kind":"Name","value":"reason"}},{"kind":"Field","name":{"kind":"Name","value":"evidenceRef"}},{"kind":"Field","name":{"kind":"Name","value":"balanceAfter"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}}]}}]}}]}}]} as unknown as DocumentNode<MobilePosExpenseMutation, MobilePosExpenseMutationVariables>;
 export const MobilePosRequestPharmacyReviewDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"mutation","name":{"kind":"Name","value":"MobilePosRequestPharmacyReview"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"input"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosRequestPharmacyReviewInput"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosRequestPharmacyReview"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"input"},"value":{"kind":"Variable","name":{"kind":"Name","value":"input"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"reason"}},{"kind":"Field","name":{"kind":"Name","value":"assessmentId"}},{"kind":"Field","name":{"kind":"Name","value":"caseCode"}},{"kind":"Field","name":{"kind":"Name","value":"reviewStatus"}},{"kind":"Field","name":{"kind":"Name","value":"requiresSafetyCheck"}},{"kind":"Field","name":{"kind":"Name","value":"parked"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"label"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}},{"kind":"Field","name":{"kind":"Name","value":"itemCount"}},{"kind":"Field","name":{"kind":"Name","value":"subtotalHint"}}]}}]}}]}}]} as unknown as DocumentNode<MobilePosRequestPharmacyReviewMutation, MobilePosRequestPharmacyReviewMutationVariables>;
 export const MobileKitchenTicketsStatusDocument = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"mutation","name":{"kind":"Name","value":"MobileKitchenTicketsStatus"},"variableDefinitions":[{"kind":"VariableDefinition","variable":{"kind":"Variable","name":{"kind":"Name","value":"input"}},"type":{"kind":"NonNullType","type":{"kind":"NamedType","name":{"kind":"Name","value":"BmsPosKitchenTicketsStatusInput"}}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"bmsPosKitchenTicketsStatus"},"arguments":[{"kind":"Argument","name":{"kind":"Name","value":"input"},"value":{"kind":"Variable","name":{"kind":"Name","value":"input"}}}],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"reason"}},{"kind":"Field","name":{"kind":"Name","value":"tickets"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"FragmentSpread","name":{"kind":"Name","value":"MobileKitchenTicketFields"}}]}}]}}]}},{"kind":"FragmentDefinition","name":{"kind":"Name","value":"MobileKitchenTicketFields"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"BmsKitchenTicket"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}},{"kind":"Field","name":{"kind":"Name","value":"pickupQueueLabel"}},{"kind":"Field","name":{"kind":"Name","value":"checkId"}},{"kind":"Field","name":{"kind":"Name","value":"orderId"}},{"kind":"Field","name":{"kind":"Name","value":"orderItemId"}},{"kind":"Field","name":{"kind":"Name","value":"source"}},{"kind":"Field","name":{"kind":"Name","value":"tableCode"}},{"kind":"Field","name":{"kind":"Name","value":"tableName"}},{"kind":"Field","name":{"kind":"Name","value":"roundNo"}},{"kind":"Field","name":{"kind":"Name","value":"station"}},{"kind":"Field","name":{"kind":"Name","value":"stationId"}},{"kind":"Field","name":{"kind":"Name","value":"status"}},{"kind":"Field","name":{"kind":"Name","value":"productSku"}},{"kind":"Field","name":{"kind":"Name","value":"productName"}},{"kind":"Field","name":{"kind":"Name","value":"size"}},{"kind":"Field","name":{"kind":"Name","value":"qty"}},{"kind":"Field","name":{"kind":"Name","value":"packQty"}},{"kind":"Field","name":{"kind":"Name","value":"modifierCodes"}},{"kind":"Field","name":{"kind":"Name","value":"kitchenNote"}},{"kind":"Field","name":{"kind":"Name","value":"createdAt"}},{"kind":"Field","name":{"kind":"Name","value":"updatedAt"}}]}}]} as unknown as DocumentNode<MobileKitchenTicketsStatusMutation, MobileKitchenTicketsStatusMutationVariables>;

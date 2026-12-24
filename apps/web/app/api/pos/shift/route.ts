@@ -21,6 +21,7 @@ import {
 } from "@/lib/bms/pos";
 import { drawerAmountInput } from "@/lib/bms/posRouteHelpers";
 import { withRouteErrorLog } from "@/lib/log/routeError";
+import { readSmallJson } from "@/lib/bms/webhookBody";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -31,7 +32,8 @@ async function handlePOST(req: NextRequest) {
     return NextResponse.json({ error: "device token ไม่ถูกต้องหรือถูกยกเลิกแล้ว" }, { status: 401 });
   }
 
-  const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+  const body = await readSmallJson(req);
+  if (!body) return NextResponse.json({ error: "ข้อมูลที่ส่งมามีขนาดใหญ่เกินไป" }, { status: 413 });
   const action = String(body.action ?? "");
   const userId = typeof body.userId === "string" ? body.userId.trim() : "";
   const pin = typeof body.pin === "string" ? body.pin : "";

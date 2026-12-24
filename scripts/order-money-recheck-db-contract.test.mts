@@ -221,19 +221,22 @@ test("the expiry job leaves an order whose slip waits for review, and tells the 
   await f.product("FAKE-X", 1, 107); await online(f, "FAKE-X");
   const waiting = await webOrder(f, "FAKE-X", { customerId: await customer(f) });
   const rejected = await webOrder(f, "FAKE-X", { customerId: await customer(f) });
+  // Store credit leaves the card only with a confirmed payment, and such an order never expires by itself.
+  const credited = await webOrder(f, "FAKE-X", { customerId: await customer(f) });
+  await query(`INSERT INTO bms_payments (tenant_id, order_id, method, amount, status) VALUES ($1, $2, 'STORE_CREDIT', 50, 'CONFIRMED')`, [f.tenant, credited]);
   for (const orderId of [waiting, rejected]) {
     assert.equal((await submitPayment({ tenantId: f.tenant, orderId, method: "BANK_TRANSFER", actor: "FAKE" } as any)).status, "SUBMITTED");
   }
   await query(`UPDATE bms_payments SET status = 'REJECTED' WHERE order_id = $1`, [rejected]);
   await query(`UPDATE bms_orders SET created_at = now() - interval '2 hours' WHERE tenant_id = $1`, [f.tenant]);
   assert.deepEqual(await releaseExpiredOrders(30, f.tenant), { released: 1, orderIds: [rejected], failed: [] });
-  assert.equal((await one(`SELECT status FROM bms_orders WHERE id = $1`, [waiting])).status, "PENDING");
+  for (const id of [waiting, credited]) assert.equal((await one(`SELECT status FROM bms_orders WHERE id = $1`, [id])).status, "PENDING");
   assert.deepEqual([await emails(waiting), await emails(rejected)], [[], ["cancelled"]]);
 }));
 
 test("a new delivery address never adds a fee to a pickup order or changes an agreed quote", async () => withCostingFixture(async (f) => {
   await f.product("FAKE-S", 1, 107); await online(f, "FAKE-S");
-  await query(`UPDATE bms_store_profile SET shipping_fee_default = 50 WHERE tenant_id = $1`, [f.tenant]).catch(() => undefined);
+  await query(`UPDATE bms_store_profile SET shipping_flat_rate = 50 WHERE tenant_id = $1`, [f.tenant]);
   const buyer = await customer(f);
   const [pickup, quoted, normal] = [await webOrder(f, "FAKE-S", { customerId: buyer }), await webOrder(f, "FAKE-S", { customerId: buyer }),
     await webOrder(f, "FAKE-S", { customerId: buyer })];

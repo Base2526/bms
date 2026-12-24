@@ -11,6 +11,7 @@ import { buildPosShiftWorkbook } from "@/lib/bms/posShiftExport";
 import { withRouteErrorLog } from "@/lib/log/routeError";
 import { recordSecurityEvent } from "@/lib/bms/securityEvents";
 import { resolveStoreTimezone } from "@/lib/bms/storeLocale";
+import { readSmallJson } from "@/lib/bms/webhookBody";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -23,11 +24,12 @@ async function handlePOST(req: NextRequest) {
   const device = await authenticatePosDevice(req.headers.get("x-pos-device-token") ?? "");
   if (!device) return json("device token ไม่ถูกต้องหรือถูกยกเลิกแล้ว", 401);
 
-  const body = await req.json().catch(() => ({})) as {
+  const body = await readSmallJson(req) as {
     cashierUserId?: unknown;
     pin?: unknown;
     shiftId?: unknown;
-  };
+  } | null;
+  if (!body) return json("ข้อมูลที่ส่งมามีขนาดใหญ่เกินไป", 413);
   const userId = typeof body.cashierUserId === "string" ? body.cashierUserId : "";
   const pin = typeof body.pin === "string" ? body.pin : "";
   if (!userId || !pin) return json("ต้องระบุพนักงานและ PIN", 400);

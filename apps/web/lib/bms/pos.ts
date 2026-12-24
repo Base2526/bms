@@ -4598,6 +4598,18 @@ async function finalizePosSale(args: {
     let cashTendered: number | null = null;
     let cashChange: number | null = null;
     if (current.status === "PENDING") {
+      // Stock before the member row, like creating, cancelling and expiring an order. Taking the
+      // member first deadlocked with an order of the same member and product being cancelled.
+      await client.query(
+        `SELECT 1 FROM bms_inventory inv
+          WHERE inv.tenant_id = $1 AND EXISTS (
+            SELECT 1 FROM bms_order_stock_lines line
+             WHERE line.tenant_id = $1 AND line.order_id = $2 AND line.location_id = inv.location_id
+               AND line.product_sku = inv.product_sku AND line.size = inv.size)
+          ORDER BY inv.product_sku, inv.size
+          FOR UPDATE`,
+        [input.tenantId, orderId]
+      );
       // ล็อกแถวก่อน แล้วรวมยอดจากแถวที่ล็อกได้ — Postgres ไม่ยอมให้ FOR UPDATE
       // อยู่กับ aggregate ในคำสั่งเดียว
       const active = await client.query<{ amount: string }>(
@@ -5009,7 +5021,7 @@ async function findSaleByIdempotencyKey(
   tenantId: string,
   deviceId: string,
   shiftId: string | null,
-  key: string
+  sale: string | { orderId: string }
 ): Promise<{ result: PosSaleResult & { status: "SOLD" }; requestHash: string | null } | null> {
   const res = await query<{
     id: string;
@@ -5056,11 +5068,11 @@ async function findSaleByIdempotencyKey(
        LEFT JOIN bms_tax_documents doc
          ON doc.tenant_id = o.tenant_id AND doc.order_id = o.id
         AND doc.doc_type = 'ABBREVIATED' AND doc.cancelled_at IS NULL
-      WHERE o.tenant_id = $1 AND o.idempotency_key = $2
-        AND o.channel = 'pos' AND o.status IN ('COMPLETED','RETURNED')
+      WHERE o.tenant_id = $1 AND ${typeof sale === "string" ? "o.idempotency_key = $2 AND o.channel = 'pos'" : "o.id = $2"}
+        AND o.status IN ('COMPLETED','RETURNED')
         AND o.pos_device_id = $3 AND ($4::uuid IS NULL OR o.pos_shift_id = $4)
       LIMIT 1`,
-    [tenantId, key, deviceId, shiftId]
+    [tenantId, typeof sale === "string" ? sale : sale.orderId, deviceId, shiftId]
   );
   const row = res.rows[0];
   if (!row) return null;
@@ -9357,6 +9369,21 @@ export async function settleDepositSale(input: {
     [input.tenantId, input.orderId, shift.location_id]
   );
   const row = dep.rows[0];
+  if (row?.status === "COMPLETED") {
+    // The answer to this settlement may have been lost: the same tender in the same shift gets the
+    // finished sale. Deposit instalments carry a request key; money taken at settlement does not.
+    const taken = await query<{ method: string; amount: string }>(
+      `SELECT method, amount FROM bms_payments
+        WHERE tenant_id = $1 AND order_id = $2 AND idempotency_key IS NULL AND status IN ('CONFIRMED','REFUNDED')`,
+      [input.tenantId, input.orderId]
+    );
+    const tender = (list: Array<{ method: string; amount: number | string }>) =>
+      list.map((p) => `${p.method}:${Number(p.amount).toFixed(2)}`).sort().join("|");
+    const sold = tender(taken.rows) === tender(input.payments)
+      ? await findSaleByIdempotencyKey(input.tenantId, input.deviceId, input.shiftId, { orderId: input.orderId })
+      : null;
+    if (sold) return sold.result;
+  }
   if (!row || row.status !== "OPEN") return { status: "DEPOSIT_NOT_FOUND" };
 
   const balance = Math.round((Number(row.total_amount) - Number(row.deposit_paid)) * 100) / 100;

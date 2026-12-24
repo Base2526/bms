@@ -86,6 +86,12 @@ async function assertEmployeeBranch(c: PoolClient, tenantId: string, actorId: st
 async function lockMonth(c: PoolClient, tenantId: string, periodMonth: string) {
   await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 1745))", [`payroll-run:${tenantId}:${periodMonth}`]);
 }
+/** A rate pays its first month and every later one, so none of them may already be approved. */
+async function assertNoApprovedMonthFrom(c: PoolClient, tenantId: string, day: string) {
+  const paid = await c.query(`SELECT 1 FROM bms_payroll_runs WHERE tenant_id=$1 AND status='APPROVED' AND period_month>=$2 LIMIT 1`,
+    [tenantId, day.slice(0, 7)]);
+  if (paid.rowCount) fail("PERIOD_LOCKED");
+}
 /** An APPROVED run freezes its month for the branches it covers. */
 async function assertMonthOpen(c: PoolClient, tenantId: string, day: string, locationId: string | null) {
   await lockMonth(c, tenantId, day.slice(0, 7));
@@ -210,6 +216,7 @@ export async function addPayrollRate(tenantId: string, actorId: string, input: {
     await assertLocation(c, tenantId, actorId, input.locationId);
     await assertEmployeeBranch(c, tenantId, actorId, input.userId);
     await assertMonthOpen(c, tenantId, input.effectiveFrom, null);
+    await assertNoApprovedMonthFrom(c, tenantId, input.effectiveFrom);
     const row = await c.query(`INSERT INTO bms_payroll_employee_rates(tenant_id,user_id,location_id,pay_basis,rate_minor,effective_from,note,created_by)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`, [tenantId, input.userId, input.locationId, input.payBasis, minor.toString(),
       input.effectiveFrom, optionalText(input.note, 300), actorId]);
@@ -229,10 +236,7 @@ export async function voidPayrollRate(tenantId: string, actorId: string, input: 
     if (!rate) fail("NOT_FOUND");
     await assertLocation(c, tenantId, actorId, rate.location_id, true);
     await assertMonthOpen(c, tenantId, rate.effective_from, null);
-    // The rate also pays every later month, so none of those may be approved with it.
-    const paid = await c.query(`SELECT 1 FROM bms_payroll_runs WHERE tenant_id=$1 AND status='APPROVED' AND period_month>=$2 LIMIT 1`,
-      [tenantId, rate.effective_from.slice(0, 7)]);
-    if (paid.rowCount) fail("PERIOD_LOCKED");
+    await assertNoApprovedMonthFrom(c, tenantId, rate.effective_from);
     const saved = await c.query(`UPDATE bms_payroll_employee_rates SET voided_at=now(),voided_by=$3,void_reason=$4
       WHERE tenant_id=$1 AND id=$2 AND voided_at IS NULL`, [tenantId, input.rateId, actorId, reason]);
     if (!saved.rowCount) fail("NOT_FOUND");

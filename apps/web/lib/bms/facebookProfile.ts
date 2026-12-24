@@ -333,7 +333,13 @@ export async function runFacebookProfileBackfill(
   const pageSynced = new Set<string>();
   for (const candidate of candidates.rows) {
     const cfg = await getChannel(candidate.tenant_id, "facebook");
-    if (!cfg?.active || !cfg.access_token) continue;
+    if (!cfg?.active) continue;
+    if (!cfg.access_token) {
+      // The stored token cannot be decrypted. Record it, or these customers head every run and block the rest.
+      await recordProfileError(candidate.tenant_id, candidate.external_ref, "CHANNEL_TOKEN_UNREADABLE").catch(() => []);
+      failed += 1;
+      continue;
+    }
     if (!pageSynced.has(candidate.tenant_id)) {
       pageSynced.add(candidate.tenant_id);
       const page: Awaited<ReturnType<typeof syncFacebookPageProfile>> =

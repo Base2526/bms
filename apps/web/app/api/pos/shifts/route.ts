@@ -8,6 +8,7 @@ import {
   verifyCashierPin,
 } from "@/lib/bms/pos";
 import { withRouteErrorLog } from "@/lib/log/routeError";
+import { readSmallJson } from "@/lib/bms/webhookBody";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -16,7 +17,8 @@ async function handlePOST(req: NextRequest) {
   const device = await authenticatePosDevice(req.headers.get("x-pos-device-token") ?? "");
   if (!device) return NextResponse.json({ error: "device token ไม่ถูกต้องหรือถูกยกเลิกแล้ว" }, { status: 401 });
 
-  const body = await req.json().catch(() => ({})) as { cashierUserId?: unknown; pin?: unknown };
+  const body = await readSmallJson(req) as { cashierUserId?: unknown; pin?: unknown } | null;
+  if (!body) return NextResponse.json({ error: "ข้อมูลที่ส่งมามีขนาดใหญ่เกินไป" }, { status: 413 });
   const userId = typeof body.cashierUserId === "string" ? body.cashierUserId : "";
   const pin = typeof body.pin === "string" ? body.pin : "";
   if (!userId || !pin) return NextResponse.json({ error: "ต้องระบุพนักงานและ PIN" }, { status: 400 });

@@ -14,6 +14,7 @@ import { resolveWebChatSession, InvalidWebChatSession } from "@/lib/bms/webChatS
 import { runPipeline } from "@/lib/bms/pipeline";
 import { getChannel } from "@/lib/bms/channels";
 import { rateLimit } from "@/lib/bms/rateLimit";
+import { webhookCallerKey } from "@/lib/bms/webhookRateLimit";
 import { logConversation } from "@/lib/bms/inbox";
 import { claimInboundEvent } from "@/lib/bms/inboundEvents";
 import { withRouteErrorLog } from "@/lib/log/routeError";
@@ -25,6 +26,8 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const CHANNEL = "web";
+const CALLER_LIMIT_PER_MINUTE = 60;
+const SHOP_LIMIT_PER_MINUTE = 120;
 const CORS = {
   "cache-control": "no-store",
   "access-control-allow-origin": "*",
@@ -42,8 +45,11 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ tena
   // The id comes from the URL of a public widget: reject junk before it becomes a rate-limit key.
   if (!isTenantIdShape(tenantId)) return NextResponse.json({ error: "shop not found" }, { status: 404, headers: CORS });
 
-  const rl = await rateLimit(`${CHANNEL}:${tenantId}`, 120, 60_000);
-  if (!rl.ok) return NextResponse.json({ error: "rate limit exceeded" }, { status: 429, headers: { ...CORS, "retry-after": String(rl.retryAfter) } });
+  const tooMany = (retryAfter: number) => NextResponse.json({ error: "rate limit exceeded" },
+    { status: 429, headers: { ...CORS, "retry-after": String(retryAfter) } });
+  // One caller is limited first, so a single visitor cannot use up the whole shop's chat.
+  const caller = await rateLimit(`${CHANNEL}:${tenantId}:caller:${webhookCallerKey(req.headers)}`, CALLER_LIMIT_PER_MINUTE, 60_000);
+  if (!caller.ok) return tooMany(caller.retryAfter);
 
   // An unknown or deactivated shop must not run the AI pipeline or mint chat sessions.
   if (!(await isActiveTenantId(tenantId))) {
@@ -88,6 +94,9 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ tena
   if (messageId && messageId.length > 256) {
     return NextResponse.json({ error: "messageId is too long" }, { status: 400, headers: CORS });
   }
+  // The shop's own budget is spent only by a request that would really reach the chat.
+  const shop = await rateLimit(`${CHANNEL}:${tenantId}`, SHOP_LIMIT_PER_MINUTE, 60_000);
+  if (!shop.ok) return tooMany(shop.retryAfter);
   // Before receiving a signed session, a retry mints another random ref. Claim
   // that bootstrap request independently so a lost first response cannot run
   // business actions twice. The legacy value namespaces dedup ONLY: it never

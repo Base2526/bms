@@ -262,7 +262,7 @@ export async function listLegacyAiUsageEvents(tenantId: string, limit = 20) {
 export async function purgeAiRequestHistory(afterTenant: string | null = null) {
   const tenants = await query<{ id: string }>(`SELECT id FROM bms_tenants
     WHERE ($1::uuid IS NULL OR id>$1::uuid) ORDER BY id LIMIT 50`, [afterTenant]);
-  let deleted = 0, batches = 0;
+  let deleted = 0, batches = 0, failed = 0;
   for (const tenant of tenants.rows) {
     // Schedulers refuse a repeated cursor, so a busy shop is drained here and the cursor only moves forward.
     // Whatever a very large backlog leaves after 20 batches goes on the next daily run.
@@ -276,12 +276,17 @@ export async function purgeAiRequestHistory(afterTenant: string | null = null) {
             ORDER BY expires_at LIMIT 500 FOR UPDATE SKIP LOCKED)`, [tenant.id]);
         await client.query("COMMIT");
         removed = result.rowCount ?? 0;
-      } catch (error) { await client.query("ROLLBACK").catch(() => {}); throw error; }
-      finally { client.release(); }
+      } catch (error) {
+        await client.query("ROLLBACK").catch(() => {});
+        // One shop's failure must not keep the expired text of every shop after it.
+        failed++; batches++;
+        console.error("[ai-request-history] purge failed", tenant.id, error instanceof Error ? error.message : error);
+        break;
+      } finally { client.release(); }
       deleted += removed; batches++;
       if (removed < 500) break;
     }
-    if (batches >= 70) return { deleted, nextTenant: tenant.id };
+    if (batches >= 70) return { deleted, failed, nextTenant: tenant.id };
   }
-  return { deleted, nextTenant: tenants.rows.length === 50 ? tenants.rows[49].id : null };
+  return { deleted, failed, nextTenant: tenants.rows.length === 50 ? tenants.rows[49].id : null };
 }
