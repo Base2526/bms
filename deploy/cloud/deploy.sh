@@ -51,10 +51,23 @@ pace() {
   date +%s >"$LAST_SSH"
 }
 
-remote() { # action commit [archive-sha]
+remote() { # action commit [archive-sha] [job]
   pace
   { [ "$1" != status ] || echo "READINESS_B64='$(base64 -w0 db/checks/schema-readiness.sql)'"
-    cat deploy/cloud/remote.sh; } | ssh "${SSH_OPTIONS[@]}" "$HOST" "bash -s -- $1 $DIR ${2:-none} ${3:-}"
+    cat deploy/cloud/remote.sh; } | ssh "${SSH_OPTIONS[@]}" "$HOST" "bash -s -- $1 $DIR ${2:-none} ${3:-none} ${4:-}"
+}
+
+# The server finishes the work even if SSH drops (ssh then exits 255). Asking again with the same
+# job name shows the result, or starts the work if the first request never arrived.
+job() { # action [commit] [archive-sha]
+  local id try code
+  id="$1-$(date +%Y%m%d-%H%M%S)-$$"
+  for try in 1 2 3 4 5 6 7 8 9 10; do
+    [ "$try" = 1 ] || echo "SSH หลุด งานที่เริ่มแล้วยังทำต่อบนเซิร์ฟเวอร์ จะต่อกลับไปดูผล (ครั้งที่ $try จาก 10)"
+    code=0; remote "$1" "${2:-none}" "${3:-none}" "$id" || code=$?
+    [ "$code" = 255 ] || return "$code"
+  done
+  return 255
 }
 
 # One connection per attempt; each continues from what the server already has.
@@ -73,7 +86,7 @@ upload() { # local-file remote-name
 
 if [ "$MODE" = rollback ]; then
   confirm "ย้อน web และ ws กลับไปรุ่นก่อนหน้า (เว็บหลุดช่วงสั้น ๆ ฐานข้อมูลไม่ถูกย้อน)" || stop "ยกเลิกแล้ว ไม่มีอะไรเปลี่ยน"
-  remote rollback || stop "ย้อนกลับไม่สำเร็จ หรือ SSH หลุด ตรวจด้วย --check"
+  job rollback || stop "ย้อนกลับไม่สำเร็จ หรือต่อ SSH ไม่ได้ ตรวจด้วย --check"
   say "ย้อนกลับแล้ว ลอง login และ POS"; exit 0
 fi
 
@@ -96,7 +109,7 @@ echo "ดิสก์ว่าง: ที่เก็บไฟล์สำรอ
 BLOCKED=
 block() { BLOCKED=yes; echo "✗ $*"; }
 [ "$(value BUILDING)" = no ] || block "มี build ค้างอยู่บนเซิร์ฟเวอร์"
-[ "$(value LAST_RESULT)" != running ] || block "การสลับรุ่นรอบก่อนยังทำงานอยู่"
+[ "$(value LAST_RESULT)" != running ] || block "งานสำรองฐานหรือสลับรุ่นรอบก่อนยังทำงานอยู่ รอสักครู่แล้วลองใหม่"
 [ "$(value ARCH)" = x86_64 ] || block "เซิร์ฟเวอร์เป็น $(value ARCH) แต่ script นี้ build สำหรับ x86_64"
 [ "$(value BACKUP_FREE_MB)" -ge 2048 ] || block "พื้นที่สำหรับไฟล์สำรองเหลือน้อยกว่า 2 GB"
 [ "$(value DOCKER_FREE_MB)" -ge 6144 ] || block "พื้นที่ Docker เหลือน้อยกว่า 6 GB ลบ image rollback เก่าที่ไม่ใช้แล้ว"
@@ -154,13 +167,13 @@ else
 fi
 
 say "5/6 สำรองฐานและเตรียมรุ่นใหม่ (เว็บยังเป็นรุ่นเดิม)"
-remote prepare "$COMMIT" "$ARCHIVE_SHA" || stop "เตรียมไม่สำเร็จ เว็บยังเป็นรุ่นเดิม"
+job prepare "$COMMIT" "$ARCHIVE_SHA" || stop "เตรียมไม่สำเร็จ หรือต่อ SSH ไม่ได้ เว็บยังเป็นรุ่นเดิม เรียกคำสั่งเดิมซ้ำได้"
 
 confirm "พร้อมสลับ production เป็น $SHORT เว็บและ POS จะหลุดช่วงสั้น ๆ ควรทำนอกช่วงขาย" \
   || stop "ยังไม่สลับ เว็บยังเป็นรุ่นเดิม เรียกคำสั่งเดิมอีกครั้งเมื่อพร้อม"
 
 say "6/6 สลับรุ่นและตรวจผล (ถ้ารุ่นใหม่ไม่ตอบ จะย้อนกลับเอง)"
-remote switch "$COMMIT" || stop "สลับไม่สำเร็จ หรือ SSH หลุดระหว่างทาง ตรวจผลด้วย --check"
+job switch "$COMMIT" || stop "สลับไม่สำเร็จ หรือต่อ SSH ไม่ได้ ตรวจผลด้วย --check"
 SITE=$(sed -nE 's/^ {8}NEXT_PUBLIC_BASE_URL: *"?([^"]*)"?$/\1/p' <<<"$LOCAL_ARGS")
 if [ -n "$SITE" ]; then
   curl -fsS -m 20 --retry 5 --retry-delay 3 --retry-all-errors -o /dev/null "$SITE/admin/login" \

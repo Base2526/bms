@@ -30,22 +30,29 @@ test("the server never builds, migrates, deletes images or touches other contain
 });
 
 test("the running images and a verified backup exist before the new images are loaded", () => {
-  inOrder(body("prepare"), "docker image inspect", "docker tag \"$image\"", "\n  backup\n", "sha256sum -c", "docker load", "revision_of", "/prepared");
+  inOrder(body("prepare_now"), "docker image inspect", "docker tag \"$image\"", "\n  backup\n", "sha256sum -c", "docker load", "revision_of", "/prepared");
   inOrder(body("backup"), "pg_dump", "die", "pg_restore -l", "bms_orders", "pg_restore -f /dev/null", "die", "mv ");
 });
 
 test("a new release that does not answer is replaced by the previous images", () => {
   inOrder(body("switch_now"), 'recreate "$SHORT" && healthy', "return 0", 'recreate "$tag" && healthy', "return 1");
-  // Detached from SSH, so a dropped connection cannot stop it between the two containers.
-  assert.match(body("detached"), /setsid nohup bash deploy\/cloud\/remote\.sh/);
+});
+
+test("a dropped connection stops neither the backup nor the switch, and never starts them twice", () => {
+  inOrder(body("start"), "flock -n 9 || die", "update_code 9>&-", 'setsid nohup bash deploy/cloud/remote.sh "$ACTION-now"', '"$JOB" >', "exec 9>&-");
+  assert.ok(body("main").includes('prepare|switch|rollback) [ -f "$STATE/$JOB.log" ] || start; follow ;;'));
+  // Only ssh's own failure (255) is asked again, always with the same job name.
+  const job = /^job\(\) \{.*\n([\s\S]*?)^\}/m.exec(local)?.[1] ?? "";
+  inOrder(job, 'id="$1-', "for try in", '"$id" || code=$?', '[ "$code" = 255 ] || return "$code"');
+  assert.doesNotMatch(local, /^\s*remote (?:prepare|switch|rollback)/m);
 });
 
 test("the local half refuses to run inside the server checkout", () => {
-  inOrder(local, '"$(pwd -P)" != "$(cd "$DIR" 2>/dev/null && pwd -P)"', "remote rollback", "remote status", "compose build");
+  inOrder(local, '"$(pwd -P)" != "$(cd "$DIR" 2>/dev/null && pwd -P)"', "job rollback", "remote status", "compose build");
 });
 
 test("nothing is sent before the checks pass, and the switch needs a typed yes", () => {
-  inOrder(local, "remote status", "READINESS_DONE", "MISSING=", "--migrations-done", '[ -z "$BLOCKED" ] || stop', "compose build", 'upload "$ARCHIVE"', "remote prepare", "confirm ", "remote switch");
+  inOrder(local, "remote status", "READINESS_DONE", "MISSING=", "--migrations-done", '[ -z "$BLOCKED" ] || stop', "compose build", 'upload "$ARCHIVE"', "job prepare", "confirm ", "job switch");
   assert.match(local, /\[ "\$answer" = yes \]/);
   // An archive that carried ":latest" would move the tag the live server starts from.
   assert.match(local, /docker save "myapp-web:\$SHORT" "myapp-ws:\$SHORT" \|/);
