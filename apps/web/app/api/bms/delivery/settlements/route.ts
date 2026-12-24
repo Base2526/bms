@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 
 import { authorizeAdminRoute } from "@/lib/bms/adminRouteAuth";
+import { allowedLocationIdsForUser } from "@/lib/bms/locations";
 import {
   createDeliveryDispute,
   importManualDeliverySettlement,
@@ -18,7 +19,8 @@ async function handleGET(req: NextRequest) {
   const auth = await authorizeAdminRoute("delivery.settlement.view");
   if (!auth.ok) return NextResponse.json({ error: "UNAUTHORIZED" }, { status: auth.status });
   const limit = Number(new URL(req.url).searchParams.get("limit") ?? 100);
-  return NextResponse.json(await listDeliveryFinance(auth.tenantId, Number.isFinite(limit) ? limit : 100));
+  return NextResponse.json(await listDeliveryFinance(auth.tenantId, Number.isFinite(limit) ? limit : 100,
+    await allowedLocationIdsForUser(auth.tenantId, String(auth.adminId))));
 }
 
 async function handlePOST(req: NextRequest) {
@@ -29,7 +31,10 @@ async function handlePOST(req: NextRequest) {
     ? "delivery.dispute.manage" : "delivery.settlement.manage";
   const auth = await authorizeAdminRoute(permission as "delivery.dispute.manage" | "delivery.settlement.manage");
   if (!auth.ok) return NextResponse.json({ error: "UNAUTHORIZED" }, { status: auth.status });
-  const common = { tenantId: auth.tenantId, actorUserId: String(auth.adminId) };
+  const common = {
+    tenantId: auth.tenantId, actorUserId: String(auth.adminId),
+    allowedLocationIds: await allowedLocationIdsForUser(auth.tenantId, String(auth.adminId)),
+  };
   try {
     if (action === "import_manual") {
       return NextResponse.json(await importManualDeliverySettlement({
@@ -63,7 +68,7 @@ async function handlePOST(req: NextRequest) {
     return NextResponse.json({ error: "INVALID_ACTION" }, { status: 400 });
   } catch (error) {
     const code = error instanceof Error ? error.message : "DELIVERY_FINANCE_INVALID";
-    const status = code.includes("NOT_FOUND") ? 404 : code.includes("ALREADY") || code.includes("SCOPE") || code.includes("TRANSITION") ? 409 : 400;
+    const status = code.includes("FORBIDDEN") ? 403 : code.includes("NOT_FOUND") ? 404 : code.includes("ALREADY") || code.includes("SCOPE") || code.includes("TRANSITION") ? 409 : 400;
     return NextResponse.json({ error: code }, { status });
   }
 }

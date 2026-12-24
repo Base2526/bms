@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { authorizeAdminRoute } from "@/lib/bms/adminRouteAuth";
+import { allowedLocationIdsForUser } from "@/lib/bms/locations";
 import { rateLimit } from "@/lib/bms/rateLimit";
 import { DELIVERY_DISPUTE_IMAGE_MAX_BYTES, uploadDeliveryDisputeEvidence } from "@/lib/bms/deliveryDisputeEvidence";
 import { withRouteErrorLog } from "@/lib/log/routeError";
@@ -31,6 +32,7 @@ async function handlePOST(req: Request) {
     const result = await uploadDeliveryDisputeEvidence({
       tenantId: auth.tenantId, actorUserId: String(auth.adminId), disputeId,
       bytes: Buffer.concat(chunks),
+      allowedLocationIds: await allowedLocationIdsForUser(auth.tenantId, String(auth.adminId)),
     });
     return NextResponse.json(result, { status: 201 });
   } catch (error) {

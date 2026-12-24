@@ -26,13 +26,18 @@ export async function normalizeDeliveryDisputeImage(bytes: Buffer): Promise<Buff
   }
 }
 
-async function assertEditableDispute(tenantId: string, disputeId: string) {
+/** `$3` holds the staff member's branches; a dispute without an order belongs to no branch. */
+const DISPUTE_IN_BRANCH = `($3::uuid[] IS NULL OR EXISTS (SELECT 1 FROM bms_delivery_orders o
+   WHERE o.tenant_id=d.tenant_id AND o.id=d.delivery_order_id AND o.location_id = ANY($3::uuid[])))`;
+
+async function assertEditableDispute(tenantId: string, disputeId: string, allowedLocationIds: string[] | null) {
   const client = await getClient();
   try {
     await beginTenantTx(client, tenantId);
     const result = await client.query<{ status: string }>(
-      `SELECT status FROM bms_delivery_disputes WHERE tenant_id=$1 AND id=$2 FOR SHARE`,
-      [tenantId, disputeId],
+      `SELECT d.status FROM bms_delivery_disputes d
+        WHERE d.tenant_id=$1 AND d.id=$2 AND ${DISPUTE_IN_BRANCH} FOR SHARE OF d`,
+      [tenantId, disputeId, allowedLocationIds],
     );
     if (!result.rowCount) throw new Error("DELIVERY_DISPUTE_NOT_FOUND");
     if (!["DRAFT", "SUBMITTED", "UNDER_REVIEW"].includes(result.rows[0].status)) {
@@ -52,14 +57,14 @@ async function assertEditableDispute(tenantId: string, disputeId: string) {
 }
 
 export async function uploadDeliveryDisputeEvidence(input: {
-  tenantId: string; actorUserId: string; disputeId: string; bytes: Buffer;
+  tenantId: string; actorUserId: string; disputeId: string; bytes: Buffer; allowedLocationIds: string[] | null;
 }) {
   if (!UUID_RE.test(input.disputeId)) {
     throw new Error("DELIVERY_DISPUTE_EVIDENCE_INVALID");
   }
   const normalized = await normalizeDeliveryDisputeImage(input.bytes);
 
-  await assertEditableDispute(input.tenantId, input.disputeId);
+  await assertEditableDispute(input.tenantId, input.disputeId, input.allowedLocationIds);
   const pending = await writeWebFileStream(
     Readable.from(normalized), `delivery-dispute-evidence-${randomUUID()}.webp`, "image/webp",
   );
@@ -121,15 +126,16 @@ export async function uploadDeliveryDisputeEvidence(input: {
   }
 }
 
-export async function readDeliveryDisputeEvidence(tenantId: string, fileId: number) {
+export async function readDeliveryDisputeEvidence(tenantId: string, fileId: number, allowedLocationIds: string[] | null) {
   if (!Number.isSafeInteger(fileId) || fileId < 1) throw new Error("DELIVERY_DISPUTE_EVIDENCE_NOT_FOUND");
   const client = await getClient();
   try {
     await beginTenantTx(client, tenantId);
     const linked = await client.query(
-      `SELECT 1 FROM bms_delivery_dispute_evidence
-        WHERE tenant_id=$1 AND file_id=$2`,
-      [tenantId, fileId],
+      `SELECT 1 FROM bms_delivery_dispute_evidence e
+         JOIN bms_delivery_disputes d ON d.tenant_id=e.tenant_id AND d.id=e.dispute_id
+        WHERE e.tenant_id=$1 AND e.file_id=$2 AND ${DISPUTE_IN_BRANCH}`,
+      [tenantId, fileId, allowedLocationIds],
     );
     if (!linked.rowCount) throw new Error("DELIVERY_DISPUTE_EVIDENCE_NOT_FOUND");
     await client.query("COMMIT");

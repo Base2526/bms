@@ -14,7 +14,9 @@ async function handlePOST(req: NextRequest) {
   const result = await recordJobRun(
     "delivery-intake-auto-resume",
     "cron",
-    () => runDeliveryAutoResumeBatch(25),
+    // Pauses that must wait stay due, so a small page could be filled by them for ever.
+    () => runDeliveryAutoResumeBatch(100),
+    (run) => run.failed ? `${run.failed} branch(es) failed` : null,
   );
   return NextResponse.json({ ok: true, ...result });
 }

@@ -53,6 +53,7 @@ async function handlePOST(req: NextRequest) {
   const status = result.status === "SENT" ? 200
     : result.status === "NOT_FOUND" ? 404
     : result.status === "NO_RECIPIENT" ? 400
+    : result.status === "NOT_SENDABLE" ? 409
     : 502;
   return NextResponse.json(result, { status });
 }

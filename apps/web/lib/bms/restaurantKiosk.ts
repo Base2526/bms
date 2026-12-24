@@ -52,7 +52,7 @@ async function requireKiosk(tokenInput: string) {
          FROM bms_restaurant_kiosks kiosk
          JOIN bms_locations location
            ON location.tenant_id = kiosk.tenant_id AND location.id = kiosk.location_id AND location.active
-         JOIN bms_tenants tenant ON tenant.id = kiosk.tenant_id
+         JOIN bms_tenants tenant ON tenant.id = kiosk.tenant_id AND tenant.active
          LEFT JOIN bms_store_profile profile ON profile.tenant_id = kiosk.tenant_id
         WHERE kiosk.token_hash = $1 AND kiosk.active`,
       [digest(token)]

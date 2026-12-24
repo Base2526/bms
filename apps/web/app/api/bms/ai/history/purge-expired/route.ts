@@ -13,7 +13,8 @@ async function handlePOST(req: NextRequest) {
   if (after && !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(after)) {
     return NextResponse.json({ error: "INVALID_CURSOR" }, { status: 400 });
   }
-  const result = await recordJobRun("ai-request-history-retention", "cron", () => purgeAiRequestHistory(after));
+  const result = await recordJobRun("ai-request-history-retention", "cron", () => purgeAiRequestHistory(after),
+    (run) => run.failed ? `${run.failed} shop(s) failed` : null);
   return NextResponse.json({ ok: true, ...result });
 }
 export const POST = withRouteErrorLog("POST /api/bms/ai/history/purge-expired", handlePOST);

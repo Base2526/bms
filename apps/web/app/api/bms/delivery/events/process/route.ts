@@ -15,6 +15,7 @@ async function handlePOST(req: NextRequest) {
     "delivery-events-process",
     "cron",
     () => runDeliveryEventBatch(25),
+    (run) => run.errors ? `${run.errors} item(s) failed` : null,
   );
   return NextResponse.json({ ok: true, ...result });
 }
