@@ -90,6 +90,16 @@ class ResendDeclined extends Error {}
 type SameRequest = <T extends object>(input: T) => Promise<T>;
 /** Kept outside the screen: leaving it must not turn a retry into a second payout. */
 const attempts = new Map<string, { idempotencyKey: string; unanswered: boolean; body?: Record<string, unknown> }>();
+/** The server records the cash out by itself, so it must know whether the money leaves this drawer. */
+const askDepositRefund = (close: (cashRefundFrom: 'DRAWER' | 'OTHER') => void) => Alert.alert(
+  posText("ปิดมัดจำ"),
+  posText("คืนเงินมัดจำที่รับเป็นเงินสดอย่างไร"),
+  [
+    { text: posText("หยิบจากลิ้นชักนี้"), onPress: () => close('DRAWER') },
+    { text: posText("คืนทางอื่น ไม่ใช้เงินในลิ้นชัก"), onPress: () => close('OTHER') },
+    { text: posText("ปิด"), style: 'cancel' },
+  ],
+);
 const confirmResend = () => new Promise<boolean>(resolve => Alert.alert(
   posText("รายการครั้งก่อนยังไม่ได้รับผล"),
   posText("คำขอครั้งก่อนอาจบันทึกแล้ว การกดต่อจะส่งรายการเดิมและคีย์เดิมเพื่อตรวจผล ไม่ใช้จำนวนหรือเหตุผลที่เพิ่งแก้"),
@@ -643,6 +653,7 @@ export default function OperationsScreen({
                                 payments: null,
                                 lines: null,
                                 outcome: null,
+                                cashRefundFrom: null,
                                 reason: null,
                                 customerNote: null,
                                 dueAt: null,
@@ -681,6 +692,7 @@ export default function OperationsScreen({
                                 ],
                                 lines: [],
                                 outcome: null,
+                                cashRefundFrom: null,
                                 reason: null,
                                 customerNote: null,
                                 dueAt: null,
@@ -697,7 +709,7 @@ export default function OperationsScreen({
                     label={posText("ยกเลิก")}
                     variant="danger"
                     onPress={() =>
-                      run(
+                      askDepositRefund(cashRefundFrom => run(
                         'deposit-close-' + item.id,
                         async () => {
                           const response = await depositAction({
@@ -712,6 +724,7 @@ export default function OperationsScreen({
                                 payments: null,
                                 lines: null,
                                 outcome: 'CANCELLED',
+                                cashRefundFrom,
                                 reason: reason.trim() || posText("ยกเลิกจาก POS Mobile"),
                                 customerNote: null,
                                 dueAt: null,
@@ -722,14 +735,19 @@ export default function OperationsScreen({
                             'CANCELLED',
                             'FORFEITED',
                           ]);
+                          const paidOut = Number(response.data?.bmsPosDeposit.cashOutRecorded ?? 0);
                           const cash = Number(response.data?.bmsPosDeposit.refundableCash ?? 0);
-                          if (cash > 0) Alert.alert(
+                          if (paidOut > 0) Alert.alert(
                             posText("ปิดมัดจำ"),
-                            posText("ปิดมัดจำแล้ว · ถ้าคืนเงินสด {v0} บาทจากลิ้นชัก ให้บันทึกเงินออกยอดนี้ในกะปัจจุบันด้วย", { v0: cash.toFixed(2) }),
+                            posText("ปิดมัดจำแล้ว · หยิบเงินสด {v0} บาทจากลิ้นชักคืนลูกค้า ระบบลงเงินออกของกะนี้ให้แล้ว", { v0: paidOut.toFixed(2) }),
+                          );
+                          else if (cash > 0) Alert.alert(
+                            posText("ปิดมัดจำ"),
+                            posText("ปิดมัดจำแล้ว · ต้องคืนลูกค้า {v0} บาทโดยไม่ใช้เงินในลิ้นชัก", { v0: cash.toFixed(2) }),
                           );
                         },
                         () => deposits.refetch(),
-                      )
+                      ))
                     }
                   />
                 </View>

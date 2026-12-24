@@ -9,7 +9,7 @@ import test from "node:test";
 import { getClient, query } from "../apps/web/lib/db.ts";
 import { addToDeposit, closeDeposit, getDepositByOrder, listDepositCandidateOrders, takeDeposit } from "../apps/web/lib/bms/deposits.ts";
 import { cancelOrderInTx, createOrder, releaseExpiredOrders } from "../apps/web/lib/bms/orders.ts";
-import { confirmPayment, submitPayment, submitPaymentOnce } from "../apps/web/lib/bms/payments.ts";
+import { confirmPayment, refundPayment, submitPayment, submitPaymentOnce } from "../apps/web/lib/bms/payments.ts";
 import { closePosShift, drawerExpectedInTx, openPosShift, settleDepositSale } from "../apps/web/lib/bms/pos.ts";
 import { openRestaurantCheckInTx } from "../apps/web/lib/bms/restaurantPos.ts";
 import { beginTenantTx } from "../apps/web/lib/bms/tenant.ts";
@@ -181,7 +181,57 @@ test("closing a deposit says how much of it was cash", async () => withCostingFi
   await s.take(orderId); await s.add(orderId, { method: "QR" });
   assert.deepEqual(await closeDeposit({ tenantId: f.tenant, orderId, outcome: "CANCELLED", reason: "FAKE", actorUserId: f.actor, locationId: f.location }),
     { status: "CANCELLED", refundable: 400, refundableCash: 300 });
-  assert.equal(await drawer(f, s.shift), 300, "the system never moves drawer cash by itself");
+  assert.equal(await drawer(f, s.shift), 300, "without a register nothing leaves a drawer");
+}));
+
+test("a deposit returned at the register takes its cash out of that drawer once", async () => withCostingFixture(async (f) => {
+  const s = await setup(f);
+  const orderId = await order(f, "FAKE-D");
+  await s.take(orderId); await s.add(orderId, { method: "QR" });
+  const close = (id: string, extra: Record<string, unknown> = {}) => closeDeposit({ tenantId: f.tenant, orderId: id, outcome: "CANCELLED", reason: "FAKE",
+    actorUserId: f.actor, locationId: f.location, register: { deviceId: s.device, shiftId: s.shift }, ...extra } as any);
+  const expected = { status: "CANCELLED", refundable: 400, refundableCash: 0, cashOutRecorded: 300 };
+  assert.deepEqual(await close(orderId), expected);
+  assert.deepEqual(await close(orderId), expected, "a repeat answers the same");
+  assert.equal(await drawer(f, s.shift), 0);
+  const moved = (await query<any>(`SELECT direction, amount::float AS amount, actor_user_id, approved_by FROM bms_pos_cash_movements WHERE tenant_id = $1`, [f.tenant])).rows;
+  assert.deepEqual(moved, [{ direction: "OUT", amount: 300, actor_user_id: f.actor, approved_by: f.actor }]);
+  assert.equal(Number((await one(`SELECT count(*) AS n FROM bms_audit_log WHERE tenant_id = $1 AND action = 'pos.cash.movement'`, [f.tenant])).n), 1);
+
+  const elsewhere = await order(f, "FAKE-D");
+  await s.take(elsewhere);
+  assert.deepEqual(await close(elsewhere, { cashRefundFrom: "OTHER" }), { status: "CANCELLED", refundable: 300, refundableCash: 300 });
+  const kept = await order(f, "FAKE-D");
+  await s.take(kept);
+  assert.deepEqual(await close(kept, { outcome: "FORFEITED" }), { status: "FORFEITED", forfeited: 300 });
+  assert.equal(await drawer(f, s.shift), 600, "money returned another way or kept stays in the drawer");
+}));
+
+test("cash the back office already refunded does not leave the drawer again", async () => withCostingFixture(async (f) => {
+  const s = await setup(f);
+  const orderId = await order(f, "FAKE-D");
+  await s.take(orderId); await s.add(orderId);
+  const first = (await one(`SELECT id FROM bms_payments WHERE tenant_id = $1 AND order_id = $2 AND amount = 300`, [f.tenant, orderId])).id;
+  assert.equal(await refundPayment(f.tenant, first, f.actor), true);
+  const closed: any = await closeDeposit({ tenantId: f.tenant, orderId, outcome: "CANCELLED", reason: "FAKE", actorUserId: f.actor,
+    locationId: f.location, register: { deviceId: s.device, shiftId: s.shift } });
+  assert.deepEqual([closed.status, closed.cashOutRecorded, closed.refundableCash], ["CANCELLED", 100, 0]);
+}));
+
+test("a deposit is not returned from a drawer that is short or a shift that closed", async () => withCostingFixture(async (f) => {
+  const s = await setup(f);
+  const orderId = await order(f, "FAKE-D");
+  await s.take(orderId);
+  const today = await s.nextShift();
+  const close = (shiftId: string) => closeDeposit({ tenantId: f.tenant, orderId, outcome: "CANCELLED", reason: "FAKE",
+    actorUserId: f.actor, locationId: f.location, register: { deviceId: s.device, shiftId } } as any);
+  for (const shift of [today, s.shift]) assert.equal((await close(shift)).status, "INVALID");
+  assert.equal((await getDepositByOrder(f.tenant, orderId))?.status, "OPEN");
+  assert.equal(await reserved(f, "FAKE-D"), 1, "nothing was released either");
+  const other = await order(f, "FAKE-D");
+  assert.equal((await s.take(other, { shiftId: today })).status, "TAKEN");
+  assert.equal((await close(today)).status, "CANCELLED");
+  assert.equal(await drawer(f, today), 0, "the cash leaves the drawer that paid it back");
 }));
 
 test("a full slip is refused while the register holds a deposit, and older ones are never confirmed", async () => withCostingFixture(async (f) => {

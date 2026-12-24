@@ -1877,6 +1877,7 @@ export default function PosPage() {
   const [depositMethod, setDepositMethod] = useState("CASH");
   const [depositReason, setDepositReason] = useState("");
   const [depositOutcome, setDepositOutcome] = useState<"CANCELLED" | "FORFEITED">("CANCELLED");
+  const [depositCashFrom, setDepositCashFrom] = useState<"DRAWER" | "OTHER">("DRAWER");
   const depositRequestRef = useRef<{ signature: string; key: string } | null>(null);
   const pharmacyReviewRequestRef = useRef<{ signature: string; key: string } | null>(null);
   const cashMovementRequestRef = useRef<{ signature: string; key: string } | null>(null);
@@ -4191,6 +4192,7 @@ export default function PosPage() {
             serials: line.serials?.length ? line.serials : undefined,
           })) : undefined,
           outcome: depositOutcome,
+          cashRefundFrom: depositCashFrom,
           reason: depositReason.trim(),
           idempotencyKey: requestKey,
         }),
@@ -4205,12 +4207,15 @@ export default function PosPage() {
         text: action === "settle" ? posText("รับยอดคงเหลือและปิดการขายแล้ว")
           : action === "close" ? posText("ปิดมัดจำเป็น {v0} แล้ว", { v0: depositOutcome === "FORFEITED" ? posText("ยึดมัดจำ") : posText("คืนมัดจำ") })
           : action === "take" ? posText("รับมัดจำแล้ว") : posText("รับเงินมัดจำเพิ่มแล้ว"),
-        ...(action === "close" && Number(data.refundableCash) > 0
-          ? { text: posText("ปิดมัดจำแล้ว · ถ้าคืนเงินสด {v0} บาทจากลิ้นชัก ให้บันทึกเงินออกยอดนี้ในกะปัจจุบันด้วย", { v0: Number(data.refundableCash).toFixed(2) }) }
+        ...(action === "close" && Number(data.cashOutRecorded) > 0
+          ? { text: posText("ปิดมัดจำแล้ว · หยิบเงินสด {v0} บาทจากลิ้นชักคืนลูกค้า ระบบลงเงินออกของกะนี้ให้แล้ว", { v0: Number(data.cashOutRecorded).toFixed(2) }) }
+          : action === "close" && Number(data.refundableCash) > 0
+          ? { text: posText("ปิดมัดจำแล้ว · ต้องคืนลูกค้า {v0} บาทโดยไม่ใช้เงินในลิ้นชัก", { v0: Number(data.refundableCash).toFixed(2) }) }
           : {}),
       });
       setDepositAmount("");
       setDepositReason("");
+      setDepositCashFrom("DRAWER");
       if (action === "settle") {
         // ตะกร้านี้ใช้ยืนยันของจริง/serial ที่ส่งมอบให้บิลมัดจำแล้ว
         // เก็บไว้ต่อจะเสี่ยงกดขายซ้ำเป็นบิลใหม่โดยไม่ตั้งใจ
@@ -8659,7 +8664,7 @@ export default function PosPage() {
                 <label style={{ display: "flex", flexDirection: "column", gap: 5 }}>
                   <span style={{ fontSize: 12, color: "var(--pos-muted)", display: "inline-flex", alignItems: "center" }}>
                     {posText("ผลการปิดมัดจำ") + " "}<PosHelp title={posText("ผลการปิดมัดจำ")}>
-                      {posText("ยกเลิกจะคืนของจองกลับสต็อกและบันทึกยอดที่ต้องคืนลูกค้า แต่การคืนเงินจริงต้องทำตามช่องทางเดิม; ยึดมัดจำจะไม่สร้างยอดคืน") + " "}</PosHelp>
+                      {posText("ยกเลิกจะคืนของจองกลับสต็อก และลงเงินออกของกะนี้เท่ากับเงินสดที่คืนลูกค้า; ยึดมัดจำจะไม่มีเงินออก") + " "}</PosHelp>
                   </span>
                   <select value={depositOutcome}
                           onChange={(e) => setDepositOutcome(e.target.value as "CANCELLED" | "FORFEITED")}>
@@ -8667,6 +8672,16 @@ export default function PosPage() {
                     <option value="FORFEITED">{posText("ยึดมัดจำ")}</option>
                   </select>
                 </label>
+                {depositOutcome === "CANCELLED" && (
+                  <label style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+                    <span style={{ fontSize: 12, color: "var(--pos-muted)" }}>{posText("เงินสดที่คืนลูกค้า")}</span>
+                    <select value={depositCashFrom}
+                            onChange={(e) => setDepositCashFrom(e.target.value as "DRAWER" | "OTHER")}>
+                      <option value="DRAWER">{posText("หยิบจากลิ้นชักนี้")}</option>
+                      <option value="OTHER">{posText("คืนทางอื่น ไม่ใช้เงินในลิ้นชัก")}</option>
+                    </select>
+                  </label>
+                )}
                 <label style={{ display: "flex", flexDirection: "column", gap: 5 }}>
                   <span style={{ fontSize: 12, color: "var(--pos-muted)" }}>{posText("เหตุผลที่ปิดมัดจำ")}</span>
                   <input value={depositReason} onChange={(e) => setDepositReason(e.target.value)}
@@ -8676,7 +8691,7 @@ export default function PosPage() {
                         onClick={() => void doDepositAction("close")}>{posText("ปิดมัดจำ")}</button>
               </div>
               <div className="pos-block-hint">
-                {posText("การปิดจะคืนสินค้าที่จองไว้ทันที ส่วนการจ่ายเงินคืนลูกค้าให้ทำผ่าน refund ตามวิธีเดิม · ถ้าคืนเป็นเงินสดจากลิ้นชัก ต้องบันทึกเงินออกในกะปัจจุบันด้วย เพราะระบบไม่หักให้เอง") + " "}</div>
+                {posText("การปิดจะคืนสินค้าที่จองไว้ทันที · ส่วนที่รับมาเป็นเงินสด ระบบจะลงเป็นเงินออกของกะนี้ให้ ไม่ต้องบันทึกซ้ำ · ส่วนที่รับทางอื่นให้คืนตามช่องทางเดิม") + " "}</div>
             </div>
             </section>
           </div>
