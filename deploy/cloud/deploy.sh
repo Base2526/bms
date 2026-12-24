@@ -88,6 +88,14 @@ upload() { # local-file remote-name
   return 1
 }
 
+# Older images on this PC. The build cache stays, so the next build is still fast.
+tidy_here() { # commit to keep
+  local image
+  docker image ls --format '{{.Repository}}:{{.Tag}}' \
+    | { grep -E '^myapp-(web|ws):[0-9a-f]{9}$' || true; } | { grep -v ":$1$" || true; } \
+    | while read -r image; do docker rmi "$image" </dev/null >/dev/null && echo "ลบ image เก่าบนเครื่องนี้ $image"; done
+}
+
 if [ "$MODE" = rollback ]; then
   confirm "ย้อน web และ ws กลับไปรุ่นก่อนหน้า (เว็บหลุดช่วงสั้น ๆ ฐานข้อมูลไม่ถูกย้อน)" || stop "ยกเลิกแล้ว ไม่มีอะไรเปลี่ยน"
   job rollback || stop "ย้อนกลับไม่สำเร็จ หรือต่อ SSH ไม่ได้ ตรวจด้วย --check"
@@ -172,6 +180,8 @@ fi
 
 say "5/6 สำรองฐานและเตรียมรุ่นใหม่ (เว็บยังเป็นรุ่นเดิม)"
 job prepare "$COMMIT" "$ARCHIVE_SHA" || stop "เตรียมไม่สำเร็จ หรือต่อ SSH ไม่ได้ เว็บยังเป็นรุ่นเดิม เรียกคำสั่งเดิมซ้ำได้"
+# The server has the images now; the archives can be made again from the images on this PC.
+rm -f .test-output/deploy/bms-*.tar.gz || true
 
 confirm "พร้อมสลับ production เป็น $SHORT เว็บและ POS จะหลุดช่วงสั้น ๆ ควรทำนอกช่วงขาย" \
   || stop "ยังไม่สลับ เว็บยังเป็นรุ่นเดิม เรียกคำสั่งเดิมอีกครั้งเมื่อพร้อม"
@@ -183,6 +193,7 @@ if [ -n "$SITE" ]; then
   curl -fsS -m 20 --retry 5 --retry-delay 3 --retry-all-errors -o /dev/null "$SITE/admin/login" \
     || stop "รุ่นใหม่รันแล้ว แต่ $SITE เปิดจากภายนอกไม่ได้ ย้อนกลับด้วย --rollback"
 fi
+tidy_here "$SHORT" || true
 say "เสร็จแล้ว: production ใช้ $SHORT"
 echo "ลอง login และขายหนึ่งบิล ถ้ามีปัญหาย้อนกลับด้วย --rollback"
 [ -z "$NEW" ] || echo "อ่านหัวไฟล์ migration ข้างบน บางไฟล์ต้องรันซ้ำหลัง deploy"

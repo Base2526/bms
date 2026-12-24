@@ -1750,4 +1750,5 @@ Each finding and its test: [full-system-recheck-2026-12-23-round2.md](architectu
 
 **Cloud deploy script (2026-12-24, no migration).** Production runs `2d142e25d` with `10.184` and `10.185` applied. The server cannot
 build the web image (exit 137), so [cloud-deploy.md](architecture/cloud-deploy.md) builds on a developer machine, backs up, asks,
-switches and rolls back a release that does not answer. Rehearsed on a throwaway Ubuntu server; not yet used for a real deployment.
+switches and rolls back a release that does not answer. Rehearsed on a throwaway Ubuntu server; first real
+deployment the same day (`4f2af9087`). After a good switch it also removes older release images, keeping the running and previous ones.
