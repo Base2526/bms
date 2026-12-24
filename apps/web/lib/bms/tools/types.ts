@@ -65,8 +65,9 @@ export type ExecCtx = {
   /**
    * Server-only. Set by the pipeline (never by the model) when the customer's own
    * message affirms a basket that was itemised back to them on a previous turn.
-   * The fingerprint pins the affirmation to that exact basket, so a model cannot
-   * change a quantity or slip an item in after the customer has said yes.
+   * The fingerprint pins the affirmation to that exact basket and the unit prices shown
+   * with it, so a model cannot change a quantity or slip an item in after the customer has
+   * said yes, and a price the shop changed since then is shown to them first.
    */
   customerConfirmedQuote?: { fingerprint: string } | null;
   /**

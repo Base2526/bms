@@ -35,6 +35,7 @@ import { audit, auditActorFromCtx } from "@/lib/bms/audit";
 import { deliverOrderStatusEmails, listHeldOrderEmails, resendOrderStatusEmail } from "@/lib/bms/orderNotify";
 import { listLocationsForUser, userCanAccessLocation } from "@/lib/bms/locations";
 import { requireAuth } from "@/lib/auth";
+import { allowedBranches, canAccessBranch } from "./branchGuard";
 import { GraphQLError } from "graphql/error";
 import { issueCustomerReturnToken, revokeCustomerReturnTokens, listCustomerReturnRequests, reviewCustomerReturnRequest, reconcileCustomerReturnRequest } from "@/lib/bms/customerReturnRequests";
 
@@ -97,7 +98,7 @@ export const bmsOrdersResolvers = {
     async bmsRestaurantCancellationLossReport(_p: unknown, _args: unknown, ctx: any) {
       await requirePermission(ctx, "report.view");
       await requireBusinessModules(ctx, ["POS", "ORDERS"], "report.view");
-      return restaurantCancellationLossReport(getTenantId(ctx));
+      return restaurantCancellationLossReport(getTenantId(ctx), await allowedBranches(ctx));
     },
     async bmsOrders(
       _p: unknown,
@@ -277,7 +278,7 @@ export const bmsOrdersResolvers = {
 
     async bmsOrderJourney(_p: unknown, args: { orderId: string }, ctx: any) {
       await requirePermission(ctx, "order.view");
-      return getOrderJourney(getTenantId(ctx), args.orderId);
+      return (await canAccessBranch(ctx, { orderId: args.orderId })) ? getOrderJourney(getTenantId(ctx), args.orderId) : null;
     },
 
     async bmsHeldOrderEmails(_p: unknown, args: { limit?: number }, ctx: any) {
@@ -287,7 +288,7 @@ export const bmsOrdersResolvers = {
 
     async bmsGenerateInvoice(_p: unknown, args: { orderId: string }, ctx: any) {
       await requirePermission(ctx, "order.view");
-      return generateInvoice(getTenantId(ctx), args.orderId);
+      return (await canAccessBranch(ctx, { orderId: args.orderId })) ? generateInvoice(getTenantId(ctx), args.orderId) : null;
     },
   },
 

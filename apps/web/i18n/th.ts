@@ -8577,6 +8577,8 @@ const th = {
     invoice_select_order_placeholder: "เลือกออร์เดอร์",
     invoice_select_option_label: "#{id} · {channel} · {amount}",
     invoice_select_empty: "เลือกออร์เดอร์เพื่อออกใบแจ้งหนี้",
+    invoice_unavailable: "เปิดใบแจ้งหนี้นี้ไม่ได้ ออร์เดอร์เป็นของสาขาที่คุณไม่มีสิทธิ์ดู หรือไม่มีอยู่แล้ว",
+    invoice_load_failed: "โหลดใบแจ้งหนี้ไม่สำเร็จ กรุณาเลือกออร์เดอร์อีกครั้ง",
     invoice_phone: "โทร {phone}",
     invoice_tax_id: " · เลขผู้เสียภาษี {taxId}",
     invoice_number: "ใบแจ้งหนี้ #{number}",

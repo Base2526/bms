@@ -30,6 +30,8 @@ export type OrderQuoteLine = {
   unitPrice?: number | null;
   /** ตัวเลือกที่ฝั่ง server resolve แล้ว เพื่อให้ลูกค้าเห็นสิ่งที่จะเข้าครัวจริง */
   modifiers?: Array<{ code: string; name: string; priceDelta: number }>;
+  /** ราคาไม่ตรงกับสรุปครั้งก่อนที่ลูกค้าเพิ่งยืนยัน — ต้องบอกให้เห็น ไม่ใช่ถามซ้ำเฉย ๆ */
+  priceChanged?: boolean;
 };
 
 export type OrderQuoteFingerprintLine = {
@@ -38,6 +40,11 @@ export type OrderQuoteFingerprintLine = {
   qty: number;
   packCode?: string | null;
   modifierCodes?: string[] | null;
+  /**
+   * ราคาต่อหน่วยที่แสดงในสรุป (null = ไม่รู้ราคา) ผูกคำว่า "ยืนยัน" ไว้กับราคาที่ลูกค้าเห็น
+   * เว้นไว้ทั้ง field = ลายนิ้วมือของตัวรายการล้วน ๆ (แบบก่อนมีการผูกราคา)
+   */
+  unitPrice?: number | null;
 };
 
 export type OrderQuoteDraft = {
@@ -61,20 +68,37 @@ export type OrderQuoteDraft = {
  * แต่จำนวนและหน่วยขายคือข้อมูล จึงอยู่ในลายนิ้วมือทั้งคู่
  */
 export function orderQuoteFingerprint(lines: OrderQuoteFingerprintLine[]): string {
-  const normalized = lines
-    .map((line) =>
-      [
-        String(line.sku ?? "").trim().toUpperCase(),
-        String(line.size ?? "").trim().toUpperCase(),
-        String(Number(line.qty) || 0),
-        String(line.packCode ?? "").trim().toUpperCase(),
-        Array.from(new Set((line.modifierCodes ?? []).map((code) =>
-          String(code).trim().toUpperCase()
-        ).filter(Boolean))).sort().join(","),
-      ].join("|")
-    )
-    .sort();
-  return normalized.join("~");
+  return lines.map(fingerprintLine).sort().join("~");
+}
+
+function fingerprintLine(line: OrderQuoteFingerprintLine): string {
+  return [
+    String(line.sku ?? "").trim().toUpperCase(),
+    String(line.size ?? "").trim().toUpperCase(),
+    String(Number(line.qty) || 0),
+    String(line.packCode ?? "").trim().toUpperCase(),
+    Array.from(new Set((line.modifierCodes ?? []).map((code) =>
+      String(code).trim().toUpperCase()
+    ).filter(Boolean))).sort().join(","),
+    ...(line.unitPrice === undefined ? [] : [`@${line.unitPrice === null ? "?" : Math.round(line.unitPrice * 100)}`]),
+  ].join("|");
+}
+
+const PRICE_TOKEN = /\|@(?:\?|\d+)(?=~|#|$)/g;
+
+/** ตะกร้าเดียวกันหรือไม่ โดยไม่สนราคา */
+export function sameOrderQuoteItems(a: string, b: string): boolean {
+  return a.replace(PRICE_TOKEN, "") === b.replace(PRICE_TOKEN, "");
+}
+
+/**
+ * ราคาของบรรทัดนี้ต่างจากสรุปที่ลูกค้ายืนยันหรือไม่ · สรุปรุ่นเก่าที่ไม่ได้เก็บราคาไว้ = false
+ * เพราะไม่รู้ราคาเดิม จึงห้ามบอกลูกค้าว่าราคาเปลี่ยน (ระบบยังต้องถามยืนยันใหม่อยู่ดี)
+ */
+export function quotedPriceChanged(line: OrderQuoteFingerprintLine, confirmed: string | null | undefined): boolean {
+  const quoted = String(confirmed ?? "").split("#")[0].split("~");
+  const item = `${fingerprintLine({ ...line, unitPrice: undefined })}|@`;
+  return quoted.some((entry) => entry.startsWith(item)) && !quoted.includes(fingerprintLine(line));
 }
 
 function formatMoney(value: number, english: boolean): string {
@@ -110,8 +134,8 @@ export function composeOrderQuoteSummary(
     if (line.unitPrice == null) return describedHead;
     const lineTotal = line.unitPrice * line.displayQty;
     return english
-      ? `${describedHead} — ${formatMoney(lineTotal, true)} THB`
-      : `${describedHead} — ${formatMoney(lineTotal, false)} บาท`;
+      ? `${describedHead} — ${formatMoney(lineTotal, true)} THB${line.priceChanged ? " (price changed)" : ""}`
+      : `${describedHead} — ${formatMoney(lineTotal, false)} บาท${line.priceChanged ? " (ราคาเปลี่ยน)" : ""}`;
   });
 
   const known = lines.filter((line) => line.unitPrice != null);

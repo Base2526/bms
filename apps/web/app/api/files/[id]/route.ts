@@ -11,6 +11,7 @@ import {
 import { findGeneratedReportByFileId } from "@/lib/bms/reportEngine";
 import { requirePermission } from "@/lib/bms/permissions";
 import { canAccessInboxConversation } from "@/lib/bms/inbox";
+import { canAccessPaymentSlip } from "@/lib/bms/recordBranch";
 import { isInboxStoredFilename, isPaymentSlipStoredFilename } from "@/lib/bms/storedFileKinds";
 import { reportRouteFailure, withRouteErrorLog } from "@/lib/log/routeError";
 
@@ -386,6 +387,8 @@ async function handleGET(
           } catch {
             return NextResponse.json({ error: "file not found" }, { status: 404 });
           }
+          if (!(await canAccessPaymentSlip(auth.tenantId, String(auth.adminId), id)))
+            return NextResponse.json({ error: "file not found" }, { status: 404 });
         }
 
         // Generated reports have a narrower contract than ordinary tenant-private files. In

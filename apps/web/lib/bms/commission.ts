@@ -144,7 +144,9 @@ export type CommissionReport = {
  * จึงไม่ขยับเมื่อร้านแก้อัตราวันนี้
  */
 export async function getCommissionReport(
-  tenantId: string, from: string, to: string
+  tenantId: string, from: string, to: string,
+  /** Branches the reader may see; null = the whole shop. Bills count by the branch that sold them. */
+  allowedLocationIds: string[] | null = null
 ): Promise<CommissionReport> {
   const rules = await query<{ n: string }>(
     `SELECT COUNT(*)::text AS n FROM bms_commission_rules WHERE tenant_id = $1`, [tenantId]
@@ -180,6 +182,7 @@ export async function getCommissionReport(
           AND o.cashier_user_id IS NOT NULL
           AND o.voided_at IS NULL
           AND o.status IN ('COMPLETED','RETURNED')
+          AND ($4::uuid[] IS NULL OR o.location_id = ANY($4::uuid[]))
           AND COALESCE(o.paid_at,o.created_at) >= ($2::date::timestamp AT TIME ZONE 'Asia/Bangkok')
           AND COALESCE(o.paid_at,o.created_at) < (($3::date + 1)::timestamp AT TIME ZONE 'Asia/Bangkok')
      ),
@@ -220,7 +223,7 @@ export async function getCommissionReport(
        LEFT JOIN users u ON u.id = priced.staff_id
       GROUP BY staff_id, u.name, u.email
       ORDER BY commission DESC`,
-    [tenantId, from, to]
+    [tenantId, from, to, allowedLocationIds]
   );
 
   const rows: CommissionRow[] = res.rows.map((r: any) => {

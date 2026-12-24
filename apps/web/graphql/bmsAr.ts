@@ -7,6 +7,7 @@
 import { GraphQLError } from "graphql/error";
 import { requirePermission } from "@/lib/bms/permissions";
 import { getTenantId } from "@/lib/bms/tenant";
+import { allowedBranches } from "./branchGuard";
 import {
   getArAccountById,
   getArAccountByCustomer,
@@ -177,6 +178,7 @@ export const bmsArResolvers = {
         invoiceId: a.invoiceId,
         reason: a.reason,
         actorUserId: ctx.admin.id,
+        allowedLocationIds: await allowedBranches(ctx),
       });
       if (result.status === "INVALID") {
         throw new GraphQLError(result.reason, { extensions: { code: "BAD_USER_INPUT" } });

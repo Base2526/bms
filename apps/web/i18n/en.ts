@@ -8575,6 +8575,8 @@ const en = {
     invoice_select_order_placeholder: "Select order",
     invoice_select_option_label: "#{id} · {channel} · {amount}",
     invoice_select_empty: "Select an order to generate an invoice",
+    invoice_unavailable: "This invoice cannot be opened. The order belongs to a branch you do not have access to, or it no longer exists.",
+    invoice_load_failed: "The invoice could not be loaded. Please select the order again.",
     invoice_phone: "Tel {phone}",
     invoice_tax_id: " · Tax ID {taxId}",
     invoice_number: "Invoice #{number}",

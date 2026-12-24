@@ -9,15 +9,22 @@ import test from "node:test";
 import { query } from "../apps/web/lib/db.ts";
 import { bmsOrdersResolvers } from "../apps/web/graphql/bmsOrders.ts";
 import { bmsPaymentsResolvers } from "../apps/web/graphql/bmsPayments.ts";
+import { bmsPosResolvers } from "../apps/web/graphql/bmsPos.ts";
 import { bmsShippingResolvers } from "../apps/web/graphql/bmsShipping.ts";
+import { createCheckoutUrl, getCheckoutByToken } from "../apps/web/lib/bms/checkout.ts";
+import { getCommissionReport, upsertCommissionRule } from "../apps/web/lib/bms/commission.ts";
+import { listDeliveryOperations, retryDeliveryCommand, retryDeliveryEvent } from "../apps/web/lib/bms/deliveryOperations.ts";
 import { ALL_TOOLS } from "../apps/web/lib/bms/tools/catalog.ts";
 import { withCostingFixture } from "./testing/restaurantCostingFixture.mts";
 
 type Fixture = Parameters<Parameters<typeof withCostingFixture>[0]>[0];
-const Q = { ...bmsPaymentsResolvers.Query, ...bmsShippingResolvers.Query } as any;
+const Q = { ...bmsPaymentsResolvers.Query, ...bmsShippingResolvers.Query, ...bmsOrdersResolvers.Query, ...bmsPosResolvers.Query } as any;
 const M = { ...bmsPaymentsResolvers.Mutation, ...bmsShippingResolvers.Mutation, ...bmsOrdersResolvers.Mutation } as any;
 const one = async (sql: string, args: unknown[] = []) => (await query<any>(sql, args)).rows[0];
 const tool = (name: string) => ALL_TOOLS.find((item) => item.name === name)!;
+
+const limitToFirstBranch = (f: Fixture) =>
+  query(`INSERT INTO bms_user_allowed_locations (tenant_id, user_id, location_id) VALUES ($1, $2, $3)`, [f.tenant, f.actor, f.location]);
 
 async function record(f: Fixture, location: string) {
   const order = (await one(`INSERT INTO bms_orders (tenant_id, location_id, channel, status, total_amount)
@@ -86,6 +93,132 @@ test("payments and parcels of another branch are neither listed nor changed", as
   assert.equal(await M.bmsRejectPayment(null, { id: mine.payment }, boss), true);
 }));
 
+test("another branch's order history, invoice and tax papers stay closed; the customer's own link does not", async () => withCostingFixture(async (f) => {
+  await f.product("FAKE-B", 1, 107);
+  const mine = await record(f, f.location), theirs = await record(f, f.locations[1]);
+  for (const [order, location, no] of [[mine.order, f.location, "A-1"], [theirs.order, f.locations[1], "B-1"]])
+    await query(`INSERT INTO bms_tax_documents (tenant_id, location_id, order_id, doc_type, doc_no, buyer_name, buyer_tax_id, grand_total)
+      VALUES ($1, $2, $3, 'FULL', $4, 'FAKE buyer', '0000000000000', 107)`, [f.tenant, location, order, no]);
+  const boss = f.ctx("Administrator") as any;
+  const staff = { tenantId: f.tenant, surface: "staff", actor: "FAKE", ctx: boss } as any;
+  // What each path gives back: true = the order's data, false = nothing.
+  const reads = async (orderId: string) => ({
+    journey: Boolean(await Q.bmsOrderJourney(null, { orderId }, boss)),
+    invoice: Boolean(await Q.bmsGenerateInvoice(null, { orderId }, boss)),
+    tax: (await Q.bmsTaxDocuments(null, { orderId }, boss)).length > 0,
+    get_order_status: ((await tool("get_order_status").execute({ orderId }, staff)) as any).ok,
+    generate_invoice: ((await tool("generate_invoice").execute({ orderId }, staff)) as any).ok,
+  });
+  const all = { journey: true, invoice: true, tax: true, get_order_status: true, generate_invoice: true };
+  assert.deepEqual([await reads(mine.order), await reads(theirs.order)], [all, all], "no branch limit");
+
+  await limitToFirstBranch(f);
+  assert.deepEqual(await reads(mine.order), all, "own branch");
+  assert.deepEqual(await reads(theirs.order), Object.fromEntries(Object.keys(all).map((key) => [key, false])), "another branch");
+
+  const link = new URL(createCheckoutUrl(f.tenant, theirs.order)).searchParams.get("t")!;
+  const checkout: any = await getCheckoutByToken(link);
+  assert.equal(checkout.ok, true, "the customer opens the order with the link, whatever the staff may see");
+}));
+
+test("a lot recall names every bill but hides the customer of another branch", async () => withCostingFixture(async (f) => {
+  await f.product("FAKE-B", 1, 107);
+  const mine = await record(f, f.location), theirs = await record(f, f.locations[1]);
+  const customer = (await one(`INSERT INTO bms_customers (tenant_id, name, phone) VALUES ($1, 'FAKE person', 'FAKE-PHONE') RETURNING id`, [f.tenant])).id;
+  await query(`UPDATE bms_orders SET customer_id = $2 WHERE tenant_id = $1`, [f.tenant, customer]);
+  const lot = (await one(`INSERT INTO bms_inventory_lots (tenant_id, location_id, product_sku, size, lot_no, qty)
+    VALUES ($1, $2, 'FAKE-B', 'BASE', 'FAKE-LOT', 5) RETURNING id`, [f.tenant, f.location])).id;
+  await query(`INSERT INTO bms_order_item_lots (tenant_id, order_item_id, lot_id, qty)
+    SELECT tenant_id, id, $2, 1 FROM bms_order_items WHERE tenant_id = $1`, [f.tenant, lot]);
+  const recall = async () => Object.fromEntries((await Q.bmsLotRecall(null, { lotId: lot }, f.ctx("Administrator")))
+    .map((row: any) => [row.orderId, [row.qty, row.customerId, row.customerName, row.customerPhone]]));
+  const known = [1, customer, "FAKE person", "FAKE-PHONE"];
+  assert.deepEqual(await recall(), { [mine.order]: known, [theirs.order]: known }, "no branch limit");
+  await limitToFirstBranch(f);
+  assert.deepEqual(await recall(), { [mine.order]: known, [theirs.order]: [1, null, null, null] });
+}));
+
+test("the cancellation loss report counts only the reader's branches", async () => withCostingFixture(async (f) => {
+  await f.product("FAKE-B", 1, 107);
+  for (const [location, loss] of [[f.location, 30], [f.locations[1], 70]] as const) {
+    const { order } = await record(f, location);
+    const returned = (await one(`INSERT INTO bms_pos_returns (tenant_id, order_id, return_mode, refund_amount, merchant_absorbed_amount, idempotency_key)
+      VALUES ($1, $2, 'PARTIAL', $3, $3, $4) RETURNING id`, [f.tenant, order, loss, randomUUID()])).id;
+    await query(`INSERT INTO bms_pos_return_items (tenant_id, pos_return_id, order_item_id, qty, pack_qty)
+      SELECT tenant_id, $2, id, 1, 1 FROM bms_order_items WHERE order_id = $1`, [order, returned]);
+  }
+  const loss = async () => (await Q.bmsRestaurantCancellationLossReport(null, {}, f.ctx("Administrator"))).map((row: any) => [row.sku, row.quantity, row.absorbedAmount]);
+  assert.deepEqual(await loss(), [["FAKE-B", 2, 100]], "no branch limit");
+  await limitToFirstBranch(f);
+  assert.deepEqual(await loss(), [["FAKE-B", 1, 30]]);
+}));
+
+test("the commission report counts only bills of the given branches", async () => withCostingFixture(async (f) => {
+  await f.product("FAKE-B", 1, 107);
+  await f.sale("FAKE-B", 1, f.location); await f.sale("FAKE-B", 2, f.locations[1]);
+  await upsertCommissionRule({ tenantId: f.tenant, scope: "DEFAULT", ref: null, percent: 10, effectiveFrom: `${f.month}-01`, note: null, createdBy: f.actor });
+  const today = (await one(`SELECT (now() AT TIME ZONE 'Asia/Bangkok')::date::text AS d`)).d;
+  const total = async (allowed?: string[] | null) => {
+    const report = await getCommissionReport(f.tenant, today, today, allowed);
+    return [report.rows.map((row) => [row.billCount, row.grossSales]), report.totalCommission];
+  };
+  try {
+    assert.deepEqual(await total(null), [[[2, 321]], 32.1], "no branch limit");
+    assert.deepEqual(await total([f.location]), [[[1, 107]], 10.7]);
+    assert.deepEqual(await total([]), [[], 0], "no branch, no figures");
+  } finally { await query(`DELETE FROM bms_commission_rules WHERE tenant_id = $1`, [f.tenant]); }
+}));
+
+test("delivery operations of another branch are neither listed nor sent again", async () => withCostingFixture(async (f) => {
+  const integration = (await one(`INSERT INTO bms_delivery_integrations (tenant_id, provider, environment) VALUES ($1, 'FOODPANDA', 'SANDBOX') RETURNING id`, [f.tenant])).id;
+  const made: Record<string, Record<string, string>> = {};
+  try {
+    for (const [name, location] of [["mine", f.location], ["theirs", f.locations[1]]] as const) {
+      const mapping = (await one(`INSERT INTO bms_delivery_location_mappings (tenant_id, integration_id, provider_store_id, location_id)
+        VALUES ($1, $2, $3, $4) RETURNING id`, [f.tenant, integration, `store-${name}`, location])).id;
+      const order = (await one(`INSERT INTO bms_delivery_orders (tenant_id, integration_id, location_mapping_id, location_id, provider, provider_order_id, order_type)
+        VALUES ($1, $2, $3, $4, 'FOODPANDA', $5, 'DELIVERY') RETURNING id`, [f.tenant, integration, mapping, location, `order-${name}`])).id;
+      const command = async (orderId: string | null, kind: string) => (await one(`INSERT INTO bms_delivery_commands
+        (tenant_id, integration_id, delivery_order_id, command_type, aggregate_type, aggregate_id, desired_state, idempotency_key, request_hash, status)
+        VALUES ($1, $2, $3, $4, 'delivery_order', 'x', $5::jsonb, $6, repeat('a', 64), 'FAILED') RETURNING id`,
+      [f.tenant, integration, orderId, kind, JSON.stringify({ providerStoreId: `store-${name}` }), randomUUID()])).id as string;
+      const event = (await one(`INSERT INTO bms_delivery_events (tenant_id, integration_id, external_event_id, event_type, payload_hash, sanitized_payload, processing_status)
+        VALUES ($1, $2, $3, 'ORDER.RECEIVED', repeat('a', 64), $4::jsonb, 'DEAD_LETTER') RETURNING id`,
+      [f.tenant, integration, `event-${name}`, JSON.stringify({ providerOrderId: `other-${name}`, providerStoreId: `store-${name}` })])).id;
+      const control = (await one(`INSERT INTO bms_delivery_intake_controls (tenant_id, location_id, scope, desired_state)
+        VALUES ($1, $2, 'BRANCH', 'PAUSED') RETURNING id`, [f.tenant, location])).id;
+      made[name] = { order, accept: await command(order, "ACCEPT_ORDER"), pause: await command(null, "PAUSE_STORE"), event, control };
+    }
+    const unmapped = (await one(`INSERT INTO bms_delivery_events (tenant_id, integration_id, external_event_id, event_type, payload_hash, sanitized_payload, processing_status)
+      VALUES ($1, $2, 'event-new-store', 'ORDER.RECEIVED', repeat('a', 64), '{"providerStoreId":"store-new"}', 'ACTION_REQUIRED') RETURNING id`, [f.tenant, integration])).id;
+    const wholeShop = (await one(`INSERT INTO bms_delivery_intake_controls (tenant_id, scope, desired_state) VALUES ($1, 'ALL_ONLINE', 'ACCEPTING') RETURNING id`, [f.tenant])).id;
+    const list = async (allowed: string[] | null) => {
+      const seen: any = await listDeliveryOperations(f.tenant, 100, allowed);
+      return Object.fromEntries(Object.entries(seen).map(([key, rows]: any) => [key, rows.map((row: any) => row.id).sort()]));
+    };
+    const { mine, theirs } = made;
+    assert.deepEqual(await list(null), {
+      orders: [mine.order, theirs.order].sort(), events: [mine.event, theirs.event, unmapped].sort(),
+      commands: [mine.accept, mine.pause, theirs.accept, theirs.pause].sort(), controls: [mine.control, theirs.control, wholeShop].sort(),
+    }, "no branch limit");
+    assert.deepEqual(await list([f.location]), {
+      orders: [mine.order], events: [mine.event], commands: [mine.accept, mine.pause].sort(), controls: [mine.control, wholeShop].sort(),
+    }, "a pause of the whole shop also stops this branch, so it stays visible");
+
+    for (const id of [theirs.accept, theirs.pause])
+      await assert.rejects(retryDeliveryCommand(f.tenant, f.actor, id, [f.location]), /DELIVERY_COMMAND_NOT_RETRYABLE/);
+    for (const id of [theirs.event, unmapped])
+      await assert.rejects(retryDeliveryEvent(f.tenant, f.actor, id, [f.location]), /DELIVERY_EVENT_NOT_RETRYABLE/);
+    assert.equal((await one(`SELECT count(*)::int AS n FROM bms_delivery_commands WHERE tenant_id = $1 AND status = 'FAILED'`, [f.tenant])).n, 4);
+    for (const id of [mine.accept, mine.pause]) assert.equal((await retryDeliveryCommand(f.tenant, f.actor, id, [f.location])).status, "PENDING");
+    assert.equal((await retryDeliveryEvent(f.tenant, f.actor, mine.event, [f.location])).status, "PENDING");
+    assert.equal((await retryDeliveryCommand(f.tenant, f.actor, theirs.accept, null)).status, "PENDING", "no branch limit");
+  } finally {
+    for (const table of ["bms_delivery_commands", "bms_delivery_orders", "bms_delivery_intake_controls"])
+      await query(`DELETE FROM ${table} WHERE tenant_id = $1`, [f.tenant]);
+  }
+}));
+
 test("a staff order goes to a branch its author may use", async () => withCostingFixture(async (f) => {
   await f.product("FAKE-N", 1, 107);
   await query(`INSERT INTO bms_product_sales_surfaces (tenant_id, product_sku, surface) VALUES ($1, 'FAKE-N', 'ONLINE_ORDER') ON CONFLICT DO NOTHING`, [f.tenant]);
@@ -121,4 +254,7 @@ test("every REST payment and shipment route checks the branch before the service
   }
   for (const path of ["payment", "shipment"]) assert.match(read(path), /allowedLocationIds: await allowedLocationIdsForUser\(auth\.tenantId, String\(auth\.adminId\)\)/, path);
   assert.match(read("order"), /resolveReportLocationScope\(auth\.tenantId, String\(auth\.adminId\)/);
+  assert.match(read("commission"), /getCommissionReport\(\s*auth\.tenantId, from, to, await allowedLocationIdsForUser\(auth\.tenantId, String\(auth\.adminId\)\)/);
+  const delivery = read("delivery/operations");
+  assert.equal(delivery.match(/await allowedLocationIdsForUser\(auth\.tenantId, String\(auth\.adminId\)\)/g)?.length, 2, "list and retry");
 });
