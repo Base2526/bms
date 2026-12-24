@@ -26,6 +26,7 @@ container() { compose ps -q "$1" </dev/null; }
 # printenv reads the process environment, so a value here is what the running code sees.
 commit_of() { local id; id=$(container "$1"); [ -n "$id" ] && docker exec "$id" printenv BMS_SOURCE_COMMIT </dev/null 2>/dev/null || echo unknown; }
 revision_of() { docker image inspect "$1" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' 2>/dev/null || true; }
+arch_of() { docker image inspect "$1" --format '{{.Architecture}}'; }
 free_mb() { df -Pm "$1" | awk 'NR==2 {print $4}'; }
 building() { pgrep -f 'docker.*compose.*(--build| build )|next build' >/dev/null; }
 
@@ -98,6 +99,8 @@ prepare_now() {
   fi
   for service in web ws; do
     [ "$(revision_of "myapp-$service:$SHORT")" = "$COMMIT" ] || die "image $service ไม่ตรงกับ commit $SHORT"
+    # An image for another processor would load and then fail to start.
+    [ "$(arch_of "myapp-$service:$SHORT")" = "$(arch_of "myapp-$service:rollback-$STAMP")" ] || die "image $service สร้างมาสำหรับชิปคนละแบบกับเซิร์ฟเวอร์"
   done
   printf '%s\n' "$COMMIT rollback-$STAMP" >"$STATE/prepared"
   finish "PREPARED-$SHORT"
@@ -138,7 +141,8 @@ cleanup() { # rollback-tag
     | while read -r image; do
         if docker rmi "$image" </dev/null >/dev/null; then echo "ลบ image เก่า $image"; else echo "ลบไม่ได้ $image"; fi
       done
-  find "$HOME" -maxdepth 1 -type f -regextype posix-extended -regex '.*/bms-[0-9a-f]{9}-[0-9a-f]{12}\.tar\.gz' -delete -printf 'ลบไฟล์ส่งค้าง %f\n'
+  # Another machine may be sending its archive right now, so leave recent files alone.
+  find "$HOME" -maxdepth 1 -type f -mmin +120 -regextype posix-extended -regex '.*/bms-[0-9a-f]{9}-[0-9a-f]{12}\.tar\.gz' -delete -printf 'ลบไฟล์ส่งค้าง %f\n'
 }
 
 switch_now() {

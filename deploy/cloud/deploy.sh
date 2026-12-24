@@ -32,7 +32,9 @@ HOST=$(setting BMS_DEPLOY_HOST); DIR=$(setting BMS_DEPLOY_DIR)
 [[ "$HOST" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || stop "BMS_DEPLOY_HOST ต้องเป็นรูปแบบ user@host"
 [[ "$DIR" =~ ^/[A-Za-z0-9._/-]+$ ]] || stop "BMS_DEPLOY_DIR ต้องเป็น path เต็มบนเซิร์ฟเวอร์"
 # On the server it would connect to itself and build there, so refuse before any SSH.
-[ "$(pwd -P)" != "$(cd "$DIR" 2>/dev/null && pwd -P)" ] || stop "นี่คือเซิร์ฟเวอร์ ให้รันจากเครื่อง PC ของคุณ: powershell -ExecutionPolicy Bypass -File deploy/cloud/deploy.ps1"
+[ "$(pwd -P)" != "$(cd "$DIR" 2>/dev/null && pwd -P)" ] || stop "นี่คือเซิร์ฟเวอร์ ให้รันจากเครื่องของคุณ: Windows ใช้ deploy/cloud/deploy.ps1 · Mac ใช้ deploy/cloud/deploy.sh"
+# This half also runs on macOS: bash 3.2 and BSD tools, where sha256sum may be missing.
+sha256() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
 SSH_OPTIONS=(-o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=8)
 
 # Office networks and security agents can take several SSH connections in a row for a scan and block
@@ -53,7 +55,7 @@ pace() {
 
 remote() { # action commit [archive-sha] [job]
   pace
-  { [ "$1" != status ] || echo "READINESS_B64='$(base64 -w0 db/checks/schema-readiness.sql)'"
+  { [ "$1" != status ] || echo "READINESS_B64='$(base64 <db/checks/schema-readiness.sql | tr -d '\n')'"
     cat deploy/cloud/remote.sh; } | ssh "${SSH_OPTIONS[@]}" "$HOST" "bash -s -- $1 $DIR ${2:-none} ${3:-none} ${4:-}"
 }
 
@@ -130,7 +132,7 @@ LOCAL_ARGS=$(compose config web 2>/dev/null | grep -E '^ {8}NEXT_PUBLIC_[A-Z0-9_
 while IFS= read -r line; do
   name=${line%%:*}; name=${name// /}
   theirs=$(sed -n "s/^ARG $name //p" <<<"$STATUS")
-  [ -z "$theirs" ] || [ "$theirs" = "$(printf '%s' "$line" | sha256sum | cut -c1-16)" ] || block "$name ใน .env.prod ของเครื่องนี้ไม่ตรงกับเซิร์ฟเวอร์"
+  [ -z "$theirs" ] || [ "$theirs" = "$(printf '%s' "$line" | sha256 | cut -c1-16)" ] || block "$name ใน .env.prod ของเครื่องนี้ไม่ตรงกับเซิร์ฟเวอร์"
 done <<<"$LOCAL_ARGS"
 
 MISSING=$(sed -n 's/^MISSING //p' <<<"$STATUS")
@@ -160,20 +162,22 @@ ARCHIVE_SHA=loaded
 if [ "$(value HAS_IMAGES)" = yes ]; then
   say "3/6 ข้าม build: เซิร์ฟเวอร์มี image $SHORT แล้ว"
 else
-  revision() { docker image inspect "$1" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' 2>/dev/null || true; }
+  # A Mac with an M chip builds arm64 unless told otherwise, and the server cannot run that.
+  export DOCKER_DEFAULT_PLATFORM=linux/amd64
+  built() { docker image inspect "$1" --format '{{.Architecture}} {{index .Config.Labels "org.opencontainers.image.revision"}}' 2>/dev/null || true; }
   say "3/6 build บนเครื่องนี้"
   [ "$(docker info --format '{{.MemTotal}}')" -ge 7500000000 ] || stop "Docker ต้องมีแรมอย่างน้อย 7.5 GB"
   for service in ws web; do # one at a time: the web build alone needs more than 5 GB
-    if [ "$(revision "myapp-$service:$SHORT")" = "$COMMIT" ]; then echo "$service มีอยู่แล้ว"; continue; fi
+    if [ "$(built "myapp-$service:$SHORT")" = "amd64 $COMMIT" ]; then echo "$service มีอยู่แล้ว"; continue; fi
     BMS_SOURCE_COMMIT=$COMMIT compose build "$service" || stop "build $service ไม่ผ่าน"
-    [ "$(revision "myapp-$service:latest")" = "$COMMIT" ] || stop "image $service ไม่ตรงกับ $SHORT"
+    [ "$(built "myapp-$service:latest")" = "amd64 $COMMIT" ] || stop "image $service ไม่ตรงกับ $SHORT หรือไม่ใช่ amd64"
     docker tag "myapp-$service:latest" "myapp-$service:$SHORT"
   done
   say "4/6 ส่งไปเซิร์ฟเวอร์"
   ARCHIVE=.test-output/deploy/bms-$SHORT.tar.gz; mkdir -p .test-output/deploy
   # Only version tags go in the archive, so loading it cannot move the server's "latest".
   docker save "myapp-web:$SHORT" "myapp-ws:$SHORT" | gzip -1 >"$ARCHIVE"
-  ARCHIVE_SHA=$(sha256sum "$ARCHIVE" | cut -c1-64)
+  ARCHIVE_SHA=$(sha256 "$ARCHIVE" | cut -c1-64)
   # Named by content, so a resumed upload never mixes two different archives.
   upload "$ARCHIVE" "bms-$SHORT-${ARCHIVE_SHA:0:12}.tar.gz" || stop "ส่งไฟล์ไม่สำเร็จ เรียกคำสั่งเดิมซ้ำได้ จะส่งต่อจากที่ค้าง"
 fi
