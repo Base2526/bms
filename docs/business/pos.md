@@ -700,6 +700,15 @@ Consequences that fall out of it, all intended:
   sits in the deposit list fully paid with nobody closing it. The same rule applies when a later
   instalment equals the remaining balance: use `settle`, not `add`.
 - Paying the wrong balance is refused rather than accepted, the same reasoning as `PAYMENT_MISMATCH`.
+- Closing a deposit never moves drawer cash. The answer carries `refundable` and `refundableCash` (the
+  part taken in cash); the register and the mobile app tell the cashier to record that amount as a cash
+  out in the current shift if the cash goes back from the drawer. Until that is recorded the shift
+  still expects the money. Whether the system should record it by itself is the owner's decision.
+- Table bills and board-game bills take no deposit, and an order with an open deposit takes no full slip:
+  the balance is collected at the register. A deposit whose order was already cancelled can be closed.
+- Taking or adding a deposit needs the shift to be open at that moment. A repeat of a request that was
+  already stored is answered even after the shift closed, and a settlement repeated with the same tender
+  in the same shift returns the finished sale.
 - Taking and adding deposit payments require a stable client idempotency key. Retrying after a lost
   response returns the existing result and never inserts the same payment twice.
 - If the reserved order contains serial-tracked goods, the collecting cashier scans the physical

@@ -209,6 +209,10 @@ export async function listDepositCandidateOrders(
       WHERE o.tenant_id = $1
         AND o.location_id = $2
         AND o.status = 'PENDING'
+        -- A table's or a game session's bill is replaced on every round, so nothing may be tied to it.
+        AND o.restaurant_check_id IS NULL
+        AND o.board_game_session_id IS NULL
+        AND o.board_game_billing_group_id IS NULL
         AND NOT EXISTS (
           SELECT 1 FROM bms_pos_deposits d
            WHERE d.tenant_id = o.tenant_id AND d.order_id = o.id
@@ -241,8 +245,8 @@ export async function getDepositByOrder(tenantId: string, orderId: string): Prom
 }
 
 /** Money the shop is really holding. A deposit cannot be a debt (CREDIT) or an unlocked card balance. */
-const DEPOSIT_METHODS = new Set(["CASH", "BANK_TRANSFER", "QR", "CARD"]);
-const DEPOSIT_METHOD_REASON = "รับมัดจำได้เฉพาะเงินสด โอน QR หรือบัตร";
+const DEPOSIT_METHODS = new Set(["CASH", "BANK_TRANSFER", "QR", "CARD", "WALLET"]);
+const DEPOSIT_METHOD_REASON = "รับมัดจำได้เฉพาะเงินสด โอน QR บัตร หรือวอลเล็ท";
 
 export type TakeDepositResult =
   | { status: "TAKEN"; deposit: Deposit; replayed?: boolean }
@@ -280,6 +284,9 @@ export async function takeDeposit(input: {
   try {
     await beginTenantTx(client, input.tenantId, { editorId: input.createdBy });
 
+    // Shift first, as in finalizePosSale(): the drawer cannot be counted and closed while this money
+    // is being written into it. A repeated request is still answered after its shift closed.
+    const shiftOpen = !input.shiftId || await lockOpenShiftInTx(client, input.tenantId, input.shiftId);
     const expectedPayment = { orderId: input.orderId, amount, method: input.method };
     const earlyKeyState = await depositKeyState(client, input.tenantId, idempotencyKey, expectedPayment);
     if (earlyKeyState === "CONFLICT") {
@@ -297,8 +304,15 @@ export async function takeDeposit(input: {
       }
     }
 
+    if (!shiftOpen) {
+      await client.query("ROLLBACK");
+      return { status: "INVALID", reason: SHIFT_CLOSED_REASON };
+    }
+
     const ord = await client.query<any>(
-      `SELECT id, status, total_amount, shipping_fee, location_id, customer_id
+      `SELECT id, status, total_amount, shipping_fee, location_id, customer_id,
+              (restaurant_check_id IS NOT NULL OR board_game_session_id IS NOT NULL
+                OR board_game_billing_group_id IS NOT NULL) AS running_bill
          FROM bms_orders WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
       [input.tenantId, input.orderId]
     );
@@ -310,6 +324,10 @@ export async function takeDeposit(input: {
     if (order.status !== "PENDING") {
       await client.query("ROLLBACK");
       return { status: "ORDER_NOT_ELIGIBLE", reason: `บิลสถานะ ${order.status} รับมัดจำไม่ได้` };
+    }
+    if (order.running_bill) {
+      await client.query("ROLLBACK");
+      return { status: "ORDER_NOT_ELIGIBLE", reason: "บิลโต๊ะและบิลบอร์ดเกมรับมัดจำที่นี่ไม่ได้ ให้คิดเงินที่หน้าบิลนั้น" };
     }
     if (input.expectedLocationId && order.location_id !== input.expectedLocationId) {
       await client.query("ROLLBACK");
@@ -422,6 +440,22 @@ async function depositKeyState(
     : "CONFLICT";
 }
 
+const SHIFT_CLOSED_REASON = "กะนี้ปิดแล้ว เปิดกะใหม่ก่อนรับเงิน";
+
+/**
+ * Holds the shift open until this transaction ends. `false` = already closed: its cash was counted
+ * without this money.
+ */
+async function lockOpenShiftInTx(
+  client: import("pg").PoolClient, tenantId: string, shiftId: string
+): Promise<boolean> {
+  const res = await client.query(
+    `SELECT 1 FROM bms_pos_shifts WHERE tenant_id = $1 AND id = $2 AND status = 'OPEN' FOR UPDATE`,
+    [tenantId, shiftId]
+  );
+  return Boolean(res.rowCount);
+}
+
 /** เพิ่มเงินมัดจำงวดถัดไป (ลูกค้ามาจ่ายเพิ่มแต่ยังไม่ครบ) */
 export async function addToDeposit(input: {
   tenantId: string; orderId: string; amount: number; method: string; actorUserId: string;
@@ -439,9 +473,12 @@ export async function addToDeposit(input: {
   const client = await getClient();
   try {
     await beginTenantTx(client, input.tenantId, { editorId: input.actorUserId });
+    // Shift → deposit → order, the order settleDepositSale() uses. A repeated request is still
+    // answered from what it wrote, even after its shift closed.
+    const shiftOpen = await lockOpenShiftInTx(client, input.tenantId, input.shiftId);
     const cur = await client.query<any>(
       `SELECT * FROM bms_pos_deposits
-        WHERE tenant_id = $1 AND order_id = $2 AND status = 'OPEN'
+        WHERE tenant_id = $1 AND order_id = $2
           AND ($3::uuid IS NULL OR location_id = $3)
         FOR UPDATE`,
       [input.tenantId, input.orderId, input.locationId ?? null]
@@ -459,6 +496,14 @@ export async function addToDeposit(input: {
       return keyState === "REPLAY"
         ? { status: "TAKEN", deposit: mapDeposit(dep), replayed: true }
         : { status: "INVALID", reason: DEPOSIT_KEY_CONFLICT_REASON };
+    }
+    if (dep.status !== "OPEN") {
+      await client.query("ROLLBACK");
+      return { status: "INVALID", reason: "ไม่พบมัดจำที่ยังเปิดอยู่ของบิลนี้" };
+    }
+    if (!shiftOpen) {
+      await client.query("ROLLBACK");
+      return { status: "INVALID", reason: SHIFT_CLOSED_REASON };
     }
     const order = await client.query<{ status: string }>(
       `SELECT status FROM bms_orders WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
@@ -505,7 +550,8 @@ export async function addToDeposit(input: {
 }
 
 export type CancelDepositResult =
-  | { status: "CANCELLED"; refundable: number }
+  /** refundableCash = the part that came in as cash; the cashier records it as cash out when it is handed back. */
+  | { status: "CANCELLED"; refundable: number; refundableCash: number }
   | { status: "FORFEITED"; forfeited: number }
   | { status: "INVALID"; reason: string };
 
@@ -547,12 +593,18 @@ export async function closeDeposit(input: {
       await client.query("ROLLBACK");
       return { status: "INVALID", reason: "ไม่พบมัดจำที่ยังเปิดอยู่ของบิลนี้" };
     }
+    const cash = await client.query<{ total: string }>(
+      `SELECT COALESCE(SUM(amount), 0) AS total FROM bms_payments
+        WHERE tenant_id = $1 AND order_id = $2 AND method = 'CASH' AND status IN ('CONFIRMED','REFUNDED')`,
+      [input.tenantId, input.orderId]
+    );
+    const paid = Number(dep.deposit_paid);
+    const closed: CancelDepositResult = input.outcome === "FORFEITED"
+      ? { status: "FORFEITED", forfeited: paid }
+      : { status: "CANCELLED", refundable: paid, refundableCash: Number(cash.rows[0].total) };
     if (dep.status === input.outcome) {
       await client.query("ROLLBACK");
-      const paid = Number(dep.deposit_paid);
-      return input.outcome === "FORFEITED"
-        ? { status: "FORFEITED", forfeited: paid }
-        : { status: "CANCELLED", refundable: paid };
+      return closed;
     }
     if (dep.status !== "OPEN") {
       await client.query("ROLLBACK");
@@ -561,8 +613,14 @@ export async function closeDeposit(input: {
     // ปิดมัดจำ = ลูกค้าไม่มารับของแล้ว ไม่ว่าเงินจะคืนหรือถูกยึด ของที่จองไว้ต้อง
     // กลับไปขายได้ใน transaction เดียวกัน ห้าม commit สถานะมัดจำก่อนแล้วค่อยคืนของ
     // เพราะถ้าขั้นหลังล้ม reserved_stock จะค้างโดยไม่มีรายการ OPEN ให้ตามแก้
-    const cancelled = await cancelOrderInTx(client, input.tenantId, input.orderId);
-    if (!cancelled) {
+    const order = await client.query<{ status: string }>(
+      `SELECT status FROM bms_orders WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
+      [input.tenantId, input.orderId]
+    );
+    // The order may have been cancelled some other way: its goods went back then, so only the
+    // deposit is left to close.
+    const alreadyCancelled = order.rows[0]?.status === "CANCELLED";
+    if (!alreadyCancelled && !(await cancelOrderInTx(client, input.tenantId, input.orderId))) {
       await client.query("ROLLBACK");
       return { status: "INVALID", reason: "บิลนี้ไม่ได้อยู่ในสถานะที่ยกเลิกและคืนของจองได้" };
     }
@@ -576,16 +634,12 @@ export async function closeDeposit(input: {
       `INSERT INTO bms_audit_log (tenant_id, actor, action, target, meta)
        VALUES ($1,$2,'pos.deposit.close',$3,$4)`,
       [input.tenantId, input.actorUserId, input.orderId,
-        JSON.stringify({ outcome: input.outcome, reason, depositPaid: Number(dep.deposit_paid) })]
+        JSON.stringify({ outcome: input.outcome, reason, depositPaid: paid })]
     );
-    await enqueueOrderStatusEmailInTx(client, input.tenantId, input.orderId, "cancelled");
+    if (!alreadyCancelled) await enqueueOrderStatusEmailInTx(client, input.tenantId, input.orderId, "cancelled");
     await client.query("COMMIT");
-    await afterOrderCancellationCommitted(input.tenantId, input.orderId);
-
-    const paid = Number(dep.deposit_paid);
-    return input.outcome === "FORFEITED"
-      ? { status: "FORFEITED", forfeited: paid }
-      : { status: "CANCELLED", refundable: paid };
+    if (!alreadyCancelled) await afterOrderCancellationCommitted(input.tenantId, input.orderId);
+    return closed;
   } catch (err) {
     try { await client.query("ROLLBACK"); } catch {}
     throw err;

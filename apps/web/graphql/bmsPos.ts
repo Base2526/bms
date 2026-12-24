@@ -5,6 +5,7 @@
 // device token เพราะเปิดค้างทั้งวันและใช้ session cookie ของ admin ไม่ได้
 import { GraphQLError } from "graphql/error";
 import { requireAuth } from "@/lib/auth";
+import { allowedBranches, canAccessBranch } from "./branchGuard";
 import { loadPermissions, requirePermission } from "@/lib/bms/permissions";
 import { getTenantId } from "@/lib/bms/tenant";
 import { audit, auditActorFromCtx } from "@/lib/bms/audit";
@@ -168,7 +169,7 @@ export const bmsPosResolvers = {
     /** เรียกคืน: lot นี้ออกไปในบิลไหนบ้าง — ลูกค้าเดินเข้าที่ไม่ผูกตัวตนจะไม่มีชื่อ */
     async bmsLotRecall(_p: unknown, args: { lotId: string }, ctx: any) {
       await requirePermission(ctx, "product.view");
-      return listOrdersForLot(getTenantId(ctx), args.lotId);
+      return listOrdersForLot(getTenantId(ctx), args.lotId, await allowedBranches(ctx));
     },
 
     /** ตรวจ invariant lot vs ยอดสรุป — ควรได้ผลว่างหลัง backfill ครบ */
@@ -179,6 +180,7 @@ export const bmsPosResolvers = {
 
     async bmsTaxDocuments(_p: unknown, args: { orderId: ID_ }, ctx: any) {
       await requirePermission(ctx, "tax.document.view");
+      if (!(await canAccessBranch(ctx, { orderId: args.orderId }))) return [];
       return listTaxDocumentsForOrder(getTenantId(ctx), args.orderId);
     },
 

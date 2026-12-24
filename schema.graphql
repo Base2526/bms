@@ -5812,6 +5812,11 @@ type BmsPosDepositActionResult {
   reason: String
   received: Float
   refundable: Float
+
+  """
+  The cash part of refundable. Handing it back needs its own cash-out record in the current shift.
+  """
+  refundableCash: Float
   replayed: Boolean
   saleLocationId: ID
   status: String!

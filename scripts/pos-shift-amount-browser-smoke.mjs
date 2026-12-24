@@ -69,12 +69,29 @@ try {
       // The pointer is still on the button here, which is how a cashier sees it.
       await button.hover();
       await page.waitForTimeout(400);
-      const contrast = await button.evaluate((el) => {
+      const contrastOf = (target) => target.evaluate((el) => {
         const light = (css) => { const [r, g, b] = css.match(/[\d.]+/g).map(Number).map((v) => (v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
         const style = getComputedStyle(el), [low, high] = [light(style.color), light(style.backgroundColor)].sort((x, y) => x - y);
         return (high + 0.05) / (low + 0.05);
       });
+      const contrast = await contrastOf(button);
       assert.ok(contrast >= 4, `button text is unreadable under the pointer: ${contrast.toFixed(2)}`);
+      // The pay button and the chosen payment method, in the same screen's own styles.
+      await page.evaluate(() => {
+        const box = document.createElement("div");
+        box.id = "FAKE-paint"; box.style.cssText = "position:fixed;inset:0 auto auto 0;width:300px;z-index:99999";
+        box.innerHTML = `<button class="pos-pay">1</button><button class="pos-method pos-method--on">2</button>
+          <div class="pos-sale-checkout"><button class="pos-pay">3</button></div>`;
+        document.querySelector(".pos-root").append(box);
+      });
+      for (const index of [0, 1, 2]) for (const under of [false, true]) {
+        const sample = page.locator("#FAKE-paint button").nth(index);
+        if (under) await sample.hover(); else await page.mouse.move(700, 900);
+        await page.waitForTimeout(250);
+        const value = await contrastOf(sample);
+        assert.ok(value >= 4, `sale button ${index} ${under ? "under the pointer" : "at rest"}: ${value.toFixed(2)}`);
+      }
+      await page.evaluate(() => document.getElementById("FAKE-paint").remove());
       await page.screenshot({ path: `${output}/${name}.png`, fullPage: true });
       await amount.fill("1,000");
       await Promise.all([page.waitForResponse((r) => new URL(r.url()).pathname === "/api/pos/shift" && r.request().method() === "POST"), button.click()]);
