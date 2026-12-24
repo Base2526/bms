@@ -1,12 +1,23 @@
 # Database
 
+## Cancelled campaign drafts (`10.184`)
+
+Adds the status `CANCELLED` to retention campaigns and their recipients. The rule "one campaign per customer per month" becomes a
+partial unique index that ignores cancelled rows, so a draft nobody approved no longer holds its customers for the whole month.
+Cancelled rows stay as evidence. No row changes and it is safe to run twice; it rebuilds one small index and two `CHECK` constraints.
+Declared in schema-readiness, because creating a campaign draft relies on the new index. To go back, return to the previous code and
+leave the database as it is: once a customer has a cancelled and a live row in one month, the old rule can no longer be restored.
+
 ## Shift that received a deposit (`10.183`)
 
 `bms_payments.received_shift_id` names the register shift that took a deposit instalment. Settling the deposit used to re-stamp the
 order with the collecting shift, so cash taken yesterday appeared in today's drawer. Shift totals now use this column when it is set
 and the order's shift otherwise. The migration fills it for deposits that are still open; bills already settled keep their old figures.
-Declared in schema-readiness: deposits, shift reports and shift close read it, so apply it before deploying the code. It only adds a
-column and is safe to run twice. To go back, return to the previous code; the column can stay.
+An order from the web or the Inbox has no shift of its own; its deposit row supplies it. Declared in schema-readiness: deposits, shift
+reports and shift close read it, so apply it before deploying the code, and **run the file again right after the deploy**, because the
+old build keeps writing deposits without the column until then. The file holds a read-only `SELECT` that counts the rows it will
+change. A report recomputed for an earlier shift may rise; the total frozen when that shift closed does not. It only adds a column
+and is safe to run twice. To go back, return to the previous code; the column can stay.
 
 ## Order status email queue (`10.181`)
 
