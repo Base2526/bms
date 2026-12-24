@@ -50,6 +50,16 @@ test("cleanup runs only after a good switch and keeps the running and the previo
   assert.doesNotMatch(local, /prune|docker rmi -|volume rm/);
 });
 
+test("a Mac can deploy: no GNU-only command, and never an image for another processor", () => {
+  assert.doesNotMatch(local, /base64 -w|\bstat -c|readlink -f|sed -i|date -d|mapfile|declare -A|\$\{\w+,,\}/);
+  assert.doesNotMatch(local.replace(/^sha256\(\).*$/m, ""), /sha256sum/);
+  // bash 3.2 can read a Thai letter right after $name as part of the name.
+  assert.doesNotMatch(local, /\$\w+[^\x00-\x7f]/);
+  inOrder(local, "export DOCKER_DEFAULT_PLATFORM=linux/amd64", "compose build", '"amd64 $COMMIT"', "docker save");
+  inOrder(body("prepare_now"), "docker load", "arch_of", "$STATE/prepared");
+  assert.match(body("cleanup"), /find .*-mmin \+120 .*-delete/);
+});
+
 test("a dropped connection stops neither the backup nor the switch, and never starts them twice", () => {
   inOrder(body("start"), "flock -n 9 || die", "update_code 9>&-", 'setsid nohup bash deploy/cloud/remote.sh "$ACTION-now"', '"$JOB" >', "exec 9>&-");
   assert.ok(body("main").includes('prepare|switch|rollback) [ -f "$STATE/$JOB.log" ] || start; follow ;;'));
