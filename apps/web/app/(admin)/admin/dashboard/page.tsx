@@ -233,6 +233,9 @@ export default function Page() {
   const showCrm = moduleShown("CRM");
   // A shop that has not chosen its modules keeps every card.
   const showInsights = showsStockInsights(moduleState.effective);
+  // Hiding a menu is not losing access: only a shop enrolled in module access (10.179) is refused stock evidence
+  // by the server. Everyone else keeps the low-stock, out-of-stock and expiring-lot cards.
+  const showStockEvidence = showInsights || !moduleState.accessEnforced;
   const canViewReports = can("report.view");
   const canManageActions = can("action.manage");
   // Until the shop's modules are known, a refused query would be sent on every load.
@@ -266,12 +269,12 @@ export default function Page() {
     skip: shouldSkipReportQueries || !showWholeShop || (!showCommerce && !showCrm),
   });
   const alerts = alertsData?.bmsOperationalAlerts;
-  const { data: inventoryLocationsData, error: inventoryLocationsError, loading: inventoryLocationsLoading, refetch: refetchInventoryLocations } = useQuery(Q_INVENTORY_LOCATIONS, { skip:shouldSkipReportQueries || !showInsights, notifyOnNetworkStatusChange:true });
+  const { data: inventoryLocationsData, error: inventoryLocationsError, loading: inventoryLocationsLoading, refetch: refetchInventoryLocations } = useQuery(Q_INVENTORY_LOCATIONS, { skip:shouldSkipReportQueries || !showStockEvidence, notifyOnNetworkStatusChange:true });
   const { data: inventoryActionData, error: inventoryActionError, loading: inventoryActionLoading, refetch: refetchInventoryAction } = useQuery(Q_INVENTORY_ACTION, {
     variables:{locationId:inventoryLocationId},
     fetchPolicy: "cache-first",
     pollInterval: 120000,
-    skip: shouldSkipReportQueries || !showInsights,
+    skip: shouldSkipReportQueries || !showStockEvidence,
     notifyOnNetworkStatusChange: true,
   });
   const inventoryAction = inventoryActionData?.bmsInventoryActionCenter;
@@ -279,7 +282,7 @@ export default function Page() {
     variables:{locationId:inventoryLocationId},
     fetchPolicy:"cache-first",
     pollInterval:120000,
-    skip:shouldSkipReportQueries || !showInsights,
+    skip:shouldSkipReportQueries || !showStockEvidence,
     notifyOnNetworkStatusChange:true,
   });
   const inventoryAnomalies = inventoryAnomalyData?.bmsInventoryAnomalies;
@@ -490,7 +493,7 @@ export default function Page() {
       <SourceActionQueue enabled={!shouldSkipReportQueries && showCommerce && (can("payment.view") || can("order.view"))}
         canManage={canManageActions} />
 
-      {showInsights ? <>
+      {showStockEvidence ? <>
       <div className={styles.inventorySection} role="region" aria-label={lang === "en" ? "Inventory intelligence" : "วิเคราะห์สต็อก"}>
         <h2>{t("admin_dashboard.phase1_heading")}</h2>
         <Space wrap style={{ marginBottom: 8 }}>

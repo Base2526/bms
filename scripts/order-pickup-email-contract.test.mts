@@ -7,7 +7,8 @@ import { REQUIRED_PICKUP_EMAIL_TEMPLATES, missingPickupEmailTemplates } from "./
 
 type OrderEmailKey = orderEmailPolicy.OrderEmailKey;
 const { orderEmailTemplateKey } = orderEmailPolicy;
-const read = (relative: string) => readFileSync(new URL(`../${relative}`, import.meta.url), "utf8");
+// A Windows checkout has CRLF; the patterns below match "\n".
+const read = (relative: string) => readFileSync(new URL(`../${relative}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const require = createRequire(new URL("../apps/web/package.json", import.meta.url));
 const ts = require("typescript") as typeof import("typescript");
 

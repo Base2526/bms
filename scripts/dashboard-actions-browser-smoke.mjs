@@ -32,7 +32,7 @@ try {
       orders:[], coupons:[], membership:null,
     }));
     const calls = [], sourceCalls = [], mutations = [], errors = [], consoleErrors = [], reportRanges = [], orderOffsets = [], customerOffsets = [];
-    let metricsReads = 0, failList = false, modules = null;
+    let metricsReads = 0, failList = false, modules = null, enrolled = false;
     let inventoryActionReads = 0;
     await context.route("**/api/**", async route => {
       const path = new URL(route.request().url()).pathname;
@@ -127,7 +127,7 @@ try {
           bmsAiLimitNotifications: { unreadCount: 0, items: [] },
         };
         else if (q.includes("bmsBusinessModules")) data = { bmsBusinessModules: { configured: modules !== null, selected: modules ?? [], inUse: [], effective: modules,
-          accessAvailable: true, accessEnforced: false, accessModules: [],
+          accessAvailable: true, accessEnforced: enrolled, accessModules: enrolled ? modules ?? [] : [],
           deploymentMode: "ONLINE_CLOUD", branchPolicy: "MULTI_BRANCH", branchPolicyEnforced: false } };
         else if (q.includes("bmsAiFailureSummary")) data = { bmsAiFailureSummary: { days: 7, totalToolCalls: 0, errorCalls: 0, handoffCount: 0, topFailingTools: [] } };
         json = { data };
@@ -281,17 +281,22 @@ try {
         await page.getByText("แสดง 1 รายการในชุดนี้").waitFor();
         assert.ok(customerOffsets.includes(100), "customers reach the second server batch");
         const advice = ["รายการแนะนำให้สั่งซื้อ", "รายการสั่งซื้อที่แนะนำ", "สินค้าขายช้าและ Dead stock"];
-        for (const [chosen, shown] of [[null, true], [["INSIGHTS"], true], [[], false]]) {
+        const evidence = ["รายการใกล้หมดที่ควรโฟกัส", "หมดสต็อกแล้วตอนนี้", "Action ตามวันหมดอายุและ FEFO"];
+        // [modules, enrolled in module access, stock cards shown, forecast advice shown]
+        for (const [chosen, access, stock, shown] of [[null, false, true, true], [["INSIGHTS"], false, true, true],
+          [[], false, true, false], [["INSIGHTS"], true, true, true], [[], true, false, false]]) {
           modules = chosen;
+          enrolled = access;
           await page.goto("about:blank");
           inventoryActionReads = 0;
           await page.goto(`${base}/admin/dashboard`, { waitUntil:"domcontentloaded" });
-          // Without Inventory Insights the server refuses the forecast query, so the page says so
-          // and never asks. The low-stock tile stays, because it is basic stock.
+          // The server refuses the stock query only to a shop enrolled in module access without Inventory Insights,
+          // so only there the page says so and never asks. Choosing a Stock-only menu hides the advice, not the stock.
+          // The low-stock tile stays for everyone, because it is basic stock.
           await page.getByRole("link", { name:/สินค้าใกล้หมด.*ดูรายละเอียด/ }).waitFor();
-          await page.getByText("มุมมอง Stock-only", { exact:true }).waitFor({ state: shown ? "detached" : "visible" });
-          await page.getByText("รายการใกล้หมดที่ควรโฟกัส", { exact:true }).waitFor({ state: shown ? "visible" : "detached" });
-          assert.equal(inventoryActionReads > 0, shown, "the forecast is read only when Insights is on");
+          await page.getByText("มุมมอง Stock-only", { exact:true }).waitFor({ state: stock ? "detached" : "visible" });
+          for (const title of evidence) await page.getByText(title, { exact:true }).first().waitFor({ state: stock ? "visible" : "detached" });
+          assert.equal(inventoryActionReads > 0, stock, "stock evidence is read unless the server would refuse it");
           for (const title of advice) await page.getByText(title, { exact:true }).first().waitFor({ state: shown ? "visible" : "detached" });
         }
       }
