@@ -53,7 +53,9 @@ function mapRow(r: any): JobRunRow {
 export async function recordJobRun<T>(
   jobName: string,
   triggeredBy: "cron" | "manual",
-  fn: () => Promise<T>
+  fn: () => Promise<T>,
+  /** A finished run that still needs attention (one shop failed): recorded as an error, result returned. */
+  problemWith?: (result: T) => string | null,
 ): Promise<T> {
   const trace = scheduledJobTrace();
   let id: number | null = null;
@@ -78,13 +80,14 @@ export async function recordJobRun<T>(
     stage = "execute";
     const result = await fn();
     stage = "record-success";
+    const problem = problemWith?.(result) ?? null;
     await query(
       `UPDATE bms_job_runs
-          SET status = 'success', finished_at = now(), duration_ms = $2, output = $3
+          SET status = $4, finished_at = now(), duration_ms = $2, output = $3, error = $5
         WHERE id = $1`,
-      [id, Date.now() - startedAt, JSON.stringify(traceOutput(result ?? null))]
+      [id, Date.now() - startedAt, JSON.stringify(traceOutput(result ?? null)), problem ? "error" : "success", problem]
     );
-    emit("success");
+    emit(problem ? "error" : "success", problem ? { problem } : {});
     return result;
   } catch (err: any) {
     const diagnostic = diagnoseError(err);

@@ -9,7 +9,21 @@ import type { PoolClient } from "pg";
 
 const PAID_STATUSES = ["PAID", "PACKING", "SHIPPED", "COMPLETED"];
 const METHOD = "branch_stock_consumption_velocity";
-export const INVENTORY_INTELLIGENCE_METHOD_VERSION = "2.1";
+export const INVENTORY_INTELLIGENCE_METHOD_VERSION = "2.2";
+/**
+ * Share of each sold line the customer brought back. Demand is what customers kept, so a returned
+ * quantity leaves the forecast whether or not it went back on the shelf: usable stock already shows
+ * what did, and buying again to cover a return would order goods nobody asked for. This is also how
+ * a full return behaves, because its order leaves PAID_STATUSES. Applied to the stock lines, it is
+ * exact for packs, sets and recipes; ROUND only removes the noise of dividing a third by a third.
+ */
+const RETURNED_SHARE_CTE = `returned AS (
+         SELECT ri.order_item_id,LEAST(SUM(ri.qty)::numeric/MAX(oi.qty),1) share
+           FROM bms_pos_return_items ri
+           JOIN bms_order_items oi ON oi.tenant_id=ri.tenant_id AND oi.id=ri.order_item_id
+          WHERE ri.tenant_id=$1 GROUP BY ri.order_item_id
+       )`;
+const KEPT_QTY = "sl.qty*(1-COALESCE(returned.share,0))";
 const DISCLAIMER =
   "ประมาณการจาก stock consumption และ demand ที่ตรวจสอบได้ ไม่ใช่ตัวเลขรับประกัน — ต้องให้พนักงานตรวจสอบก่อนซื้อ โอน หรือปรับสต็อก";
 
@@ -193,12 +207,13 @@ async function readInventoryIntelligence(input: InventoryIntelligenceInput, all 
       params
     ),
     client.query<any>(
-      `WITH sales AS (
+      `WITH ${RETURNED_SHARE_CTE}, sales AS (
          SELECT sl.location_id,sl.product_sku sku,sl.size,
-           COALESCE(SUM(sl.qty) FILTER (WHERE COALESCE(o.paid_at,o.created_at)>=now()-make_interval(days=>$2)),0)::int sold_recent,
-           COALESCE(SUM(sl.qty) FILTER (WHERE COALESCE(o.paid_at,o.created_at)<now()-make_interval(days=>$2)),0)::int sold_previous
+           COALESCE(ROUND(SUM(${KEPT_QTY}) FILTER (WHERE COALESCE(o.paid_at,o.created_at)>=now()-make_interval(days=>$2))),0)::int sold_recent,
+           COALESCE(ROUND(SUM(${KEPT_QTY}) FILTER (WHERE COALESCE(o.paid_at,o.created_at)<now()-make_interval(days=>$2))),0)::int sold_previous
          FROM bms_order_stock_lines sl
          JOIN bms_orders o ON o.tenant_id=sl.tenant_id AND o.id=sl.order_id
+         LEFT JOIN returned ON returned.order_item_id=sl.order_item_id
          WHERE sl.tenant_id=$1 AND o.status=ANY($3)
            AND COALESCE(o.paid_at,o.created_at)>=now()-make_interval(days=>$2*2)
          GROUP BY sl.location_id,sl.product_sku,sl.size
@@ -227,6 +242,12 @@ async function readInventoryIntelligence(input: InventoryIntelligenceInput, all 
           WHERE preview.tenant_id=$1 AND preview.status='CONFIRMED' AND po.status IN ('OPEN','PARTIAL')
             AND NOT EXISTS (SELECT 1 FROM bms_branch_requisition_purchases rp
               WHERE rp.tenant_id=poi.tenant_id AND rp.po_item_id=poi.id)
+         UNION ALL
+         -- Already sent by another branch: it left that branch's stock and is not in this one's yet.
+         SELECT t.to_location,ti.product_sku,ti.size,ti.qty
+           FROM bms_stock_transfers t
+           JOIN bms_stock_transfer_items ti ON ti.tenant_id=t.tenant_id AND ti.transfer_id=t.id
+          WHERE t.tenant_id=$1 AND t.status='IN_TRANSIT'
          ) incoming GROUP BY location_id,sku,size
        )
        SELECT i.location_id,l.name location_name,i.product_sku sku,p.name,i.size,
@@ -515,13 +536,14 @@ export async function evaluateDueInventoryForecasts(tenantId: string): Promise<n
           WHERE fi.tenant_id=$1 AND fi.actual_qty IS NULL AND fr.method_version=$3
             AND fr.generated_at+make_interval(days=>fr.horizon_days)<=now()
           FOR UPDATE OF fi SKIP LOCKED
-       ), actuals AS (
-         SELECT fi.id,COALESCE(SUM(sl.qty) FILTER (WHERE o.id IS NOT NULL),0)::numeric AS actual_qty
+       ), ${RETURNED_SHARE_CTE}, actuals AS (
+         SELECT fi.id,ROUND(COALESCE(SUM(${KEPT_QTY}) FILTER (WHERE o.id IS NOT NULL),0)) AS actual_qty
            FROM bms_inventory_forecast_items fi
            JOIN due ON due.id=fi.id
            JOIN bms_inventory_forecast_runs fr ON fr.tenant_id=fi.tenant_id AND fr.id=fi.run_id
            LEFT JOIN bms_order_stock_lines sl ON sl.tenant_id=fi.tenant_id AND sl.location_id=fi.location_id
             AND sl.product_sku=fi.product_sku AND sl.size=fi.size
+           LEFT JOIN returned ON returned.order_item_id=sl.order_item_id
            LEFT JOIN bms_orders o ON o.tenant_id=sl.tenant_id AND o.id=sl.order_id
             AND o.status=ANY($2::text[]) AND COALESCE(o.paid_at,o.created_at)>=fr.generated_at
             AND COALESCE(o.paid_at,o.created_at)<fr.generated_at+make_interval(days=>fr.horizon_days)

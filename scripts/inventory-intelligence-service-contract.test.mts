@@ -39,7 +39,7 @@ function harness(items = [row("A", 0)], options: { cold?: string; fail?: boolean
     if (options.fail) throw new Error("database unavailable");
     if (sql.includes("paid_order_count")) return result([...new Set(items.map((i) => i.location_id))]
       .filter((id) => id !== options.cold).map((location_id) => ({ location_id, paid_order_count: 10, active_sales_days: 5 })));
-    if (sql.includes("WITH sales AS")) return result(items);
+    if (sql.includes("), sales AS (")) return result(items);
     if (sql.includes("days_to_expiry")) return result(options.expiring ?? []);
     if (sql.includes("INSERT INTO bms_inventory_forecast_runs")) return result([{ id: "run" }]);
     if (sql.includes("sample_count")) return result([{ sample_count: 0, mae: 0, bias: 0, wape: null }]);
@@ -137,7 +137,7 @@ test("evaluation uses exactly the recorded horizon and accuracy excludes old met
   assert.doesNotMatch(evaluation.sql, /fi.target_date\+1/);
   assert.match(evaluation.sql, /FOR UPDATE OF fi SKIP LOCKED/);
   const accuracy = h.calls.find((c) => c.sql.includes("sample_count"))!;
-  assert.equal(accuracy.params[4], "2.1");
+  assert.equal(accuracy.params[4], "2.2");
 });
 
 test("expiry today stays eligible for FEFO review, matching the shared usable-stock rule", async () => {
