@@ -73,6 +73,7 @@ test("the fallback line survives removeConsole and carries only what it was give
 
 test("server maps stay out of the public build output", () => {
   const config = readFileSync(new URL("../apps/web/next.config.js", import.meta.url), "utf8");
-  assert.match(config, /serverSourceMaps: true/);
+  // Always-on maps got the production image build killed for memory, so they are opt-in.
+  assert.match(config, /serverSourceMaps: process\.env\.NEXT_SERVER_SOURCE_MAPS === "1"/);
   assert.match(config, /productionBrowserSourceMaps: false/);
 });

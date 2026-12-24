@@ -796,6 +796,9 @@ test("Web image build memory is configurable without editing release sources", (
   assert.match(dockerfile, /ENV NODE_OPTIONS=--max-old-space-size=\$NODE_BUILD_MAX_OLD_SPACE_SIZE/);
   assert.match(productionCompose, /NEXT_BUILD_CPUS: \$\{NEXT_BUILD_CPUS:-2\}/);
   assert.match(productionCompose, /NODE_BUILD_MAX_OLD_SPACE_SIZE: \$\{NODE_BUILD_MAX_OLD_SPACE_SIZE:-4096\}/);
+  assert.match(dockerfile, /ARG NEXT_SERVER_SOURCE_MAPS=0/);
+  assert.match(dockerfile, /ENV NEXT_SERVER_SOURCE_MAPS=\$NEXT_SERVER_SOURCE_MAPS/);
+  assert.match(productionCompose, /NEXT_SERVER_SOURCE_MAPS: \$\{NEXT_SERVER_SOURCE_MAPS:-0\}/);
   assert.match(releaseBuilder, /--build-arg NEXT_BUILD_CPUS=/);
   for (const secret of ["ADMIN_TOKEN", "JWT_SECRET", "FCM_PRIVATE_KEY", "NEXT_PUBLIC_SENDGRID_API_KEY"]) {
     assert.doesNotMatch(dockerfile, new RegExp(`(?:ARG|ENV) ${secret}(?:=|\\s|$)`));
