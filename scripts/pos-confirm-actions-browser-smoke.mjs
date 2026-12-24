@@ -1,5 +1,6 @@
 // Local-only browser smoke of the real POS with intercepted APIs; nothing is sold, opened or mailed.
-// Opening a table that has a booking asks first, and a typed receipt address stays with its own bill.
+// Opening a table that has a booking asks first, a typed receipt address stays with its own bill, and returning
+// a deposit says whether the cash came out of this drawer.
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 
@@ -9,9 +10,11 @@ const output = ".test-output/pos-confirm-actions";
 await mkdir(output, { recursive: true });
 const words = {
   th: { pin: "PIN พนักงาน 4–8 หลัก", login: "เข้าสู่ระบบ", player: "ชื่อผู้เล่น", add: "เพิ่มผู้เล่น", open: "เปิดโต๊ะ (1 คน)", asked: /มีการจองที่เวลาอาจทับกัน/, opened: "เปิดโต๊ะแล้ว",
-    settings: "ตั้งค่า", latest: "ดูใบเสร็จล่าสุด", reload: "โหลดบิลล่าสุดจากเซิร์ฟเวอร์", close: /^ปิด Esc$/, email: "ส่งอีเมล", address: /^อีเมลลูกค้า/ },
+    settings: "ตั้งค่า", latest: "ดูใบเสร็จล่าสุด", reload: "โหลดบิลล่าสุดจากเซิร์ฟเวอร์", close: /^ปิด Esc$/, email: "ส่งอีเมล", address: /^อีเมลลูกค้า/,
+    deposits: /^มัดจำ/, reason: "ข้อความนี้จะแสดงในประวัติออเดอร์", closeDeposit: "ปิดมัดจำ", paid: /หยิบเงินสด 300\.00 บาทจากลิ้นชัก/, other: /ต้องคืนลูกค้า 300\.00 บาทโดยไม่ใช้เงินในลิ้นชัก/ },
   en: { pin: "Employee PIN, 4–8 digits", login: "Sign in", player: "Player name", add: "Add player", open: "Open table (1 guests)", asked: /has a booking that may overlap/, opened: "Table opened",
-    settings: "Settings", latest: "View latest receipt", reload: "Load the latest bill from the server", close: /^Close Esc$/, email: "Send email", address: /^Customer email/ },
+    settings: "Settings", latest: "View latest receipt", reload: "Load the latest bill from the server", close: /^Close Esc$/, email: "Send email", address: /^Customer email/,
+    deposits: /^Deposit/, reason: "This text appears in order history", closeDeposit: "Close deposit", paid: /Hand 300\.00 baht in cash from the drawer/, other: /Return 300\.00 baht to the customer without using drawer cash/ },
 };
 const cashier = { id: "FAKE-cashier", name: "FAKE Cashier", hasPin: true, role: "Cashier", posOnly: true, approvals: [] };
 const at = "2026-12-24T03:00:00Z";
@@ -134,9 +137,44 @@ async function receiptAddress(width, lang) {
   }, pos);
 }
 
+async function returnedDeposit(width, lang) {
+  const text = words[lang], closed = [];
+  const deposit = { id: "FAKE-deposit", orderId: "FAKE-order", locationId: "FAKE-location", customerId: null, customerNote: "FAKE customer", totalAmount: 1000,
+    depositPaid: 300, balanceDue: 700, status: "OPEN", dueAt: null, createdAt: at, overdue: false, customerName: null, customerPhone: null, memberNo: null,
+    locationName: "FAKE shop", isOtherLocation: false, itemQty: 1, items: [] };
+  const pos = await open(width, lang, "retail", (path, body) => {
+    if (path !== "/api/pos/deposit") return null;
+    if (!body) return { json: { deposits: [deposit], candidateOrders: [] } };
+    closed.push(body);
+    return { json: { status: "CANCELLED", refundable: 300, ...(body.cashRefundFrom === "DRAWER" ? { refundableCash: 0, cashOutRecorded: 300 } : { refundableCash: 300 }) } };
+  });
+  await guarded(`${width}-${lang}-returned-deposit`, async (page) => {
+    await page.goto(`${base}/pos`, { waitUntil: "domcontentloaded", timeout: 120000 });
+    await page.locator("select").filter({ has: page.locator(`option[value="${cashier.id}"]`) }).first().selectOption(cashier.id);
+    await page.getByPlaceholder("PIN", { exact: true }).first().fill("1234");
+    await page.getByRole("button", { name: text.deposits }).first().click();
+    const from = page.locator("select").filter({ has: page.locator('option[value="DRAWER"]') });
+    for (const [source, notice] of [["OTHER", text.other], ["DRAWER", text.paid]]) {
+      await page.locator("select").filter({ has: page.locator('option[value="FAKE-order"]') }).first().selectOption("FAKE-order");
+      await page.getByPlaceholder(text.reason).fill("FAKE reason");
+      assert.equal(await from.inputValue(), "DRAWER", "every deposit starts from the drawer");
+      await from.selectOption(source);
+      await page.getByRole("button", { name: text.closeDeposit, exact: true }).click();
+      await page.getByText(notice).first().waitFor();
+    }
+    assert.deepEqual(closed.map((body) => [body.action, body.outcome, body.cashRefundFrom]), [["close", "CANCELLED", "OTHER"], ["close", "CANCELLED", "DRAWER"]]);
+    const outcome = page.locator("select").filter({ has: page.locator('option[value="FORFEITED"]') });
+    await outcome.selectOption("FORFEITED");
+    assert.equal(await from.count(), 0, "a kept deposit returns no cash");
+    await outcome.selectOption("CANCELLED");
+    await from.scrollIntoViewIfNeeded();
+  }, pos);
+}
+
 try {
   await Promise.all([1280, 390].flatMap((width) => ["th", "en"].map(async (lang) => {
     await reservedTable(width, lang);
     await receiptAddress(width, lang);
+    await returnedDeposit(width, lang);
   })));
 } finally { await browser.close(); }

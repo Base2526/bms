@@ -19,6 +19,7 @@ import { beginTenantTx } from "./tenant";
 import { enqueueOrderStatusEmailInTx } from "./orderNotify";
 import { afterOrderCancellationCommitted, cancelOrderInTx } from "./orders";
 import { maskPhoneForDevice } from "./phoneMask";
+import { drawerExpectedInTx } from "./pos";
 
 export type Deposit = {
   id: string;
@@ -550,18 +551,18 @@ export async function addToDeposit(input: {
 }
 
 export type CancelDepositResult =
-  /** refundableCash = the part that came in as cash; the cashier records it as cash out when it is handed back. */
-  | { status: "CANCELLED"; refundable: number; refundableCash: number }
+  /** refundableCash = the cash part no drawer has paid out yet; cashOutRecorded = what this register paid out. */
+  | { status: "CANCELLED"; refundable: number; refundableCash: number; cashOutRecorded?: number }
   | { status: "FORFEITED"; forfeited: number }
   | { status: "INVALID"; reason: string };
 
 /**
  * ยกเลิกมัดจำ — ของกลับไปขายได้ และร้านตัดสินใจว่าคืนเงินหรือยึด
  *
- * ไม่คืนเงินให้อัตโนมัติ: การคืนหรือยึดมัดจำเป็นข้อตกลงระหว่างร้านกับลูกค้า
- * (บางร้านยึดถ้าเลยกำหนด บางร้านคืนเต็ม) ระบบบันทึกการตัดสินใจนั้นแล้วให้พนักงาน
- * จ่ายเงินคืนผ่านทางคืนเงินปกติถ้าตกลงว่าคืน — ตัดสินใจแทนร้านคือตัดสินใจเรื่องเงิน
- * ของคนอื่น
+ * การคืนหรือยึดเป็นข้อตกลงระหว่างร้านกับลูกค้า ระบบจึงไม่เลือกแทน · เมื่อเลือกคืนที่เครื่องขาย
+ * ส่วนที่รับมาเป็นเงินสดจะลงเป็นเงินออกของกะนั้นในทรานแซกชันเดียวกัน ไม่งั้นยอดลิ้นชักเกินจริง ·
+ * ถ้าไม่ได้หยิบจากลิ้นชัก (`cashRefundFrom: "OTHER"`) จะไม่ลงให้ · ผู้ทำต้องมีสิทธิ์
+ * `pos.deposit.cancel` ซึ่งผู้เรียกตรวจแล้ว จึงบันทึกคนเดียวกันเป็นผู้อนุมัติ แบบเดียวกับการคืนสินค้า
  *
  * การยกเลิกบิล (คืน reserved) ทำโดยผู้เรียกผ่าน cancelOrder เพื่อให้เส้นทางคืนของ
  * มีที่เดียว
@@ -573,14 +574,25 @@ export async function closeDeposit(input: {
   reason: string;
   actorUserId: string;
   locationId?: string | null;
+  /** The register returning the money. Without one no drawer is touched. */
+  register?: { deviceId: string; shiftId: string } | null;
+  cashRefundFrom?: "DRAWER" | "OTHER";
 }): Promise<CancelDepositResult> {
   const reason = input.reason.trim();
   if (!reason) return { status: "INVALID", reason: "ต้องระบุเหตุผล" };
   if (reason.length > 300) return { status: "INVALID", reason: "เหตุผลยาวเกินไป" };
 
+  const register = input.outcome === "CANCELLED" && input.cashRefundFrom !== "OTHER" ? input.register ?? null : null;
+
   const client = await getClient();
   try {
     await beginTenantTx(client, input.tenantId, { editorId: input.actorUserId });
+    // Shift → deposit → order, the order addToDeposit() and settleDepositSale() use.
+    const shift = register ? (await client.query<{ opening_float: string }>(
+      `SELECT opening_float FROM bms_pos_shifts
+        WHERE tenant_id = $1 AND id = $2 AND device_id = $3 AND status = 'OPEN' FOR UPDATE`,
+      [input.tenantId, register.shiftId, register.deviceId]
+    )).rows[0] : undefined;
     const cur = await client.query<any>(
       `SELECT * FROM bms_pos_deposits
         WHERE tenant_id = $1 AND order_id = $2
@@ -593,15 +605,27 @@ export async function closeDeposit(input: {
       await client.query("ROLLBACK");
       return { status: "INVALID", reason: "ไม่พบมัดจำที่ยังเปิดอยู่ของบิลนี้" };
     }
-    const cash = await client.query<{ total: string }>(
-      `SELECT COALESCE(SUM(amount), 0) AS total FROM bms_payments
-        WHERE tenant_id = $1 AND order_id = $2 AND method = 'CASH' AND status IN ('CONFIRMED','REFUNDED')`,
-      [input.tenantId, input.orderId]
-    );
+    const cashOutKey = `deposit-refund:${dep.id}`;
+    // Cash the back office or a return already paid back is not returned a second time.
+    const cash = (await client.query<{ total: string; recorded: string }>(
+      `SELECT COALESCE((SELECT SUM(p.amount - GREATEST(p.refunded_amount, COALESCE((
+                                 SELECT SUM(a.amount) FROM bms_pos_refund_allocations a
+                                  WHERE a.tenant_id = p.tenant_id AND a.payment_id = p.id), 0)))
+                          FROM bms_payments p
+                         WHERE p.tenant_id = $1 AND p.order_id = $2 AND p.method = 'CASH'
+                           AND p.status = 'CONFIRMED'), 0) AS total,
+              COALESCE((SELECT amount FROM bms_pos_cash_movements
+                         WHERE tenant_id = $1 AND idempotency_key = $3), 0) AS recorded`,
+      [input.tenantId, input.orderId, cashOutKey]
+    )).rows[0];
     const paid = Number(dep.deposit_paid);
+    const owedCash = round2(Number(cash.total) - Number(cash.recorded));
+    const cashOut = register && dep.status === "OPEN" ? owedCash : 0;
+    const cashOutRecorded = round2(Number(cash.recorded) + cashOut);
     const closed: CancelDepositResult = input.outcome === "FORFEITED"
       ? { status: "FORFEITED", forfeited: paid }
-      : { status: "CANCELLED", refundable: paid, refundableCash: Number(cash.rows[0].total) };
+      : { status: "CANCELLED", refundable: paid, refundableCash: round2(owedCash - cashOut),
+          ...(cashOutRecorded > 0 ? { cashOutRecorded } : {}) };
     if (dep.status === input.outcome) {
       await client.query("ROLLBACK");
       return closed;
@@ -609,6 +633,17 @@ export async function closeDeposit(input: {
     if (dep.status !== "OPEN") {
       await client.query("ROLLBACK");
       return { status: "INVALID", reason: `มัดจำอยู่สถานะ ${dep.status} ปิดซ้ำไม่ได้` };
+    }
+    if (register && cashOut > 0) {
+      if (!shift) {
+        await client.query("ROLLBACK");
+        return { status: "INVALID", reason: SHIFT_CLOSED_REASON };
+      }
+      const drawer = await drawerExpectedInTx(client, input.tenantId, register.shiftId, Number(shift.opening_float));
+      if (cashOut > drawer + 0.001) {
+        await client.query("ROLLBACK");
+        return { status: "INVALID", reason: `เงินสดที่ควรมีในลิ้นชักไม่พอคืนมัดจำ ฿${cashOut.toFixed(2)} — นำเงินเข้าลิ้นชักก่อน หรือเลือกคืนโดยไม่ใช้เงินในลิ้นชัก` };
+      }
     }
     // ปิดมัดจำ = ลูกค้าไม่มารับของแล้ว ไม่ว่าเงินจะคืนหรือถูกยึด ของที่จองไว้ต้อง
     // กลับไปขายได้ใน transaction เดียวกัน ห้าม commit สถานะมัดจำก่อนแล้วค่อยคืนของ
@@ -630,11 +665,26 @@ export async function closeDeposit(input: {
         WHERE tenant_id = $1 AND id = $2`,
       [input.tenantId, dep.id, input.outcome, input.actorUserId, reason]
     );
+    if (register && cashOut > 0) {
+      const moved = await client.query<{ id: string }>(
+        `INSERT INTO bms_pos_cash_movements
+           (tenant_id, shift_id, device_id, direction, amount, reason, actor_user_id, approved_by, idempotency_key)
+         VALUES ($1,$2,$3,'OUT',$4,$5,$6,$6,$7) RETURNING id`,
+        [input.tenantId, register.shiftId, register.deviceId, cashOut,
+          `คืนมัดจำ ${input.orderId.slice(0, 8)}: ${reason}`.slice(0, 200), input.actorUserId, cashOutKey]
+      );
+      await client.query(
+        `INSERT INTO bms_audit_log (tenant_id, actor, action, target, meta)
+         VALUES ($1, $2, 'pos.cash.movement', $3, $4)`,
+        [input.tenantId, input.actorUserId, moved.rows[0].id, JSON.stringify({ shiftId: register.shiftId,
+          deviceId: register.deviceId, direction: "OUT", amount: cashOut, reason, approvedBy: input.actorUserId, depositId: dep.id })]
+      );
+    }
     await client.query(
       `INSERT INTO bms_audit_log (tenant_id, actor, action, target, meta)
        VALUES ($1,$2,'pos.deposit.close',$3,$4)`,
       [input.tenantId, input.actorUserId, input.orderId,
-        JSON.stringify({ outcome: input.outcome, reason, depositPaid: paid })]
+        JSON.stringify({ outcome: input.outcome, reason, depositPaid: paid, ...(cashOut > 0 ? { cashOut } : {}) })]
     );
     if (!alreadyCancelled) await enqueueOrderStatusEmailInTx(client, input.tenantId, input.orderId, "cancelled");
     await client.query("COMMIT");
