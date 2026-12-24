@@ -33,26 +33,42 @@ HOST=$(setting BMS_DEPLOY_HOST); DIR=$(setting BMS_DEPLOY_DIR)
 [[ "$DIR" =~ ^/[A-Za-z0-9._/-]+$ ]] || stop "BMS_DEPLOY_DIR ต้องเป็น path เต็มบนเซิร์ฟเวอร์"
 # On the server it would connect to itself and build there, so refuse before any SSH.
 [ "$(pwd -P)" != "$(cd "$DIR" 2>/dev/null && pwd -P)" ] || stop "นี่คือเซิร์ฟเวอร์ ให้รันจากเครื่อง PC ของคุณ: powershell -ExecutionPolicy Bypass -File deploy/cloud/deploy.ps1"
-SSH_OPTIONS=(-o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=8)
+SSH_OPTIONS=(-o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=8)
+
+# Office networks and security agents can take several SSH connections in a row for a scan and block
+# the PC for a while (2026-12-24: about three in half a minute). Keep them apart, across runs too.
+SSH_GAP=90
+LAST_SSH=.test-output/deploy/last-ssh
+pace() {
+  local last left
+  mkdir -p "${LAST_SSH%/*}"
+  last=$(cat "$LAST_SSH" 2>/dev/null) || last=0
+  [[ "$last" =~ ^[0-9]+$ ]] || last=0
+  left=$((last + SSH_GAP - $(date +%s)))
+  if [ "$left" -gt 0 ] && [ "$left" -le "$SSH_GAP" ]; then
+    echo "เว้นช่วงก่อนต่อ SSH ครั้งถัดไป $left วินาที" >&2; sleep "$left"
+  fi
+  date +%s >"$LAST_SSH"
+}
 
 remote() { # action commit [archive-sha]
+  pace
   { [ "$1" != status ] || echo "READINESS_B64='$(base64 -w0 db/checks/schema-readiness.sql)'"
     cat deploy/cloud/remote.sh; } | ssh "${SSH_OPTIONS[@]}" "$HOST" "bash -s -- $1 $DIR ${2:-none} ${3:-}"
 }
 
-# The link can drop during a long upload, so continue from what the server already has.
+# One connection per attempt; each continues from what the server already has.
 upload() { # local-file remote-name
-  local size have best=-1 stalled=0
+  local size try server
   size=$(wc -c <"$1" | tr -d ' ')
-  while :; do
-    have=$(ssh "${SSH_OPTIONS[@]}" "$HOST" "umask 077; touch $2 && wc -c <$2" </dev/null | tr -d ' \r') || have=
-    [ "$have" != "$size" ] || return 0
-    if [[ "$have" =~ ^[0-9]+$ ]] && [ "$have" -gt "$best" ]; then best=$have; stalled=0; else stalled=$((stalled + 1)); fi
-    [ "$stalled" -lt 5 ] || return 1
-    [ "$stalled" = 0 ] || sleep $((stalled * 3))
-    echo "ส่งแล้ว $(((best > 0 ? best : 0) / 1048576)) จาก $((size / 1048576)) MB"
-    sftp "${SSH_OPTIONS[@]}" "$HOST" <<<"reput $1 $2" || true
+  # reput needs an existing file and refuses a complete one, so create it, or drop its last byte.
+  server="umask 077; touch $2; [ \$(wc -c <$2) -lt $size ] || truncate -s $((size - 1)) $2; exec /usr/lib/openssh/sftp-server"
+  for try in 1 2 3 4 5 6; do
+    [ "$try" = 1 ] || echo "การเชื่อมต่อหลุด จะส่งต่อจากที่ค้าง (ครั้งที่ $try จาก 6)"
+    pace
+    printf 'progress\nreput %s %s\n' "$1" "$2" | sftp "${SSH_OPTIONS[@]}" -b - -s "$server" "$HOST" && return 0
   done
+  return 1
 }
 
 if [ "$MODE" = rollback ]; then
@@ -70,7 +86,7 @@ COMMIT=$(git rev-parse HEAD); SHORT=${COMMIT:0:9}
 echo "commit $SHORT: $(git log -1 --format=%s)"
 
 say "2/6 ตรวจเซิร์ฟเวอร์และ migration (อ่านอย่างเดียว)"
-STATUS=$(remote status "$COMMIT") || stop "ตรวจเซิร์ฟเวอร์ไม่ได้"
+STATUS=$(remote status "$COMMIT") || stop "ตรวจเซิร์ฟเวอร์ไม่ได้ ถ้าขึ้น Connection timed out ให้รอ 15 นาทีแล้วลองครั้งเดียว ดู docs/architecture/cloud-deploy.md"
 value() { sed -n "s/^$1=//p" <<<"$STATUS" | tail -1; }
 grep -qx READINESS_DONE <<<"$STATUS" || stop "ผลตรวจ migration ไม่ครบ"
 RUNNING=$(value RUNNING_WEB)
