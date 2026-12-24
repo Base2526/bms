@@ -1,0 +1,14 @@
+# Deploy develop to the cloud server. Runs deploy.sh with the bash that ships with Git for Windows
+# (a plain "bash" can start WSL, which has neither this machine's SSH key nor its Docker images).
+param([switch]$Check, [switch]$Rollback, [switch]$MigrationsDone)
+$ErrorActionPreference = 'Stop'
+$gitRoot = Split-Path (Split-Path (Split-Path (git --exec-path)))
+$bash = Join-Path $gitRoot 'bin\bash.exe'
+if (-not (Test-Path $bash)) { throw "Git Bash not found: $bash" }
+$options = @()
+if ($Check) { $options += '--check' }
+if ($Rollback) { $options += '--rollback' }
+if ($MigrationsDone) { $options += '--migrations-done' }
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+& $bash ((Join-Path $PSScriptRoot 'deploy.sh') -replace '\\', '/') @options
+exit $LASTEXITCODE

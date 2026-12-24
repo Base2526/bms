@@ -1,0 +1,56 @@
+// deploy/cloud: the order of the safety steps, and the commands that must never reach the server.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+const read = (file: string) => readFileSync(new URL(`../${file}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
+const code = (file: string) => read(file).replace(/^\s*#.*$/gm, "");
+const remote = code("deploy/cloud/remote.sh");
+const local = code("deploy/cloud/deploy.sh");
+const body = (name: string) => {
+  const match = new RegExp(`^${name}\\(\\) \\{.*\\n([\\s\\S]*?)^\\}`, "m").exec(remote);
+  assert.ok(match, `function ${name} is missing`);
+  return match[1];
+};
+function inOrder(text: string, ...steps: string[]) {
+  let from = 0;
+  for (const step of steps) {
+    const at = text.indexOf(step, from);
+    assert.notEqual(at, -1, `missing or out of order: ${step}`);
+    from = at + step.length;
+  }
+}
+
+test("the server never builds, migrates, deletes images or touches other containers", () => {
+  const ups = remote.match(/compose up .*/g) ?? [];
+  assert.equal(ups.length, 1);
+  assert.match(ups[0], /^compose up -d --no-build --no-deps web ws /);
+  assert.doesNotMatch(remote, /compose build|docker build|remove-orphans|docker (?:rmi|image rm)|prune|compose (?:down|restart|stop)|db\/migrations/);
+  assert.deepEqual(remote.match(/\brm -\S+ .*?(?=;|$)/gm), ['rm -f "$STATE"/*.dump.partial', 'rm -f "$archive"', 'rm -f "$STATE/prepared"']);
+});
+
+test("the running images and a verified backup exist before the new images are loaded", () => {
+  inOrder(body("prepare"), "docker image inspect", "docker tag \"$image\"", "\n  backup\n", "sha256sum -c", "docker load", "revision_of", "/prepared");
+  inOrder(body("backup"), "pg_dump", "die", "pg_restore -l", "bms_orders", "pg_restore -f /dev/null", "die", "mv ");
+});
+
+test("a new release that does not answer is replaced by the previous images", () => {
+  inOrder(body("switch_now"), 'recreate "$SHORT" && healthy', "return 0", 'recreate "$tag" && healthy', "return 1");
+  // Detached from SSH, so a dropped connection cannot stop it between the two containers.
+  assert.match(body("detached"), /setsid nohup bash deploy\/cloud\/remote\.sh/);
+});
+
+test("nothing is sent before the checks pass, and the switch needs a typed yes", () => {
+  inOrder(local, "remote status", "READINESS_DONE", "MISSING=", "--migrations-done", '[ -z "$BLOCKED" ] || stop', "compose build", "scp ", "remote prepare", "confirm ", "remote switch");
+  assert.match(local, /\[ "\$answer" = yes \]/);
+  // An archive that carried ":latest" would move the tag the live server starts from.
+  assert.match(local, /docker save "myapp-web:\$SHORT" "myapp-ws:\$SHORT" \|/);
+});
+
+test("documentation does not send an operator back to building on the server", () => {
+  // Building is fine with the dev override, never with the production one.
+  for (const file of ["README.md", "README-prod.md"]) {
+    assert.doesNotMatch(read(file).replace(/\\\n\s*/g, ""), /^\s*(?:\w+=\S+ )?docker compose .*docker-compose\.prod\.yml.*\s(?:--build|build)(?:\s|$)/m, file);
+  }
+  assert.match(read("README-prod.md"), /docs\/architecture\/cloud-deploy\.md/);
+});
