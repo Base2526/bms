@@ -72,6 +72,14 @@ test("every SSH connection waits its turn, so the network does not take a deploy
   inOrder(local, "SSH_GAP=90", "remote() {", "pace\n", "| ssh ", "upload() {", "pace\n", "| sftp ");
 });
 
+test("production services come back after a reboot, also after the next deployment", () => {
+  // A deployment recreates web and ws from this file, so a policy set only on the server would be lost.
+  const compose = read("docker-compose.prod.yml");
+  for (const service of ["postgres", "redis", "ws", "web"]) {
+    assert.match(compose, new RegExp(`^  ${service}:\\n    restart: unless-stopped$`, "m"), service);
+  }
+});
+
 test("documentation does not send an operator back to building on the server", () => {
   // Building is fine with the dev override, never with the production one.
   for (const file of ["README.md", "README-prod.md"]) {
