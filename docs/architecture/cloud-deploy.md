@@ -54,6 +54,16 @@ Linux/macOS ใช้ `deploy/cloud/deploy.sh` กับ `--check`, `--migration
 - Caddy ที่รับเว็บอยู่ในโปรเจกต์ `whosscam2` ต้องตั้งแยก
 - พอร์ตฐานข้อมูลถูกปิดจากอินเทอร์เน็ตด้วย `bms-block-db-ports.service` ซึ่งทำงานก่อน Docker (ufw กันพอร์ตที่ Docker เปิดไม่ได้)
 
+## ดูฐานข้อมูล production
+
+ไม่มี pgAdmin บนเซิร์ฟเวอร์ (อยู่ใน `docker-compose.dev.yml` เท่านั้น) ใช้ DBeaver หรือ pgAdmin บน PC ต่อผ่าน SSH:
+
+```powershell
+ssh -N -L 15433:127.0.0.1:5433 <user>@<server>
+```
+
+เปิดค้างไว้แล้วต่อที่ `127.0.0.1:15433` ควรใช้ user แบบอ่านอย่างเดียว
+
 ## สิ่งที่สคริปต์ไม่ทำ
 
 - **ไม่รัน migration ให้** สำรองฐานก่อน แล้วรันทีละไฟล์ตามเลขในโฟลเดอร์โปรเจกต์บนเซิร์ฟเวอร์ (หลัง `git pull --ff-only`):

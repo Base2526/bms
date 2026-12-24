@@ -58,17 +58,6 @@ services:
       - pgdata:/var/lib/postgresql/data
       - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
 
-  pgadmin:
-    image: dpage/pgadmin4:8.14
-    environment:
-      PGADMIN_DEFAULT_EMAIL: admin@example.com
-      PGADMIN_DEFAULT_PASSWORD: admin
-    ports:
-      # Keep the existing localhost workflow without exposing pgAdmin to the network.
-      - "127.0.0.1:${PGADMIN_HOST_PORT:-5050}:80"
-    depends_on:
-      - postgres
-
   redis:
     image: redis:7-alpine
     # AOF ต่อคีย์ pub/sub เองไม่กระทบ (ephemeral by nature) แต่ session/cache ที่เพิ่มเข้ามา

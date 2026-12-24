@@ -151,6 +151,18 @@ services:
       - ./storage:/app/storage
       - ./releases:/app/releases
 
+  # Development only: a web login to the whole database does not belong on a server.
+  pgadmin:
+    image: dpage/pgadmin4:8.14
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@example.com
+      PGADMIN_DEFAULT_PASSWORD: admin
+    ports:
+      # Keep the existing localhost workflow without exposing pgAdmin to the network.
+      - "127.0.0.1:${PGADMIN_HOST_PORT:-5050}:80"
+    depends_on:
+      - postgres
+
   caddy:
     ports:
       - "443:443"
