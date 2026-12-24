@@ -2360,6 +2360,8 @@ export const bmsPosDeviceTypeDefs = /* GraphQL */ `
     note: String
     "ยืนยันโดยพนักงานเมื่อจำนวนคนเกินที่นั่งของโต๊ะ"
     allowOverCapacity: Boolean = false
+    "ยืนยันโดยพนักงานเมื่อโต๊ะมีการจอง (ปฏิเสธครั้งแรกด้วย reason BOARD_GAME_RESERVATION_CONFLICT)"
+    allowReservationConflict: Boolean = false
   }
 
   input BmsPosBoardGameWaitlistAddInput {
@@ -2401,6 +2403,8 @@ export const bmsPosDeviceTypeDefs = /* GraphQL */ `
     participants: [BmsPosBoardGameParticipantInput!]!
     note: String
     allowOverCapacity: Boolean = false
+    "ยืนยันโดยพนักงานเมื่อโต๊ะมีการจอง (ปฏิเสธครั้งแรกด้วย reason BOARD_GAME_RESERVATION_CONFLICT)"
+    allowReservationConflict: Boolean = false
   }
 
   input BmsPosBoardGameReservationAddInput {
@@ -2510,6 +2514,8 @@ export const bmsPosDeviceTypeDefs = /* GraphQL */ `
     loanIds: [ID!]
     identityHoldIds: [ID!]
     allowOverCapacity: Boolean = false
+    "ยืนยันโดยพนักงานเมื่อโต๊ะมีการจอง (ปฏิเสธครั้งแรกด้วย reason BOARD_GAME_RESERVATION_CONFLICT)"
+    allowReservationConflict: Boolean = false
   }
 
   """
@@ -2522,6 +2528,8 @@ export const bmsPosDeviceTypeDefs = /* GraphQL */ `
     sessionId: ID!
     targetTableId: ID!
     allowOverCapacity: Boolean = false
+    "ยืนยันโดยพนักงานเมื่อโต๊ะมีการจอง (ปฏิเสธครั้งแรกด้วย reason BOARD_GAME_RESERVATION_CONFLICT)"
+    allowReservationConflict: Boolean = false
   }
 
   """

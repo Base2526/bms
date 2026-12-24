@@ -39,7 +39,9 @@ async function renewal(endsInDays: number, balance: number) {
   const created = await createBoardGamePassRenewal(shop.tenantId, { memberPassId: pass, storeCreditCode: code }, shop.staffId);
   return { id: created.id, code };
 }
-const run = (renewalId: string, now = new Date()) =>
+// One second ahead: the database writes "due now" in microseconds, and a JavaScript clock read in the
+// same millisecond would be a fraction earlier.
+const run = (renewalId: string, now = new Date(Date.now() + 1000)) =>
   runDueBoardGamePassRenewals({ tenantId: shop.tenantId, renewalId, now });
 const change = (id: string, action: "pause" | "resume") =>
   updateBoardGamePassRenewal(shop.tenantId, id, { action }, shop.staffId);

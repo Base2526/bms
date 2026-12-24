@@ -26,7 +26,7 @@ const ERROR_NAMES: ReadonlySet<string> = new Set([
   "ReplyError", "MaxRetriesPerRequestError", "ConnectTimeoutError", "HeadersTimeoutError",
   "BodyTimeoutError", "SocketError", "JsonWebTokenError", "TokenExpiredError",
   // Names our own classes set.
-  "AiMeteredOutputError", "AiUsageAdmissionError", "BoardGameGuestError", "BoardGamePosError",
+  "AiMeteredOutputError", "AiUsageAdmissionError", "BoardGameGuestError", "BoardGamePosError", "BoardGameReservationConflictError",
   "ChatBoardGameReservationRejection", "DeliveryActionRequiredError", "IdempotencyConflictError",
   "KioskDesktopReleaseError", "LotQualityHoldError", "ManagedRuntimeReleaseError",
   "PickupQueueError", "PosConnectionError", "PosGraphqlError",

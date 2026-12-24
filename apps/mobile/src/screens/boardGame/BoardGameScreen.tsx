@@ -76,6 +76,7 @@ import {
 import {
   createIdempotencyKey,
   isDecidedRejection,
+  isReservationConflict,
   isStaleOperationConflict,
 } from '../../lib/operation';
 import type {
@@ -2597,12 +2598,16 @@ function BoardGameWorkspace({ navigation, view }: WorkspaceProps) {
     );
   }, [data?.floor.tables, isFocused, navigation, view.kind]);
 
-  const run = async (key: string, action: () => Promise<void>) => {
+  const run = async (
+    key: string,
+    action: (allowReservationConflict: boolean) => Promise<void>,
+    allowReservationConflict = false,
+  ) => {
     if (!credentials || operationInFlight.current) return;
     operationInFlight.current = true;
     setWorking(key);
     try {
-      await action();
+      await action(allowReservationConflict);
       delete operationKeys.current[key];
       await Promise.all([
         workspace.refetch(),
@@ -2615,6 +2620,17 @@ function BoardGameWorkspace({ navigation, view }: WorkspaceProps) {
       const stale = isStaleOperationConflict(cause);
       if (isDecidedRejection(cause)) {
         delete operationKeys.current[key];
+      }
+      if (isReservationConflict(cause) && !allowReservationConflict) {
+        Alert.alert(
+          posText("โต๊ะนี้มีการจอง"),
+          posText("โต๊ะนี้มีการจองที่เวลาอาจทับกัน ยืนยันใช้โต๊ะนี้หรือไม่? ระบบจะบันทึกว่าคุณเป็นผู้ยืนยัน"),
+          [
+            { text: posText("กลับ") },
+            { text: posText("ยืนยัน"), onPress: () => { run(key, action, true).catch(() => undefined); } },
+          ],
+        );
+        return;
       }
       if (stale) {
         await Promise.all([
@@ -2787,7 +2803,7 @@ function BoardGameWorkspace({ navigation, view }: WorkspaceProps) {
     const operationName = seatingQueueEntry
       ? `waitlist-seat-${seatingQueueEntry.id}`
       : `open-${openingTable.id}`;
-    run(operationName, async () => {
+    run(operationName, async allowReservationConflict => {
       const variables = {
         input: {
           ...inputCredentials,
@@ -2799,6 +2815,7 @@ function BoardGameWorkspace({ navigation, view }: WorkspaceProps) {
           alertBeforeMinutes: alertValue,
           note: sessionNote.trim() || null,
           allowOverCapacity,
+          allowReservationConflict,
           participants: participants.map(item => ({
             rateId: item.rateId,
             customerId: item.customerId,
@@ -3849,7 +3866,7 @@ function BoardGameWorkspace({ navigation, view }: WorkspaceProps) {
                 const overCapacity = targetGuestCount > target.seats;
                 const relocate = (allowOverCapacity: boolean) => {
                   const operation = merging ? mergeSeating : moveSeating;
-                  run(busyKey, async () => {
+                  run(busyKey, async allowReservationConflict => {
                     await operation({
                       variables: {
                         input: {
@@ -3858,6 +3875,7 @@ function BoardGameWorkspace({ navigation, view }: WorkspaceProps) {
                           sessionId: selectedSession.id,
                           targetTableId: target.id,
                           allowOverCapacity,
+                          allowReservationConflict,
                         },
                       },
                     });
@@ -4140,7 +4158,7 @@ function BoardGameWorkspace({ navigation, view }: WorkspaceProps) {
                                 const executeDetach = (
                                   allowOverCapacity: boolean,
                                 ) =>
-                                  run(detachKey, async () => {
+                                  run(detachKey, async allowReservationConflict => {
                                     const response = await detachBillingGroup({
                                       variables: {
                                         input: {
@@ -4152,6 +4170,7 @@ function BoardGameWorkspace({ navigation, view }: WorkspaceProps) {
                                           loanIds: detachLoanIds,
                                           identityHoldIds: detachHoldIds,
                                           allowOverCapacity,
+                                          allowReservationConflict,
                                         },
                                       },
                                     });

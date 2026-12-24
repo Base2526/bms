@@ -52,7 +52,7 @@ export async function removeBoardGameShop(tenantId: string) {
     "bms_board_game_reservation_deposit_applications", "bms_payments", "bms_store_credits",
     "bms_board_game_pass_ledger", "bms_board_game_member_passes", "bms_board_game_pass_plans",
     "bms_board_game_waitlist", "bms_board_game_session_participants", "bms_board_game_billing_groups",
-    "bms_board_game_sessions", "bms_board_game_seatings", "bms_board_game_tables", "bms_board_game_areas",
+    "bms_board_game_sessions", "bms_board_game_seatings", "bms_orders", "bms_board_game_tables", "bms_board_game_areas",
     "bms_board_game_time_rates", "bms_board_game_idempotency_results", "bms_pos_shifts", "bms_pos_devices",
     "bms_customers", "bms_store_profile", "bms_locations", "bms_audit_log", "users",
   ]) await query(`DELETE FROM ${table} WHERE tenant_id = $1`, [tenantId]);

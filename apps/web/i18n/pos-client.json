@@ -716,6 +716,8 @@
   "ระบุเวลาที่ซื้อระหว่าง 1–1,440 นาที": "Enter purchased time from 1 to 1,440 minutes",
   "ระบุเวลาแจ้งเตือนระหว่าง 0–120 นาที": "Enter an alert lead time from 0 to 120 minutes",
   "เปิดโต๊ะไม่สำเร็จ": "Could not open table",
+  "โต๊ะนี้มีการจอง": "This table is booked",
+  "โต๊ะนี้มีการจองที่เวลาอาจทับกัน ยืนยันใช้โต๊ะนี้หรือไม่? ระบบจะบันทึกว่าคุณเป็นผู้ยืนยัน": "This table has a booking that may overlap. Use it anyway? The system records that you confirmed.",
   "จำนวนคนเกินความจุโต๊ะ": "Guest count exceeds table capacity",
   "{v0} มี {v1} ที่นั่ง แต่กำลังเปิดให้ {v2} คน": "{v0} has {v1} seats, but you are opening it for {v2} guests",
   "ยืนยันเปิดโต๊ะ": "Confirm open table",

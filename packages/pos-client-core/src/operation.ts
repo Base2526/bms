@@ -71,7 +71,7 @@ export function createIdempotencyKey(prefix: string): string {
 }
 
 type GraphqlErrorShape = {
-  graphQLErrors?: ReadonlyArray<{ extensions?: { code?: unknown } | null }>;
+  graphQLErrors?: ReadonlyArray<{ extensions?: { code?: unknown; reason?: unknown } | null }>;
 };
 
 export function graphqlErrorCode(error: unknown): string | null {
@@ -82,6 +82,13 @@ export function graphqlErrorCode(error: unknown): string | null {
     if (typeof code === "string" && code.trim()) return code;
   }
   return null;
+}
+
+/** The table is booked: staff may confirm and send a new request with `allowReservationConflict`. */
+export function isReservationConflict(error: unknown): boolean {
+  const errors = (error as GraphqlErrorShape | null)?.graphQLErrors;
+  return Array.isArray(errors)
+    && errors.some(item => item?.extensions?.reason === "BOARD_GAME_RESERVATION_CONFLICT");
 }
 
 export function isStaleOperationConflict(error: unknown): boolean {
