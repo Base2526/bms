@@ -36,6 +36,7 @@ ARG DB_LOG_LEVELS
 ARG TARGETARCH
 ARG NEXT_BUILD_CPUS=2
 ARG NODE_BUILD_MAX_OLD_SPACE_SIZE=4096
+ARG NEXT_SERVER_SOURCE_MAPS=0
 
 ENV NEXT_PUBLIC_BASE_URL=$NEXT_PUBLIC_BASE_URL
 ENV NEXT_PUBLIC_GRAPHQL_HTTP=$NEXT_PUBLIC_GRAPHQL_HTTP
@@ -72,6 +73,8 @@ COPY apps/web ./
 # Build concurrency and V8 heap are build-host policy, not runtime settings. Production hosts that
 # cannot consume prebuilt images can lower both without editing a tracked Dockerfile.
 ENV NEXT_BUILD_CPUS=$NEXT_BUILD_CPUS
+# "1" names source lines in error logs but needs more than 6.5 GB free while compiling.
+ENV NEXT_SERVER_SOURCE_MAPS=$NEXT_SERVER_SOURCE_MAPS
 ENV NODE_OPTIONS=--max-old-space-size=$NODE_BUILD_MAX_OLD_SPACE_SIZE
 ENV NEXT_TELEMETRY_DISABLED=1
 

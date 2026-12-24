@@ -20,8 +20,9 @@ const nextConfig = {
     externalDir: true,
     // Writes .map files next to the server chunks so a logged fault names a source line
     // (lib/log/faultEvidence.server.ts). Next serves only .next/static, so they are not public;
-    // browser maps stay off below.
-    serverSourceMaps: true,
+    // browser maps stay off below. Opt-in: the compile step was killed at a 6.5 GB limit with maps
+    // and peaked near 4.5 GB without them. Without maps a fault keeps its chunk position.
+    serverSourceMaps: process.env.NEXT_SERVER_SOURCE_MAPS === "1",
     // Next spawns up to (CPUs - 1) parallel build workers, each its own V8
     // isolate that can grow independently. On a 10-CPU host that's ~9 workers
     // competing for the Docker Desktop VM's memory at once — the aggregate
