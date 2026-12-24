@@ -35,7 +35,8 @@ test("inventory PostgreSQL SQL, RLS, partial receipts, migrations and exact fore
       CREATE TABLE bms_orders(tenant_id uuid, id uuid, location_id uuid, status text, paid_at timestamptz, created_at timestamptz);
       CREATE TABLE bms_order_stock_lines(tenant_id uuid, order_id uuid, location_id uuid, product_sku text, size text, qty int, order_item_id bigint);
       CREATE TABLE bms_order_items(tenant_id uuid, id bigint, qty int);
-      CREATE TABLE bms_pos_return_items(tenant_id uuid, order_item_id bigint, qty int);
+      CREATE TABLE bms_pos_returns(tenant_id uuid, id uuid, order_id uuid, note text, is_void boolean NOT NULL DEFAULT false);
+      CREATE TABLE bms_pos_return_items(tenant_id uuid, pos_return_id uuid, order_item_id bigint, qty int);
       CREATE TABLE bms_stock_transfer_items(tenant_id uuid, transfer_id uuid, product_sku text, size text, qty int);
       CREATE TABLE bms_purchase_orders(tenant_id uuid, id uuid, supplier_id uuid, status text, created_at timestamptz, updated_at timestamptz, PRIMARY KEY(tenant_id,id));
       CREATE TABLE bms_purchase_order_items(tenant_id uuid, id bigint, po_id uuid, product_sku text, size text, qty_ordered int, qty_received int, unit_cost numeric);
