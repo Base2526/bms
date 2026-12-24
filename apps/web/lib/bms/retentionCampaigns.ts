@@ -215,7 +215,7 @@ export async function previewRetentionCampaignAudience(tenantId: string, maxReci
     const picked = cases.rows.filter(row => row.cohort === "TREATMENT");
     const limit = Math.min(Math.max(maxRecipients, 1), 100);
     const already = picked.length ? await client.query<{ customer_id: string }>(`SELECT customer_id
-      FROM bms_retention_campaign_recipients WHERE tenant_id=$1 AND period_key=$2 AND customer_id=ANY($3::uuid[])`,
+      FROM bms_retention_campaign_recipients WHERE tenant_id=$1 AND period_key=$2 AND customer_id=ANY($3::uuid[]) AND status<>'CANCELLED'`,
       [tenantId, period, picked.map(row => row.customer_id)]) : { rows: [] };
     const alreadyClaimed = new Set(already.rows.map(row => row.customer_id));
     const eligibility = await eligibilityForCustomersInTx(client, tenantId, picked.map(row => row.customer_id));
@@ -275,12 +275,12 @@ export async function createRetentionCampaignDraft(input: {
     await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 961))", [
       JSON.stringify(["retention-campaign-draft", input.tenantId, input.requestKey]),
     ]);
-    const existing = await client.query<any>(`SELECT id,payload_hash FROM bms_retention_campaigns
+    const existing = await client.query<any>(`SELECT id,payload_hash,status FROM bms_retention_campaigns
       WHERE tenant_id=$1 AND request_key=$2 FOR UPDATE`, [input.tenantId, input.requestKey]);
     if (existing.rows[0]) {
       await client.query("COMMIT");
       return existing.rows[0].payload_hash === requestHash
-        ? { status: "DRAFT", campaignId: existing.rows[0].id, replayed: true }
+        ? { status: existing.rows[0].status === "CANCELLED" ? "CANCELLED" : "DRAFT", campaignId: existing.rows[0].id, replayed: true }
         : { status: "IDEMPOTENCY_CONFLICT" };
     }
     if (audience.invalidTargetSegments.length) {
@@ -378,6 +378,30 @@ export async function approveRetentionCampaign(input: { tenantId: string; actorI
       VALUES($1,$2,'retention.campaign_approve',$3,$4::jsonb)`, [input.tenantId, input.actorId, input.campaignId, JSON.stringify({ queued })]);
     await client.query("COMMIT");
     return { status: "APPROVED", queued };
+  } catch (error) { try { await client.query("ROLLBACK"); } catch {} throw error; }
+  finally { client.release(); }
+}
+
+/**
+ * Gives a draft's customers their place in the month back. A draft has never sent anything; once approved,
+ * a campaign may have, so it can only be paused.
+ */
+export async function cancelRetentionCampaignDraft(input: { tenantId: string; actorId: string; campaignId: string; confirmed: boolean }) {
+  if (!input.confirmed || !UUID.test(input.campaignId)) return { status: "INVALID_INPUT" };
+  const client = await getClient();
+  try {
+    await beginTenantTx(client, input.tenantId, { editorId: input.actorId });
+    const changed = await client.query(`UPDATE bms_retention_campaigns SET status='CANCELLED',version=version+1,updated_at=now()
+      WHERE tenant_id=$1 AND id=$2 AND status='DRAFT' RETURNING id`, [input.tenantId, input.campaignId]);
+    if (!changed.rowCount) { await client.query("ROLLBACK"); return { status: "INVALID_STATE" }; }
+    const released = (await client.query(`UPDATE bms_retention_campaign_recipients SET status='CANCELLED',updated_at=now()
+      WHERE tenant_id=$1 AND campaign_id=$2`, [input.tenantId, input.campaignId])).rowCount ?? 0;
+    await client.query(`INSERT INTO bms_retention_campaign_events(tenant_id,campaign_id,event_type,actor,detail)
+      VALUES($1,$2,'CANCELLED',$3,$4::jsonb)`, [input.tenantId, input.campaignId, input.actorId, JSON.stringify({ released })]);
+    await client.query(`INSERT INTO bms_audit_log(tenant_id,actor,action,target,meta)
+      VALUES($1,$2,'retention.campaign_cancel',$3,$4::jsonb)`, [input.tenantId, input.actorId, input.campaignId, JSON.stringify({ released })]);
+    await client.query("COMMIT");
+    return { status: "CANCELLED" };
   } catch (error) { try { await client.query("ROLLBACK"); } catch {} throw error; }
   finally { client.release(); }
 }

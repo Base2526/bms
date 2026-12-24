@@ -907,11 +907,11 @@ export async function mergeCustomers(tenantId: string, keepId: string, mergeId: 
       `UPDATE bms_retention_campaign_recipients source
           SET customer_id = $3, updated_at = now()
         WHERE source.tenant_id = $1 AND source.customer_id = $2
-          AND NOT EXISTS (
+          AND (source.status = 'CANCELLED' OR NOT EXISTS (
             SELECT 1 FROM bms_retention_campaign_recipients destination
              WHERE destination.tenant_id = $1 AND destination.customer_id = $3
-               AND destination.period_key = source.period_key
-          )`,
+               AND destination.period_key = source.period_key AND destination.status <> 'CANCELLED'
+          ))`,
       [tenantId, mergeId, keepId]
     );
     // Consent moves with the LINE chat that holds it, unless the kept customer already has a decision.

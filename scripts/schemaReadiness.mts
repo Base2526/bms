@@ -767,6 +767,14 @@ export const MIGRATIONS: Migration[] = [
     needs: ["voided_at", "voided_by", "void_reason"].map(name => ({ kind: "column" as const, table: "bms_payroll_employee_rates", name })),
   },
   {
+    file: "10.184__bms_retention_campaign_draft_cancel.sql",
+    impact: "A campaign draft cannot be cancelled, so its customers stay unavailable to every other campaign that month",
+    needs: [
+      { kind: "constraint", table: "bms_retention_campaigns", name: "bms_retention_campaigns_status_check", contains: "CANCELLED" },
+      { kind: "constraint", table: "bms_retention_campaign_recipients", name: "bms_retention_campaign_recipients_status_check", contains: "CANCELLED" },
+    ],
+  },
+  {
     file: "10.183__bms_payment_received_shift.sql",
     impact: "Every shift report, shift close and drawer check reads which shift received a payment: no register can close a shift, and no deposit can be taken",
     needs: [{ kind: "column", table: "bms_payments", name: "received_shift_id" }],

@@ -13,7 +13,7 @@ import { mergeCustomers } from "../apps/web/lib/bms/customers.ts";
 import { signCustomerToken } from "../apps/web/lib/bms/customerSecurityToken.ts";
 import { RETENTION_MARKETING_CONSENT_POLICY } from "../apps/web/lib/bms/retentionConsentPolicy.ts";
 import {
-  approveRetentionCampaign, createRetentionCampaignDraft, dispatchRetentionCampaignRecipient, listRetentionCampaignRecipients,
+  approveRetentionCampaign, cancelRetentionCampaignDraft, createRetentionCampaignDraft, dispatchRetentionCampaignRecipient, listRetentionCampaignRecipients,
   optOutRetentionByToken, previewRetentionCampaignAudience, retentionCampaignAttribution,
 } from "../apps/web/lib/bms/retentionCampaigns.ts";
 import { fakeCustomerMergeReview } from "./testing/customerMerge.mts";
@@ -164,4 +164,34 @@ test("a customer merged with a control-group or already contacted record gets no
     }
   }
   assert.deepEqual(reached, ["plain"]);
+}));
+
+test("a cancelled draft gives its customers back, keeps its record, and an approved campaign cannot be cancelled", () => withShop(async (shop) => {
+  const customer = await shop.customer("planned");
+  const first = await shop.draft();
+  assert.deepEqual((await previewRetentionCampaignAudience(shop.tenant, 10)).decisions.map((row: any) => row.reason), ["ALREADY_CAMPAIGNED"]);
+  const cancel = (campaignId: string) => cancelRetentionCampaignDraft({ tenantId: shop.tenant, actorId: shop.actor, campaignId, confirmed: true });
+  assert.deepEqual(await Promise.all([cancel(first), cancel(first)]).then((rows) => rows.map((row) => row.status).sort()), ["CANCELLED", "INVALID_STATE"]);
+  assert.equal((await approveRetentionCampaign({ tenantId: shop.tenant, actorId: shop.actor, campaignId: first, expectedVersion: 2, confirmed: true })).status, "STALE");
+  assert.deepEqual((await listRetentionCampaignRecipients(shop.tenant, first)).map((row: any) => [row.customer_id, row.status]), [[customer, "CANCELLED"]]);
+  assert.equal((await query("SELECT 1 FROM bms_retention_campaign_events WHERE tenant_id=$1 AND campaign_id=$2 AND event_type='CANCELLED'", [shop.tenant, first])).rowCount, 1);
+  assert.equal((await query("SELECT 1 FROM bms_audit_log WHERE tenant_id=$1 AND action='retention.campaign_cancel' AND target=$2", [shop.tenant, first])).rowCount, 1);
+  const second = await shop.draft();
+  await assert.rejects(query(`INSERT INTO bms_retention_campaign_recipients(tenant_id,campaign_id,case_id,customer_id,period_key)
+    SELECT tenant_id,$2,case_id,customer_id,period_key FROM bms_retention_campaign_recipients WHERE tenant_id=$1 AND campaign_id=$3`,
+    [shop.tenant, first, second]), /duplicate key/, "one live place per month still holds");
+  await shop.send(second);
+  assert.equal(shop.sentTo.length, 1);
+  assert.equal((await cancel(second)).status, "INVALID_STATE");
+}));
+
+test("a cancelled place does not stop the live one from following a merged customer", () => withShop(async (shop) => {
+  const kept = await shop.customer("kept"), source = await shop.customer("source");
+  const cancelled = await shop.draft();
+  await cancelRetentionCampaignDraft({ tenantId: shop.tenant, actorId: shop.actor, campaignId: cancelled, confirmed: true });
+  await query("DELETE FROM bms_retention_marketing_consents WHERE tenant_id=$1 AND customer_id=$2", [shop.tenant, kept]);
+  const live = await shop.draft();
+  await shop.merge(kept, source);
+  assert.deepEqual((await listRetentionCampaignRecipients(shop.tenant, live)).map((row: any) => row.customer_id), [kept]);
+  assert.deepEqual((await listRetentionCampaignRecipients(shop.tenant, cancelled)).map((row: any) => row.customer_id), [kept, kept]);
 }));
