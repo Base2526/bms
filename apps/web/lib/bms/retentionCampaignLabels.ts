@@ -4,6 +4,7 @@ const LABELS: Record<string, { th: string; en: string }> = {
   DRAFT: { th: "ฉบับรอตรวจ", en: "Draft" },
   APPROVED: { th: "อนุมัติแล้ว", en: "Approved" },
   PAUSED: { th: "หยุดไว้", en: "Paused" },
+  CANCELLED: { th: "ยกเลิกแล้ว", en: "Cancelled" },
   COMPLETED: { th: "เสร็จสิ้น", en: "Completed" },
   ELIGIBLE: { th: "ส่งได้", en: "Eligible" },
   SUPPRESSED: { th: "ถูกระงับ", en: "Suppressed" },
