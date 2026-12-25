@@ -1760,3 +1760,7 @@ deployment the same day (`4f2af9087`). After a good switch it also removes older
 - They can no longer save or test delivery and chat connections, which every branch shares.
 - Goods returned as damaged still count as demand.
 - A suspended shop cannot open a new shift; an open one can finish. Retail Local is exempt.
+
+**Smaller images (2026-12-25; branch `perf/smaller-images`, no migration, not deployed).** The upload of a deployment went from 564 MB to
+203 MB: build tools, development packages and local test output no longer enter the images. Cloud and Retail Local share these
+Dockerfiles; `tsx` stays in the web image for provisioning. Details: [cloud-deploy.md](architecture/cloud-deploy.md).

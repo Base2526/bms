@@ -78,8 +78,23 @@ ENV NEXT_SERVER_SOURCE_MAPS=$NEXT_SERVER_SOURCE_MAPS
 ENV NODE_OPTIONS=--max-old-space-size=$NODE_BUILD_MAX_OLD_SPACE_SIZE
 ENV NEXT_TELEMETRY_DISABLED=1
 
-# Webpack's compilation cache is only useful while building; keep it out of the runtime image.
-RUN npm run build && rm -rf .next/cache/webpack
+# The runner takes this folder whole. The build's own packages (compiler, type checker, browser test
+# tools), cache and trace files stay behind; the packages the app runs with come from "deps".
+RUN npm run build \
+ && rm -rf node_modules .next/cache/webpack .next/trace .next/trace-build .next/types
+
+# --- Runtime packages ---
+# Depends on the lockfile only, so releases with the same packages share one layer on the server.
+FROM node:24-bookworm-slim AS deps
+WORKDIR /app/apps/web
+COPY apps/web/package*.json ./
+# The Next.js compiler and the source maps of libraries are never read by the running server.
+# tsx stays: Retail Local runs its provisioning scripts from this image.
+RUN npm ci --omit=dev --include=optional --ignore-scripts \
+ && rm -rf node_modules/@next/swc-* \
+ && find node_modules -name '*.map' -type f -delete \
+ && node -e "require('sharp')" \
+ && node --import tsx -e ""
 
 # Scheduler uses this Dockerfile but does not compile Next.js or carry database code.
 # Node 24 runs the shared Redis client's erasable TypeScript directly.
@@ -103,6 +118,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends osslsigncode ca
   && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app/apps/web
+
+# Before anything that changes with a commit, so this layer stays the same.
+COPY --from=deps /app/apps/web/node_modules ./node_modules
 
 ARG BMS_SOURCE_COMMIT=unknown
 LABEL org.opencontainers.image.revision=$BMS_SOURCE_COMMIT
