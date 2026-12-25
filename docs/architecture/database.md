@@ -1,5 +1,14 @@
 # Database
 
+## Branch of a payment without an order (`10.186`)
+
+Replaces the function `bms_realtime_payments_trigger()` from `9.71`. It took the branch from the order only, so a table-reservation
+deposit or a board-game pass payment queued a branch event without a branch; the dispatcher refused it and no screen refreshed. The
+branch now also comes from the reservation or the pass plan. A pass valid in every branch sends only the dashboard refresh. The file also
+grants the trigger's owner `SELECT` on the few columns it reads: a missing grant would roll back the payment itself, so apply the whole
+file, never the function alone. No row changes and it is safe to run twice. It is not in schema-readiness, because payments work without
+it. To go back, run the function and its `OWNER` line from `9.71` again; the grants can stay.
+
 ## Deposits on orders without a shift (`10.185`)
 
 `10.183` took the receiving shift from the order, so deposits on web and Inbox orders were skipped. This file fills them from the

@@ -2,7 +2,7 @@
 
 Per-feature decision narrative moved out of [CLAUDE.md](../CLAUDE.md) on 2026-10-13 to keep the
 always-loaded agent context small. The moved text is unchanged; newest entries are at the end.
-Entries were brought up to date on 2026-12-23 (through migration `10.185`). The
+Entries were brought up to date on 2026-12-23 (through migration `10.186`). The
 detailed 2026-11-16 boundary and log notes are in [feature-log.md](feature-log.md). The compact area index lives in CLAUDE.md
 § Current status; full
 per-domain rules live in [agent-invariants.md](agent-invariants.md).
@@ -1777,3 +1777,11 @@ ending the round. Details: [cloud-deploy.md](architecture/cloud-deploy.md#ปร
 - A payment cannot be refunded while its deposit is open, and deposit cash returned from the drawer cannot be refunded again.
 - The back office asks before it uses a booked board-game table, as the register does.
 - A shop problem no longer removes customers from campaigns for the month.
+
+**Ten medium fixes (2026-12-25; branch `claude/recheck-medium-20261225`, migration `10.186`, not deployed).** Section 2 of the
+[fourth-pass ledger](architecture/full-system-recheck-2026-12-25.md).
+- Money: the open-shift overview counts a void once, and closing an old deposit keeps an order that is already paid.
+- Access: the GraphQL commission report, the follow-up queue and the assistant's chat summary follow branch and chat ownership; a
+  delivery statement needs access to every branch.
+- Live events: board-game calls reach the register, and reservation and pass payments refresh screens (`10.186`).
+- Meta retries take one job per shop in turn. A deploy builds again when `NEXT_PUBLIC_*` changed.
