@@ -225,17 +225,17 @@ test("an echo written in Business Suite is never merged into another message", a
   assert.deepEqual((await messages(tenantId)).map((row: any) => row.body), ["จากมือถือ", "จากระบบ"]);
 });
 
-function loadWorker(inbox: any, options: { channel?: Function; pipeline?: Function } = {}) {
+function loadWorker(inbox: any, options: { channel?: Function; pipeline?: Function; tenantTx?: Function; report?: Function } = {}) {
   const incidents: any[] = [], pipeline: any[] = [];
   const worker = loadWithStubs("apps/web/lib/bms/metaInboundJobs.ts", {
-    "@/lib/db": db, "./tenant": { beginTenantTx }, "./inbox": inbox,
+    "@/lib/db": db, "./tenant": { beginTenantTx: options.tenantTx ?? beginTenantTx }, "./inbox": inbox,
     "./channels": { getChannel: options.channel ?? (async () => ({ active: true, access_token: "FAKE", external_account_id: PAGE })) },
     "./facebookAssistantMode": { facebookAssistantMode: () => "shop_commerce" },
     "./facebookProfile": { syncFacebookUserProfile: async () => ({ ok: true, conversationIds: [] }), syncFacebookPageProfile: async () => ({ ok: true }) },
     "./pipeline": { runPipeline: async (text: string) => { pipeline.push(text); return options.pipeline ? options.pipeline(text) : { reply: "ok" }; } },
     "./customerAnswerEvidence": { fallbackEvidenceQuality: () => undefined },
     "./channelHealth": { recordInboundEvent: async () => {} },
-    "./failureAlert": { reportBmsFailure: async (value: any) => { incidents.push(value); } },
+    "./failureAlert": { reportBmsFailure: async (value: any) => { incidents.push(value); await options.report?.(value); } },
   });
   return { worker, incidents, pipeline };
 }
@@ -284,6 +284,36 @@ test("a Meta job that failed after AI started is never replayed", async () => {
   await worker.runMetaInboundBatch(5, tenantId);
   assert.equal(pipeline.length, 1);
   assert.ok(incidents.some((incident) => incident.error === "META_INBOUND_REQUIRES_REVIEW"));
+});
+
+test("one shop with many waiting Meta jobs or a failing database call never holds back the others", async () => {
+  await pool.query("UPDATE bms_channel_inbound_jobs SET status='SUCCEEDED',completed_at=now(),lease_until=NULL WHERE status IN ('PENDING','FAILED','PROCESSING')");
+  const [busy, broken, quiet] = [await shop(), await shop(), await shop()];
+  const loaded = load({ provider: async () => ({ ok: true, text: async () => "{}" }) });
+  const waiting = async (tenantId: string, ids: string[], minutes: number) => {
+    for (const id of ids) await enqueue(tenantId, "facebook", [{ ...metaEvent(id), senderId: `99887766550${ids.indexOf(id)}` }]);
+    await pool.query("UPDATE bms_channel_inbound_jobs SET available_at=now()-make_interval(mins => $2),created_at=now()-make_interval(mins => $2) WHERE tenant_id=$1", [tenantId, minutes]);
+  };
+  const { worker: { enqueueMetaInboundEvents: enqueue } } = loadWorker(loaded.inbox);
+  await waiting(busy, ["busy-1", "busy-2", "busy-3"], 30);
+  await waiting(broken, ["broken-1"], 60);
+  await waiting(quiet, ["quiet-1"], 10);
+  const done = async (tenantId: string) => Number((await pool.query("SELECT count(*) AS n FROM bms_channel_inbound_jobs WHERE tenant_id=$1 AND status='SUCCEEDED'", [tenantId])).rows[0].n);
+
+  const unreachable = loadWorker(loaded.inbox, { tenantTx: async (client: any, tenantId: string, ...rest: any[]) => {
+    if (tenantId === broken) throw new Error("FAKE database error");
+    return (beginTenantTx as any)(client, tenantId, ...rest);
+  } });
+  assert.deepEqual(await unreachable.worker.runMetaInboundBatch(2), { processed: 2, failed: 0, deadLettered: 0 });
+  assert.deepEqual([await done(busy), await done(quiet), await done(broken)], [1, 1, 0], "one job per shop in each round");
+
+  // The alert of a job that needs a person fails too: the job is already closed and the next shop still runs.
+  await waiting(quiet, ["quiet-2"], 10);
+  const silent = loadWorker({ ...loaded.inbox, logConversation: async (tenantId: string, ...rest: any[]) =>
+    tenantId === broken ? null : loaded.inbox.logConversation(tenantId, ...rest) }, { report: async () => { throw new Error("FAKE alert error"); } });
+  assert.deepEqual(await silent.worker.runMetaInboundBatch(10), { processed: 3, failed: 0, deadLettered: 1 });
+  assert.deepEqual([await done(busy), await done(quiet)], [3, 2], "a quota that is left over serves the busy shop");
+  assert.equal((await job(broken, "broken-1")).status, "DEAD");
 });
 
 test("every image of one Meta message is stored, without unsafe links", async () => {
