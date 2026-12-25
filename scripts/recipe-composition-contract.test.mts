@@ -143,3 +143,16 @@ test("migration keeps tenant FK/RLS/grants, while sale-time stock still reads on
   assert.match(saveUi, /await model.refetch\(\)/);
   assert.match(read("apps/web/lib/bms/productRecipes.ts"), /FOR NO KEY UPDATE OF r/);
 });
+
+test("yield stays on the author's line: normalized, compared, and never copied into the stock BOM", async () => {
+  const { sameRecipeDefinition, stockQtyForUsable } = await import("../apps/web/lib/bms/recipeDefinition.ts");
+  const line = { sku: "BEEF", size: "GRAM", qty: 125 };
+  assert.deepEqual(normalizeDirectRecipeItems([{ ...line, yieldPercent: 80 }]), [{ ...line, yieldPercent: 80 }]);
+  assert.deepEqual(normalizeDirectRecipeItems([{ ...line, yieldPercent: null }]), [line]);
+  for (const yieldPercent of [0, -1, 100.01, 33.333, NaN, "80"]) assert.throws(() => normalizeDirectRecipeItems([{ ...line, yieldPercent } as any]), /Yield/);
+  assert.ok(!sameRecipeDefinition({ outputQty: 1, items: [{ ...line, yieldPercent: 80 }] }, { outputQty: 1, items: [line] }));
+  assert.deepEqual(flattenRecipeComposition("MENU", [{ ...line, yieldPercent: 80 }], []), [line]);
+  // Whole units, rounded up so the usable amount is always reached; exact divisions gain nothing.
+  assert.equal(stockQtyForUsable(100, 80), 125); assert.equal(stockQtyForUsable(100, 30), 334); assert.equal(stockQtyForUsable(29, 58), 50);
+  assert.equal(stockQtyForUsable(100, 100), 100); assert.equal(stockQtyForUsable(0, 80), null); assert.equal(stockQtyForUsable(100, 0), null);
+});

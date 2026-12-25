@@ -50,6 +50,7 @@
 .sectionTitle { margin: 0; color: var(--stock-ink); font-family: Georgia, "Noto Serif Thai", serif; }
 .modelGrid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 0.9fr); gap: 16px; }
 .componentRow { display: grid; grid-template-columns: minmax(130px, 1fr) minmax(100px, .7fr) 110px 36px; gap: 8px; align-items: start; }
+.recipeComponent { padding: 10px 10px 0; border: 1px solid #dce6e1; border-radius: 10px; }
 .emptyPanel { padding: 38px 18px; text-align: center; color: #74877f; border: 1px dashed #cbd8d2; border-radius: 14px; }
 
 @media (max-width: 900px) {

@@ -1,7 +1,9 @@
 // Read-only what-if arithmetic. Never import into pricing, settlement, stock or actual-profit reports.
 export type PriceScenario = { label: string; price: number; vatMode: "NONE" | "INCLUSIVE" | "EXCLUSIVE";
   vatPercent: number; gpPercent: number; gpBasis: "CUSTOMER_TOTAL" | "NET_REVENUE"; extraUnitCost: number;
-  expectedDailyUnits: number | null; targetMarginPercent: number | null };
+  expectedDailyUnits: number | null; targetMarginPercent: number | null;
+  /** Ingredients + Q-Factor as a share of revenue before VAT. */
+  targetFoodCostPercent?: number | null };
 export type PricePlanInput = { costBasis?: "CATALOG" | "WEIGHTED_AVERAGE"; locationId?: string | null; recipeId: string; assumptionSource: string; dailyFixedCost: number | null;
   dailyTargetProfit: number; scenarios: PriceScenario[] };
 const invalid = (): never => { throw new Error("PRICE_PLAN_INVALID_INPUT"); };
@@ -25,9 +27,11 @@ export function normalizePricePlan(input: any): PricePlanInput {
     if (row.vatMode === "NONE" && row.vatPercent !== 0) return invalid();
     if (row.expectedDailyUnits != null && (!Number.isInteger(row.expectedDailyUnits) || row.expectedDailyUnits < 0 || row.expectedDailyUnits > 1_000_000)) return invalid();
     if (row.targetMarginPercent != null) hundredths(row.targetMarginPercent, 99.99);
+    if (row.targetFoodCostPercent != null && hundredths(row.targetFoodCostPercent, 100) === 0n) return invalid();
     return { label: row.label.trim(), price: row.price, vatMode: row.vatMode, vatPercent: row.vatPercent,
       gpPercent: row.gpPercent, gpBasis: row.gpBasis, extraUnitCost: row.extraUnitCost,
-      expectedDailyUnits: row.expectedDailyUnits ?? null, targetMarginPercent: row.targetMarginPercent ?? null };
+      expectedDailyUnits: row.expectedDailyUnits ?? null, targetMarginPercent: row.targetMarginPercent ?? null,
+      ...(row.targetFoodCostPercent == null ? {} : { targetFoodCostPercent: row.targetFoodCostPercent }) };
   });
   if (input.costBasis != null && !["CATALOG","WEIGHTED_AVERAGE"].includes(input.costBasis)) return invalid();
   if (input.costBasis === "WEIGHTED_AVERAGE" && (typeof input.locationId!=="string" || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(input.locationId))) return invalid();
@@ -47,9 +51,10 @@ const money = (a: Fraction) => safe((a.n < 0n ? -1n : 1n) * ((a.n < 0n ? -a.n : 
 const ratio = (a: Fraction, b: Fraction) => f(a.n * b.d, a.d * b.n);
 
 /** Exact fractions until display; upward-rounded whole-unit targets never use rounded contribution. */
-export function calculatePricePlan(input: PricePlanInput, recipeUnitCost: number | null) {
+export function calculatePricePlan(input: PricePlanInput, recipeUnitCost: number | null, foodUnitCost: number | null = null) {
   const plan = normalizePricePlan(input);
   const cost = recipeUnitCost == null ? null : hundredths(recipeUnitCost, 90_000_000_000_000);
+  const food = foodUnitCost == null ? null : hundredths(foodUnitCost, 90_000_000_000_000);
   return plan.scenarios.map(row => {
     const tax = 10_000n + hundredths(row.vatPercent, 100);
     const netFactor = row.vatMode === "INCLUSIVE" ? f(10_000n, tax) : f(1n);
@@ -66,6 +71,10 @@ export function calculatePricePlan(input: PricePlanInput, recipeUnitCost: number
     const targetCents = variable && marginFactor && (marginFactor.n > 0n || (marginFactor.n === 0n && variable.n === 0n))
       ? (marginFactor.n === 0n ? 1n : ceil(ratio(variable, marginFactor))) : null;
     const targetPrice = targetCents == null ? null : safe(targetCents < 1n ? 1n : targetCents) / 100;
+    // Food cost % is measured on revenue before VAT and before GP, so the same dish compares across channels.
+    const foodTarget = row.targetFoodCostPercent ?? null;
+    const foodTargetCents = food == null || foodTarget == null ? null
+      : ceil(ratio(f(food), mul(netFactor, f(hundredths(foodTarget, 100), 10_000n))));
     return { label: row.label, status: contribution == null ? "INCOMPLETE_COST" : contribution.n <= 0n ? "NON_POSITIVE_CONTRIBUTION"
       : fixed == null ? "INCOMPLETE_FIXED_COST" : "COMPLETE",
       customerTotal: money(gross), netRevenue: money(net), outputVat: money(sub(gross, net)), gpAmount: money(gp),
@@ -76,6 +85,10 @@ export function calculatePricePlan(input: PricePlanInput, recipeUnitCost: number
       projectedDailyProfit: contribution == null || fixed == null || row.expectedDailyUnits == null ? null
         : money(sub(mul(contribution, f(BigInt(row.expectedDailyUnits))), f(fixed))),
       targetPrice, targetPriceStatus: row.targetMarginPercent == null ? "NOT_REQUESTED" : variable == null ? "INCOMPLETE_COST"
-        : targetPrice == null ? "UNREACHABLE" : "COMPLETE" };
+        : targetPrice == null ? "UNREACHABLE" : "COMPLETE",
+      foodUnitCost: food == null ? null : money(f(food)),
+      foodCostPercent: food == null || net.n === 0n ? null : money(mul(ratio(f(food), net), f(10_000n))),
+      targetFoodCostPrice: foodTargetCents == null ? null : safe(foodTargetCents < 1n ? 1n : foodTargetCents) / 100,
+      targetFoodCostStatus: foodTarget == null ? "NOT_REQUESTED" : food == null ? "INCOMPLETE_COST" : "COMPLETE" };
   });
 }

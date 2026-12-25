@@ -41,8 +41,8 @@ const Q_MODEL = gql`
     }
     bmsProductRecipes(productSku: $sku) {
       id productSku size version outputQty active items { sku size qty }
-      directItems { sku size qty } subrecipes { recipeId qty productSku size version outputQty } sopSteps
-      costAssumptions { labor { quantity rate source } electricity { quantity rate source } gas { quantity rate source } }
+      directItems { sku size qty yieldPercent } subrecipes { recipeId qty productSku size version outputQty } sopSteps
+      costAssumptions { labor { quantity rate source } electricity { quantity rate source } gas { quantity rate source } qFactor { percent source } }
     }
     bmsProductBundleItems(bundleSku: $sku) {
       componentSku componentName componentSize qty
@@ -66,8 +66,10 @@ const Q_RECIPE_COST = gql`
   query StockRecipeCost($recipeId: ID!,$costBasis:String,$locationId:ID) {
     bmsRecipeCostEstimate(recipeId: $recipeId,costBasis:$costBasis,locationId:$locationId) {
       recipeId recipeVersion calculatedAt status currency scope outputQty missingIngredientCount
-      ingredientBatchCost knownBatchCost totalBatchCost totalUnitCost
-      ingredients { sku size qty unitCost batchCost source }
+      ingredientBatchCost knownBatchCost totalBatchCost totalUnitCost foodBatchCost foodUnitCost
+      ingredients { sku size qty unitCost batchCost source yieldPercent usableQty usableUnitCost }
+      qFactor { percent source batchCost }
+      foodCost { status sellingPrice netRevenue foodCostPercent }
       overhead { category quantity rate source batchCost }
     }
   }
@@ -153,7 +155,7 @@ type Capability = { capability: string; enabled: boolean; configured: boolean; s
 type Product = { sku: string; name: string; active: boolean; variants: Array<{ size: string }> };
 type RecipeReference = { recipeId: string; qty: number; productSku: string; size: string; version: number; outputQty: number };
 type Recipe = { id: string; productSku: string; size: string; version: number; outputQty: number; active: boolean;
-  items: Array<{ sku: string; size: string; qty: number }>; directItems: Array<{ sku: string; size: string; qty: number }>;
+  items: Array<{ sku: string; size: string; qty: number }>; directItems: Array<{ sku: string; size: string; qty: number; yieldPercent?: number | null }>;
   subrecipes: RecipeReference[]; sopSteps: string[]; costAssumptions: RecipeCostAssumptions };
 type BundleItem = { componentSku: string; componentName: string; componentSize: string; qty: number };
 type Modifier = {
@@ -166,6 +168,7 @@ type Modifier = {
 const POLICY_OPTIONS = PRODUCT_STOCK_POLICIES.map((value) => ({ value, label: value as string }));
 
 import {RecipeCostBasisSelect,costSelection} from "./RecipeCostBasis";
+import { stockQtyForUsable } from "@/lib/bms/recipeDefinition";
 
 function RecipeCostDetails({ recipeId }: { recipeId: string }) {
   const { t } = useI18n();
@@ -174,6 +177,7 @@ function RecipeCostDetails({ recipeId }: { recipeId: string }) {
   const estimate = result.data?.bmsRecipeCostEstimate;
   const amount = (value: number | null | undefined) => value == null ? t("admin_stock.cost_unknown") : `฿${value.toFixed(2)}`;
   const rateAmount = (value: number | null) => value == null ? t("admin_stock.cost_unknown") : `฿${value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 6 })}`;
+  const foodStates: Record<string, string> = { COST_UNKNOWN: t("admin_stock.food_cost_no_cost"), PRICE_UNKNOWN: t("admin_stock.food_cost_no_price"), VAT_UNKNOWN: t("admin_stock.food_cost_no_vat") };
   const labels: Record<string, string> = { labor: t("admin_stock.cost_labor"), electricity: t("admin_stock.cost_electricity"), gas: t("admin_stock.cost_gas") };
   return <Card size="small" style={{ marginTop: 16 }}
     extra={<Button size="small" loading={result.loading} onClick={() => void result.refetch().catch(() => undefined)}>{t("admin_stock.refresh")}</Button>}>
@@ -186,17 +190,29 @@ function RecipeCostDetails({ recipeId }: { recipeId: string }) {
         </Typography.Paragraph>
         <Tag color={estimate.status === "COMPLETE" ? "green" : "orange"}>{estimate.status === "COMPLETE" ? t("admin_stock.cost_complete") : t("admin_stock.cost_incomplete")}</Tag>
         <Typography.Paragraph>{t("admin_stock.cost_ingredients")}: {amount(estimate.ingredientBatchCost)} · {t("admin_stock.cost_missing")}: {estimate.missingIngredientCount}</Typography.Paragraph>
-        <Table size="small" rowKey={(row: any) => JSON.stringify([row.sku, row.size])} pagination={false} scroll={{ x: 580 }} dataSource={estimate.ingredients} columns={[
+        <Table size="small" rowKey={(row: any) => JSON.stringify([row.sku, row.size])} pagination={false} scroll={{ x: 760 }} dataSource={estimate.ingredients} columns={[
           { title: t("admin_stock.components"), render: (_: unknown, row: any) => `${row.sku}/${row.size}` },
           { title: t("admin_stock.cost_quantity"), dataIndex: "qty" },
           { title: t("admin_stock.cost_unit_price"), dataIndex: "unitCost", render: amount },
           { title: t("admin_stock.cost_batch"), dataIndex: "batchCost", render: amount },
+          { title: t("admin_stock.yield_percent"), render: (_: unknown, row: any) => row.yieldPercent == null ? "—" : `${row.yieldPercent}%` },
+          // Yield covers only the line typed in this recipe; the quantity column may also include a subrecipe's share.
+          { title: t("admin_stock.usable_unit_cost"), render: (_: unknown, row: any) => row.yieldPercent == null ? "—"
+            : `${rateAmount(row.usableUnitCost)} · ${row.usableQty} / ${Math.round(row.usableQty * 100 / row.yieldPercent)}` },
           { title: t("admin_stock.cost_source"), dataIndex: "source", render: (source: string) => source === "MOVING_WEIGHTED_AVERAGE" ? t("restaurant_actual.weighted_basis") : source === "CATALOG_CURRENT" ? t("admin_stock.cost_catalog") : source === "MISSING" ? t("admin_stock.cost_unknown") : t("admin_stock.cost_invalid") },
         ]} />
         {estimate.overhead.map((line: any) => <Typography.Paragraph key={line.category} style={{ marginTop: 12, overflowWrap: "anywhere" }}>
           <strong>{labels[line.category]}</strong>: {amount(line.batchCost)} · {t("admin_stock.cost_quantity")}: {line.quantity ?? t("admin_stock.cost_unknown")} · {t("admin_stock.cost_rate")}: {rateAmount(line.rate)}
           <br />{t("admin_stock.cost_source")}: {line.source ?? t("admin_stock.cost_unknown")}
         </Typography.Paragraph>)}
+        <Typography.Paragraph style={{ marginTop: 12, overflowWrap: "anywhere" }}>
+          <strong>{t("admin_stock.q_factor_name")}</strong>: {estimate.qFactor ? <>{estimate.qFactor.percent}% · {amount(estimate.qFactor.batchCost)}<br />{t("admin_stock.cost_source")}: {estimate.qFactor.source}</> : t("admin_stock.q_factor_none")}
+        </Typography.Paragraph>
+        <Typography.Paragraph>
+          <strong>{t("admin_stock.food_cost_unit")}: {amount(estimate.foodUnitCost)} · {t("admin_stock.food_cost_percent")}: {estimate.foodCost?.foodCostPercent == null ? t("admin_stock.cost_unknown") : `${estimate.foodCost.foodCostPercent}%`}</strong>
+          <br />{t("admin_stock.food_cost_price")}: {amount(estimate.foodCost?.sellingPrice)} · {t("admin_stock.food_cost_net")}: {amount(estimate.foodCost?.netRevenue)}
+          {foodStates[estimate.foodCost?.status] && <><br /><Typography.Text type="warning">{foodStates[estimate.foodCost.status]}</Typography.Text></>}
+        </Typography.Paragraph>
         <Typography.Paragraph>{t("admin_stock.cost_known")}: {amount(estimate.knownBatchCost)}<br />
           <strong>{t("admin_stock.cost_total")}: {amount(estimate.totalBatchCost)} · {t("admin_stock.cost_per_output")}: {amount(estimate.totalUnitCost)}</strong>
         </Typography.Paragraph>
@@ -470,10 +486,12 @@ export default function StockModelsPage() {
     const next = recipe ?? null;
     setEditingRecipe(next);
     recipeForm.resetFields();
-    const costs = Object.fromEntries((["labor", "electricity", "gas"] as const).map(key => {
+    const costs: Record<string, object> = Object.fromEntries((["labor", "electricity", "gas"] as const).map(key => {
       const line = next?.costAssumptions?.[key];
       return [key, line ? { enabled: true, quantity: line.quantity, rate: line.rate, source: line.source } : { enabled: false }];
     }));
+    const q = next?.costAssumptions?.qFactor;
+    costs.qFactor = q ? { enabled: true, percent: q.percent, source: q.source } : { enabled: false };
     // Apollo แปะ __typename ลงทุก object ที่มาจาก query รวมถึงแต่ละแถวใน items —
     // ถ้าเซ็ตฟอร์มด้วย object ของ query ตรง ๆ ค่านั้นจะติดไปกับ mutation input ตอน submit
     // แล้วโดน GraphQL ปฏิเสธ ("Field \"__typename\" is not defined by type ...Input")
@@ -482,7 +500,7 @@ export default function StockModelsPage() {
       next
         ? {
             size: next.size, outputQty: next.outputQty, active: next.active,
-            items: (next.directItems ?? next.items).map((item) => ({ sku: item.sku, size: item.size, qty: item.qty })),
+            items: (next.directItems ?? next.items).map((item) => ({ sku: item.sku, size: item.size, qty: item.qty, yieldPercent: item.yieldPercent ?? null })),
             subrecipes: (next.subrecipes ?? []).map(ref => ({ recipeId: ref.recipeId, qty: ref.qty })),
             sopSteps: [...(next.sopSteps ?? [])],
             costs,
@@ -499,13 +517,13 @@ export default function StockModelsPage() {
     try {
       await saveRecipe({ variables: { input: { id: editingRecipe?.id, productSku: selectedSku,
         size: values.size, outputQty: values.outputQty, active: values.active,
-        directItems: (values.items ?? []).map((item: any) => ({ sku: item.sku, size: item.size, qty: item.qty })),
+        directItems: (values.items ?? []).map((item: any) => ({ sku: item.sku, size: item.size, qty: item.qty, yieldPercent: item.yieldPercent ?? null })),
         subrecipes: (values.subrecipes ?? []).map((ref: any) => ({ recipeId: ref.recipeId, qty: ref.qty })),
         sopSteps: values.sopSteps ?? [],
-        costAssumptions: Object.fromEntries(["labor", "electricity", "gas"].map(key => {
+        costAssumptions: { ...Object.fromEntries(["labor", "electricity", "gas"].map(key => {
           const line = values.costs?.[key];
           return [key, line?.enabled ? { quantity: line.quantity, rate: line.rate, source: line.source } : null];
-        })),
+        })), qFactor: values.costs?.qFactor?.enabled ? { percent: values.costs.qFactor.percent, source: values.costs.qFactor.source } : null },
       } } });
       setRecipeOpen(false);
       await model.refetch();
@@ -625,17 +643,37 @@ export default function StockModelsPage() {
     } catch (error) { message.error(errorText(error, t("admin_stock.action_failed"))); }
   }
 
+  /** The usable amount is a calculator only: it fills in the stock quantity on the same row and is never saved. */
+  function syncUsable(row: number, changed: "qty" | "usable") {
+    const at = (field: string) => ["items", row, field];
+    if (changed === "qty") return recipeForm.setFieldValue(at("usableQty"), null);
+    const usable = recipeForm.getFieldValue(at("usableQty"));
+    if (usable == null) return;
+    const qty = stockQtyForUsable(Number(usable), Number(recipeForm.getFieldValue(at("yieldPercent")) ?? 100));
+    if (qty != null) recipeForm.setFieldValue(at("qty"), qty);
+  }
+
   const componentFields = (kind: "recipe" | "modifier") => (
     <Form.List name="items">
       {(fields, { add, remove }) => <Space direction="vertical" style={{ width: "100%" }}>
         {fields.map(({ key, name, ...rest }) => (
-          <div className={styles.componentRow} key={key}>
+          <div className={kind === "recipe" ? styles.recipeComponent : undefined} key={key}><div className={styles.componentRow}>
             <Form.Item {...rest} name={[name, "sku"]} rules={[{ required: true }]}><Input placeholder={t("admin_stock.component_sku")} /></Form.Item>
             <Form.Item {...rest} name={[name, "size"]} rules={[{ required: true }]}><Input placeholder={t("admin_stock.component_size")} /></Form.Item>
             <Form.Item {...rest} name={[name, kind === "recipe" ? "qty" : "qtyDelta"]} rules={[{ required: true }]}>
-              <InputNumber style={{ width: "100%" }} precision={0} placeholder={kind === "recipe" ? uiText("admin_ui.en_qty_1e5ff") : "+/-"} />
+              <InputNumber style={{ width: "100%" }} precision={0} placeholder={kind === "recipe" ? uiText("admin_ui.en_qty_1e5ff") : "+/-"}
+                aria-label={kind === "recipe" ? t("admin_stock.stock_qty") : undefined} onChange={kind === "recipe" ? () => syncUsable(name, "qty") : undefined} />
             </Form.Item>
             <Button danger type="text" icon={<DeleteOutlined />} onClick={() => remove(name)} aria-label={t("admin_stock.remove_component")} />
+          </div>
+          {kind === "recipe" && <Space wrap align="start">
+            <Form.Item {...rest} name={[name, "yieldPercent"]} label={t("admin_stock.yield_percent")}>
+              <InputNumber min={0.01} max={100} precision={2} addonAfter="%" placeholder="100" style={{ width: 140 }} onChange={() => syncUsable(name, "usable")} />
+            </Form.Item>
+            <Form.Item {...rest} name={[name, "usableQty"]} label={t("admin_stock.usable_qty")}>
+              <InputNumber min={0} max={2147483647} style={{ width: 200 }} onChange={() => syncUsable(name, "usable")} />
+            </Form.Item>
+          </Space>}
           </div>
         ))}
         <Space wrap>
@@ -650,6 +688,7 @@ export default function StockModelsPage() {
     <section className={styles.hero}>
       <h1>{t("admin_stock.title")}</h1>
       <p>{t("admin_stock.subtitle")}</p>
+      <Button href="/learn/recipe-food-cost" target="_blank" rel="noopener noreferrer" style={{ marginTop: 12 }}>{t("admin_stock.food_cost_guide")}</Button>
     </section>
 
     <section>
@@ -961,6 +1000,7 @@ export default function StockModelsPage() {
           <Form.Item name="outputQty" label={t("admin_stock.output_qty")} rules={[{ required: true }]}><InputNumber min={1} precision={0} /></Form.Item>
           <Form.Item name="active" label={t("admin_stock.active")} valuePropName="checked"><Switch /></Form.Item>
         </Space>
+        <Typography.Paragraph type="secondary">{t("admin_stock.yield_hint")}</Typography.Paragraph>
         {componentFields("recipe")}
         <Typography.Title level={5}>{t("admin_stock.cost_title")}</Typography.Title>
         <Alert closable type="info" showIcon message={t("admin_stock.cost_scope")} style={{ marginBottom: 12 }} />
@@ -983,6 +1023,18 @@ export default function StockModelsPage() {
             </>}
           </Form.Item>
         </Card>)}
+        <Card size="small" style={{ marginBottom: 12 }}>
+          <Form.Item name={["costs", "qFactor", "enabled"]} valuePropName="checked"><Checkbox>{t("admin_stock.q_factor")}</Checkbox></Form.Item>
+          <Typography.Paragraph type="secondary">{t("admin_stock.q_factor_hint")}</Typography.Paragraph>
+          <Form.Item noStyle shouldUpdate={(before, after) => before.costs?.qFactor?.enabled !== after.costs?.qFactor?.enabled}>
+            {({ getFieldValue }) => getFieldValue(["costs", "qFactor", "enabled"]) && <>
+              <Form.Item name={["costs", "qFactor", "percent"]} label={t("admin_stock.q_factor_percent")} rules={[{ required: true }]}><InputNumber min={0} max={100} addonAfter="%" /></Form.Item>
+              <Form.Item name={["costs", "qFactor", "source"]} label={t("admin_stock.cost_source")} rules={[{ required: true, whitespace: true, max: 500 }]}>
+                <Input.TextArea maxLength={500} autoSize={{ minRows: 2, maxRows: 4 }} />
+              </Form.Item>
+            </>}
+          </Form.Item>
+        </Card>
         <Typography.Title level={5}>{t("admin_stock.subrecipes")}</Typography.Title>
         <Typography.Paragraph type="secondary">{t("admin_stock.subrecipe_hint")}</Typography.Paragraph>
         <Form.List name="subrecipes">

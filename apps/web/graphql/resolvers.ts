@@ -7984,6 +7984,7 @@ const rawResolvers = {
   BmsOrderItem: bmsOrdersResolvers.BmsOrderItem,
   BmsProduct: bmsProductsResolvers.BmsProduct,
   BmsProductReadinessIssue: bmsProductsResolvers.BmsProductReadinessIssue,
+  BmsRecipeCostEstimate: bmsStockCapabilityResolvers.BmsRecipeCostEstimate,
   BmsCustomer: bmsCustomersResolvers.BmsCustomer,
   BmsCustomerAddress: bmsCustomersResolvers.BmsCustomerAddress,
   BmsPurchaseOrder: bmsPurchaseResolvers.BmsPurchaseOrder,

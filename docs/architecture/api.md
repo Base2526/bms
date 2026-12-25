@@ -1049,6 +1049,13 @@ labor uses person-minutes/THB per hour, electricity kWh/THB per kWh, gas kg/THB 
 category needs a source even when quantity is zero. Editing amounts/source creates a recipe version
 under existing `product.edit` and transactional audit; no new permission or AI tool is introduced.
 
+Yield, Q-Factor and food cost: `directItems[].yieldPercent` (above 0, at most 100, two decimals) and `costAssumptions.qFactor
+{ percent source }` are optional; omitting either keeps the saved value, null clears it. The estimate adds `yieldPercent`, `usableQty`
+and `usableUnitCost` per ingredient, `qFactor`, `foodBatchCost`, `foodUnitCost` and `foodCost { status sellingPrice netRevenue
+foodCostPercent }` with status COMPLETE/COST_UNKNOWN/PRICE_UNKNOWN/VAT_UNKNOWN. Price-plan scenarios accept `targetFoodCostPercent` and
+return `foodCostPercent`, `targetFoodCostPrice` and `targetFoodCostStatus` (COMPLETE/NOT_REQUESTED/INCOMPLETE_COST). Menu plans share
+the scenario type but return null for these fields.
+
 Most resolvers follow the same shape: `requirePermission(ctx, "<resource>.<action>")` →
 `getTenantId(ctx)` → call the matching `lib/bms/*.ts` function → optionally `audit(ctx, ...)`.
 The permission catalog lives in `lib/bms/permissions.ts` (`BMS_PERMISSIONS`) and is read

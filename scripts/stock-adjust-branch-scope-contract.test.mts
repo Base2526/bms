@@ -71,7 +71,7 @@ test("a branch-restricted actor cannot record wastage in another branch", async 
     "@/lib/bms/storeCapabilities": {}, "@/lib/db": {}, "@/lib/bms/productStockPolicies": {},
     "@/lib/bms/productRecipes": {}, "@/lib/bms/productBundles": {}, "@/lib/bms/kitchen": {},
     "@/lib/bms/kitchenSla": {}, "@/lib/bms/kitchenStations": {}, "@/lib/bms/restaurantPos": {},
-    "@/lib/bms/productConfiguration": {}, "@/lib/bms/recipeCostEstimates": {},
+    "@/lib/bms/productConfiguration": {}, "@/lib/bms/recipeCostEstimates": {}, "@/lib/bms/recipeFoodCost": {},
   }).bmsStockCapabilityResolvers;
   const ctx = { admin: { id: "FAKE-manager", tenant_id: "FAKE-tenant" } };
   const input = { productSku: "FAKE-SKU", size: "M", qty: 1, reason: "FAKE broken" };

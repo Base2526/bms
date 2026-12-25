@@ -13,6 +13,7 @@ import {inventoryValuation,confirmInventoryValue} from '../apps/web/lib/bms/inve
 import {upsertProductPromotion} from '../apps/web/lib/bms/productPromotions.ts';
 import {getOperatingCostReport,reviewOperatingCost} from '../apps/web/lib/bms/operatingCosts.ts';
 import {bmsRestaurantCostingResolvers} from '../apps/web/graphql/bmsRestaurantCosting.ts';
+import {getRecipeCostEstimate} from '../apps/web/lib/bms/recipeCostEstimates.ts';
 import {checkStock} from '../apps/web/lib/bms/stock.ts';
 import {listSellableProducts} from '../apps/web/lib/bms/products.ts';
 import {createOrder} from '../apps/web/lib/bms/orders.ts';
@@ -180,4 +181,16 @@ test('completion: shared native/desktop preview of branch price and scoped offer
   lines:[{sku:scan.sku,size:scan.size,packCode:scan.packCode,packQty:2,baseQty:scan.baseQty}],payments:[{method:'CASH',amount,cashTendered:amount}]});
  assert.equal(sale.status,'SOLD',JSON.stringify(sale));
  assert.equal(sale.total,amount);
+}));
+
+test('completion: a published bundle keeps its children\'s Q-Factors as one weighted percentage',async()=>withCostingFixture(async f=>{
+ const {recipes,bundle}=await fixture(f),zero={quantity:0,rate:0,source:'FAKE explicit no usage'};
+ const withQ=await upsertProductRecipe(f.tenant,{id:recipes[0].id,productSku:'FAKE-MENU',size:'BASE',outputQty:1,active:true,costAssumptions:{labor:zero,electricity:zero,gas:zero,qFactor:{percent:10,source:'FAKE oil'}}},f.actor);
+ const ids=[withQ.id,recipes[1].id];
+ const input={...bundle,plan:{...bundle.plan,items:bundle.plan.items.map((r,i)=>({...r,recipeId:ids[i]})),bundle:{...bundle.plan.bundle,parts:ids.map(recipeId=>({recipeId,qty:1}))}}};
+ const p=await previewBundlePublication(f.tenant,f.actor,input);assert.equal(p.snapshot.assumptions.qFactor?.percent,4);
+ await publishMenuBundle(f.tenant,f.actor,input,review(p.fingerprint));
+ const id=(await query("SELECT id FROM bms_product_recipes WHERE tenant_id=$1 AND product_sku='FAKE-SET' AND active",[f.tenant])).rows[0].id;
+ // Rice 10 x (2 + 3) = 50, and 10% of the first child's 20 = 2.
+ const e=(await getRecipeCostEstimate(f.tenant,id))!;assert.equal(e.ingredientBatchCost,50);assert.equal(e.qFactor?.batchCost,2);assert.equal(e.totalUnitCost,52);
 }));

@@ -41,6 +41,14 @@ async function prepare(c:PoolClient,tenant:string,actor:string,input:BundlePubli
     }
     assumptions[category]={quantity:Number(quantity.toFixed(6)),rate:quantity?Number((extendedRate/quantity).toFixed(6)):0,source:`Published child recipe assumptions: ${plan.assumptionSource}`.slice(0,500)};
   }
+  // Child Q-Factors are part of the reviewed bundle cost, so carry their weighted average over.
+  let ingredientCost=0,qCost=0,hasQ=false;
+  for(const part of plan.bundle.parts) {
+    const e=estimates.find(e=>e.recipeId===part.recipeId)!,share=part.qty/e.outputQty;
+    ingredientCost+=e.ingredientBatchCost!*share;
+    if(e.qFactor){hasQ=true;qCost+=e.ingredientBatchCost!*share*e.qFactor.percent/100;}
+  }
+  if(hasQ)assumptions.qFactor={percent:ingredientCost?Number((qCost*100/ingredientCost).toFixed(6)):0,source:`Published child recipe assumptions: ${plan.assumptionSource}`.slice(0,500)};
   normalizeRecipeCostAssumptions(assumptions);
   const analysis=calculateMenuPlan(plan,new Map(estimates.map(e=>[e.recipeId,e.totalUnitCost])));
   const price=analysis.bundle!.price.customerTotal;

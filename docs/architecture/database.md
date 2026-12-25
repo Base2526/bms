@@ -1739,6 +1739,16 @@ gas kg and THB/kg. These describe the whole output batch INCLUDING subrecipe pre
 extra recursively inherited surcharge. Omitted mutation field preserves old data; explicit null
 clears all; provided object replaces all categories. Product lock, readiness and audit stay atomic.
 
+Two optional keys were added later without a migration, because both columns are JSONB: `cost_assumptions.qFactor`
+`{percent,source}` and `yieldPercent` on a line of `direct_items`. **Rollback:** a web version from before them ignores `yieldPercent`,
+but rejects `qFactor`, so the recipe list and cost estimates of products that use it fail there; selling is not affected. Before going
+back to such a version, back up `bms_product_recipes`, then check and clear the key (this deletes the Q-Factor values):
+
+```sql
+SELECT tenant_id, product_sku, version FROM bms_product_recipes WHERE cost_assumptions ? 'qFactor';
+UPDATE bms_product_recipes SET cost_assumptions = cost_assumptions - 'qFactor' WHERE cost_assumptions ? 'qFactor';
+```
+
 `recipeCostEstimates.ts` reads the saved version and its flattened ingredient costs in one tenant-scoped
 statement. `statement_timestamp()` is catalog observation time, NOT the assumption's effective date or
 an immutable cost snapshot. `recipeCosting.ts` uses fixed-point arithmetic, bounds and unknown-aware

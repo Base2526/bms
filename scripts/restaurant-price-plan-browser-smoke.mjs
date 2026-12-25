@@ -36,8 +36,8 @@ try {
           if (reads === 3) return route.fulfill({ json: { errors: [{ message: "FAKE unavailable", extensions: { code: "INTERNAL_SERVER_ERROR" } }] } });
           if (reads === 4) data = { bmsRestaurantPricePlan: { status: "INVALID_INPUT", errorCode: "PRICE_PLAN_INVALID_INPUT", estimate: null, scenarios: [] } };
           else data = { bmsRestaurantPricePlan: { status: "OK", errorCode: null,
-            estimate: { recipeId, recipeVersion: 7, calculatedAt: "2026-10-15T00:00:00.000Z", status: reads === 2 ? "INCOMPLETE" : "COMPLETE", totalUnitCost: reads === 2 ? null : 40 },
-            scenarios: calculatePricePlan(variables.input, reads === 2 ? null : 40) } };
+            estimate: { recipeId, recipeVersion: 7, calculatedAt: "2026-10-15T00:00:00.000Z", status: reads === 2 ? "INCOMPLETE" : "COMPLETE", totalUnitCost: reads === 2 ? null : 40, foodUnitCost: reads === 2 ? null : 30, qFactor: { percent: 5 } },
+            scenarios: calculatePricePlan(variables.input, reads === 2 ? null : 40, reads === 2 ? null : 30) } };
         } else if (q.includes("StockModelCapabilities")) data = { bmsStoreProfile: { businessArchetype: "restaurant" },
           bmsStoreCapabilities: [{ capability: "RECIPE", enabled: true, configured: true, status: "ON", source: "MANUAL", gating: true }] };
         else if (q.includes("StockModelProducts")) data = { bmsProducts: { items: [{ sku: "FAKE-MENU", name: "FAKE menu", active: true, variants: [{ size: "PLATE" }] }] } };
@@ -77,7 +77,7 @@ try {
       await page.locator('.ant-select-item-option').filter({ hasText: lang === "th" ? "ราคารวม VAT" : "VAT included" }).click();
       await dialog.locator('.ant-select-selector').nth(2).click();
       await page.locator('.ant-select-item-option').filter({ hasText: lang === "th" ? "ยอดลูกค้าจ่ายรวม VAT" : "Customer payment including VAT" }).click();
-      for (const [name, value] of [["price", "107"], ["vatPercent", "7"], ["gpPercent", "30"], ["extraUnitCost", "5"], ["expectedDailyUnits", "60"], ["targetMarginPercent", "20"]]) await dialog.locator(`#scenarios_0_${name}`).fill(value);
+      for (const [name, value] of [["price", "107"], ["vatPercent", "7"], ["gpPercent", "30"], ["extraUnitCost", "5"], ["expectedDailyUnits", "60"], ["targetMarginPercent", "20"], ["targetFoodCostPercent", "35"]]) await dialog.locator(`#scenarios_0_${name}`).fill(value);
       await dialog.getByRole('button', { name: lang === "th" ? "เพิ่มสถานการณ์" : "Add scenario" }).click();
       await dialog.locator('#scenarios_1_label').fill("FAKE Wholesale"); await dialog.locator('#scenarios_1_price').fill("80");
       await page.screenshot({ path: `${output}/${lang}-${width}-input.png`, animations: "disabled" });
@@ -87,6 +87,8 @@ try {
       assert.equal(savedInput.scenarios[0].vatMode, "INCLUSIVE"); assert.equal(savedInput.scenarios[0].gpBasis, "CUSTOMER_TOTAL");
       assert.ok(!JSON.stringify(savedInput).includes("__typename")); assert.equal(savedInput.unitCost, undefined); assert.equal(savedInput.tenantId, undefined);
       await result.getByText("100.53 THB", { exact: false }).waitFor();
+      assert.equal(savedInput.scenarios[0].targetFoodCostPercent, 35); assert.equal(savedInput.scenarios[1].targetFoodCostPercent, null);
+      await result.getByText("30%", { exact: true }).waitFor(); await result.getByText("91.72 THB", { exact: false }).waitFor();
       await result.scrollIntoViewIfNeeded();
       await page.screenshot({ path: `${output}/${lang}-${width}-result.png`, animations: "disabled" });
       assert.ok(await result.evaluate(el => el.scrollWidth <= el.clientWidth + 1), "results fit viewport");
