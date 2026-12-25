@@ -1259,6 +1259,8 @@ export const MIGRATIONS: Migration[] = [
  * (`schema-readiness-coverage-contract` บังคับ) เพราะไม่มีบันทึกว่า production มีไฟล์ใดหลัง 9.93
  */
 export const READINESS_EXEMPTIONS: Record<string, string> = {
+  "10.186__bms_realtime_payment_branch.sql":
+    "Replaces one trigger function: without it payments are still taken, only the live refresh for reservation deposits and board-game passes is missing",
   "10.185__bms_deposit_shift_web_orders.sql":
     "Fills existing rows only and is run again after the deploy; new deposits already store their shift through 10.183",
   "10.182__bms_order_status_email_held_index.sql":
