@@ -144,7 +144,13 @@ export async function upsertProductRecipe(
 
     const oldReferences = existing?.subrecipes ?? [];
     const oldDirect = normalizeDirectRecipeItems(existing?.direct_items ?? oldItems);
-    let directItems = suppliedItems ?? oldDirect;
+    // A client that predates yield/Q-Factor omits them. Omission keeps the saved value; null clears it.
+    const rawItems = input.directItems ?? input.items ?? [];
+    let directItems = suppliedItems?.map((item, index) => {
+      const saved = rawItems[index].yieldPercent === undefined
+        ? oldDirect.find(old => old.sku === item.sku && old.size === item.size)?.yieldPercent : null;
+      return saved == null ? item : { ...item, yieldPercent: saved };
+    }) ?? oldDirect;
     if (input.items !== undefined && oldReferences.length) {
       // Old clients read the flattened BOM. Never add pinned children to it a second time or
       // silently erase their provenance when a legacy editor saves/activates a composed recipe.
@@ -156,7 +162,8 @@ export async function upsertProductRecipe(
     const references = suppliedReferences ?? normalizeRecipeReferences(oldReferences);
     const sopSteps = suppliedSteps ?? normalizeRecipeSteps(existing?.sop_steps ?? []);
     const oldCosts = normalizeRecipeCostAssumptions(existing?.cost_assumptions);
-    const costAssumptions = suppliedCosts ?? oldCosts;
+    const costAssumptions = suppliedCosts && input.costAssumptions && input.costAssumptions.qFactor === undefined && oldCosts.qFactor
+      ? { ...suppliedCosts, qFactor: oldCosts.qFactor } : suppliedCosts ?? oldCosts;
     const outputQty = input.outputQty ?? Number(existing?.output_qty ?? 1);
     const children = await loadPinnedRecipeCompositionInTx(client, tenantId, productSku, references);
     const items = flattenRecipeComposition(productSku, directItems, children);

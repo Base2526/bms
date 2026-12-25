@@ -447,6 +447,37 @@ export const SYSTEM_GUIDES: readonly SystemGuide[] = [
     ]), relatedCapabilityIds: ["inventory.stock-model"],
   },
   {
+    id: "inventory.recipe-food-cost", module: "inventory", pageId: "stock-models", route: "/admin/stock-models",
+    title: both("ดูต้นทุนสูตรและ Food cost %", "Recipe cost and food cost %"),
+    summary: both("ใส่ Yield และ Q-Factor ในสูตร แล้วดูต้นทุนอาหารต่อหน่วย Food cost % และราคาที่ถึงเป้า", "Record yield and Q-Factor on a recipe, then see food cost per unit, food cost % and the price that reaches a target."),
+    aliases: aliases([
+      "food cost ของเมนู", "food cost %", "food cost คิดยังไง", "ตั้งราคาจาก food cost", "เป้า food cost", "yield ของวัตถุดิบ", "ใส่ yield",
+      "q-factor", "q factor", "ต้นทุนอาหารต่อจาน", "ต้นทุนเมนูต่อจาน", "ต้นทุนสูตร",
+    ], [
+      "food cost percent", "food cost percentage", "price a dish from food cost", "target food cost", "ingredient yield",
+      "q-factor", "q factor", "recipe cost", "cost per dish",
+    ]), requiredPermissions: ["product.view"],
+    prerequisites: lists(["เมนูมีสูตรแล้ว และวัตถุดิบทุกตัวมีต้นทุน", "แก้สูตรต้องมี product.edit และจำลองราคาต้องมี report.view"], ["The menu item has a recipe and every ingredient has a cost.", "Editing a recipe needs product.edit; price scenarios need report.view."]),
+    steps: lists([
+      "ค้นและเลือกเมนู แล้วกดแก้ไขสูตร",
+      "ใส่ Yield ที่บรรทัดวัตถุดิบที่ต้องตัดแต่ง และเลือก Q-Factor ถ้าต้องการเผื่อของที่ไม่ได้ชั่ง แล้วบันทึก",
+      "กางแถวสูตร กดต้นทุนประมาณการสูตร เพื่อดูต้นทุนอาหารต่อหน่วยและ Food cost % ที่ราคาขายปัจจุบัน",
+      "กดจำลองราคาและจุดคุ้มทุน แล้วใส่เป้า Food cost % เพื่อดูราคาขั้นต่ำที่ถึงเป้า",
+    ], [
+      "Search and select the menu item, then edit its recipe.",
+      "Enter the yield on ingredients that are trimmed, tick Q-Factor to allow for items nobody weighs, then save.",
+      "Expand the recipe row and open Recipe cost estimate to see food cost per unit and food cost % at the current price.",
+      "Open Price & break-even scenarios and enter a target food cost % to see the lowest price that reaches it.",
+    ]),
+    warnings: lists([
+      "เป็นการประมาณ ไม่เปลี่ยนสต็อก บิล ราคาขาย หรือรายงานต้นทุนจริง",
+      "Food cost % ไม่รวมค่าแรง พลังงาน บรรจุภัณฑ์ และ GP และจะไม่แสดงถ้าต้นทุน ราคา หรือ VAT ยังไม่ครบ",
+    ], [
+      "This is an estimate. It does not change stock, bills, selling prices or actual-cost reports.",
+      "Food cost % leaves out labor, energy, packaging and GP, and stays blank while a cost, price or VAT setting is missing.",
+    ]), relatedCapabilityIds: ["inventory.stock-model"],
+  },
+  {
     id: "retail-kiosk.counter-pickup", module: "pos", pageId: "retail-kiosk", route: "/admin/retail-kiosk",
     title: both("จอ Kiosk คำขอรับที่เคาน์เตอร์", "Counter pickup Kiosk requests"),
     summary: both("ร้านอาหารและเครื่องดื่มเปิดจอรับคำขอแบบมีพนักงานตรวจใน pilot เฉพาะ TAKEAWAY", "Food and beverage branches collect assisted pilot TAKEAWAY requests for staff review."),

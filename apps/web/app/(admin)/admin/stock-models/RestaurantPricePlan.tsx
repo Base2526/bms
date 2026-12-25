@@ -11,9 +11,10 @@ import { operatorMessage, planningExportFailureCode } from "@/lib/operatorMessag
 import { bangkokDateKey } from "@/lib/date";
 const QUERY = gql`query RestaurantPricePlan($input: BmsRestaurantPricePlanInput!) {
   bmsRestaurantPricePlan(input: $input) { status errorCode
-    estimate { recipeId recipeVersion calculatedAt status totalUnitCost }
+    estimate { recipeId recipeVersion calculatedAt status totalUnitCost foodUnitCost qFactor { percent } }
     scenarios { label status customerTotal netRevenue outputVat gpAmount variableUnitCost contribution
-      contributionMarginPercent breakEvenUnits breakEvenCustomerSales targetDailyUnits projectedDailyProfit targetPrice targetPriceStatus }
+      contributionMarginPercent breakEvenUnits breakEvenCustomerSales targetDailyUnits projectedDailyProfit targetPrice targetPriceStatus
+      foodCostPercent targetFoodCostPrice targetFoodCostStatus }
   }
 }`;
 export default function RestaurantPricePlan({ recipeId }: { recipeId: string }) {
@@ -36,6 +37,7 @@ export default function RestaurantPricePlan({ recipeId }: { recipeId: string }) 
     { name: "extraUnitCost", label: t("restaurant_price_plan.extra"), max: 1_000_000_000, required: true },
     { name: "expectedDailyUnits", label: t("restaurant_price_plan.units"), max: 1_000_000, required: false },
     { name: "targetMarginPercent", label: t("restaurant_price_plan.target_margin"), max: 99.99, required: false },
+    { name: "targetFoodCostPercent", label: t("restaurant_price_plan.target_food_cost"), max: 100, required: false },
   ];
   async function calculate(values: any) {
     const request=++revision.current;
@@ -45,7 +47,8 @@ export default function RestaurantPricePlan({ recipeId }: { recipeId: string }) 
         recipeId, ...costSelection(values.costSelection), assumptionSource: values.assumptionSource, dailyFixedCost: values.dailyFixedCost ?? null, dailyTargetProfit: values.dailyTargetProfit,
         scenarios: values.scenarios.map((s: any) => ({ label: s.label, price: s.price, vatMode: s.vatMode, vatPercent: s.vatPercent,
           gpPercent: s.gpPercent, gpBasis: s.gpBasis, extraUnitCost: s.extraUnitCost,
-          expectedDailyUnits: s.expectedDailyUnits ?? null, targetMarginPercent: s.targetMarginPercent ?? null })),
+          expectedDailyUnits: s.expectedDailyUnits ?? null, targetMarginPercent: s.targetMarginPercent ?? null,
+          targetFoodCostPercent: s.targetFoodCostPercent ?? null })),
       } } });
       if (request!==revision.current) return;
       const data = response.data.bmsRestaurantPricePlan;
@@ -97,7 +100,7 @@ export default function RestaurantPricePlan({ recipeId }: { recipeId: string }) 
               { value: "NET_REVENUE", label: t("restaurant_price_plan.net") }, { value: "CUSTOMER_TOTAL", label: t("restaurant_price_plan.gross") },
             ]} /></Form.Item>
             {numericFields.map(item => <Form.Item key={item.name} name={[field.name, item.name]} label={item.label} rules={[{ required: item.required }]}>
-              <InputNumber min={0} max={item.max} precision={item.name === "expectedDailyUnits" ? 0 : 2} />
+              <InputNumber min={item.name === "targetFoodCostPercent" ? 0.01 : 0} max={item.max} precision={item.name === "expectedDailyUnits" ? 0 : 2} />
             </Form.Item>)}
           </Space>
         </Card>)}
@@ -112,12 +115,15 @@ export default function RestaurantPricePlan({ recipeId }: { recipeId: string }) 
       </Button>}
       <Typography.Paragraph type="secondary">{t("restaurant_price_plan.rounding")}</Typography.Paragraph>
       <Typography.Paragraph>{t("restaurant_price_plan.observation")}: v{result.estimate.recipeVersion} · {result.estimate.calculatedAt}<br />
-        {t("restaurant_price_plan.cost")}: {show(result.estimate.totalUnitCost, " THB")}</Typography.Paragraph>
+        {t("restaurant_price_plan.cost")}: {show(result.estimate.totalUnitCost, " THB")}<br />
+        {t("restaurant_price_plan.food_cost")}: {show(result.estimate.foodUnitCost, " THB")} · {t("admin_stock.q_factor_name")}: {result.estimate.qFactor ? `${result.estimate.qFactor.percent}%` : t("admin_stock.q_factor_none")}</Typography.Paragraph>
       {result.scenarios.map((row: any, scenarioIndex: number) => <Card key={row.label} title={row.label} style={{ marginBottom: 12 }}>
         <Alert closable type={row.status === "COMPLETE" ? "info" : "warning"} message={states[row.status] ?? row.status} />
         <dl style={{ overflowWrap: "anywhere" }}>{[
           [t("restaurant_price_plan.gross"), show(row.customerTotal, " THB")], [t("restaurant_price_plan.net"), show(row.netRevenue, " THB")],
           [t("restaurant_price_plan.vat_amount"), show(row.outputVat, " THB")], [t("restaurant_price_plan.gp_amount"), show(row.gpAmount, " THB")],
+          [t("restaurant_price_plan.food_cost_percent"), show(row.foodCostPercent, "%")],
+          [t("restaurant_price_plan.target_food_cost_price"), `${show(row.targetFoodCostPrice, " THB")} · ${row.targetFoodCostStatus === "INCOMPLETE_COST" ? t("admin_stock.food_cost_no_cost") : row.targetFoodCostStatus === "NOT_REQUESTED" ? t("restaurant_price_plan.food_cost_not_requested") : states.COMPLETE}`],
           [t("restaurant_price_plan.variable"), show(row.variableUnitCost, " THB")], [t("restaurant_price_plan.contribution"), show(row.contribution, " THB")],
           [t("restaurant_price_plan.margin"), show(row.contributionMarginPercent, "%")], [t("restaurant_price_plan.break_even"), show(row.breakEvenUnits)],
           [t("restaurant_price_plan.break_sales"), show(row.breakEvenCustomerSales, " THB")], [t("restaurant_price_plan.target_units"), show(row.targetDailyUnits)],

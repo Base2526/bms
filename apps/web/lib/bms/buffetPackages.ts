@@ -227,7 +227,7 @@ export async function buffetPackageHistory(tenantId: string, packageId: string) 
 }
 
 // ---------- cost plans ----------
-/** Ingredient cost only. Labour and energy stored on a recipe are left out because the plan has its own lines for them. */
+/** Ingredient cost only. Labour, energy and Q-Factor stored on a recipe are left out because the plan has its own lines for them. */
 export async function recipeIngredientUnitCost(c: PoolClient, tenantId: string, actorId: string, recipeId: string, basis: BuffetPlanInput["costBasis"], locationId: string | null) {
   const e = await getRecipeCostEstimate(tenantId, recipeId, c, { costBasis: basis, locationId }, actorId);
   if (!e) return fail("RECIPE_NOT_FOUND");

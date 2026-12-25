@@ -44,6 +44,7 @@ import { dropKitchenCancelledLineInTx } from "@/lib/bms/restaurantPos";
 import { listInventoryWastage, recordInventoryWastage } from "@/lib/bms/wastage";
 import { getProductReadiness } from "@/lib/bms/productConfiguration";
 import { getRecipeCostEstimate } from "@/lib/bms/recipeCostEstimates";
+import { getRecipeFoodCost } from "@/lib/bms/recipeFoodCost";
 
 function tenantAdminId(ctx: any): string {
   const auth = requireAuth(ctx);
@@ -60,6 +61,11 @@ function badInput(error: unknown, fallback: string): never {
 }
 
 export const bmsStockCapabilityResolvers = {
+  BmsRecipeCostEstimate: {
+    // The parent query already checked permissions and branch access for this recipe and location.
+    foodCost: (estimate: { recipeId: string; locationId: string | null; foodUnitCost: number | null }, _a: unknown, ctx: any) =>
+      getRecipeFoodCost(getTenantId(ctx), estimate),
+  },
   Query: {
     async bmsStoreCapabilities(_p: unknown, _a: unknown, ctx: any) {
       await requirePermission(ctx, "product.view");

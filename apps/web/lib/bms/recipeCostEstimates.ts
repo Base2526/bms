@@ -3,6 +3,7 @@ import { query, getClient } from "@/lib/db";
 import { beginTenantTx } from "./tenant";
 import { assertValuationLocation } from "./inventoryValuation";
 import { calculateRecipeCostEstimate } from "./recipeCosting";
+import type { RecipeComponentInput } from "./recipeDefinition";
 
 export type RecipeCostSelection = { costBasis?: "CATALOG" | "WEIGHTED_AVERAGE"; locationId?: string | null };
 export function normalizeCostSelection(input: RecipeCostSelection): Required<RecipeCostSelection> {
@@ -30,9 +31,9 @@ export async function getRecipeCostEstimate(tenantId: string, recipeId: string, 
   }
   const runQuery = client ? client.query.bind(client) : query;
   const result = await runQuery<{
-    id: string; version: number; output_qty: number; cost_assumptions: unknown; calculated_at: Date | string;
+    id: string; version: number; output_qty: number; cost_assumptions: unknown; direct_items?: RecipeComponentInput[] | null; calculated_at: Date | string;
     ingredients: Array<{ sku: string; size: string; qty: number; unitCost: string | null }>;
-  }>(`SELECT r.id, r.version, r.output_qty, r.cost_assumptions, statement_timestamp() AS calculated_at,
+  }>(`SELECT r.id, r.version, r.output_qty, r.cost_assumptions, r.direct_items, statement_timestamp() AS calculated_at,
        COALESCE((SELECT jsonb_agg(jsonb_build_object('sku', i.component_sku, 'size', i.component_size,
          'qty', i.qty, 'unitCost', CASE WHEN $4='WEIGHTED_AVERAGE' THEN
            CASE WHEN v.qty>0 AND v.qty=stock.current_stock THEN round(v.value/v.qty,6)::text END ELSE p.cost_price::text END) ORDER BY i.component_sku, i.component_size)
@@ -48,5 +49,5 @@ export async function getRecipeCostEstimate(tenantId: string, recipeId: string, 
   if (!row) return null; // Missing and foreign-tenant ids have the same response.
   return { costBasis:chosen.costBasis, locationId:chosen.locationId, recipeId: row.id, recipeVersion: Number(row.version),
     calculatedAt: new Date(row.calculated_at).toISOString(),
-    ...calculateRecipeCostEstimate({ outputQty: Number(row.output_qty), assumptions: row.cost_assumptions, ingredients: row.ingredients, costSource: chosen.costBasis === "WEIGHTED_AVERAGE" ? "MOVING_WEIGHTED_AVERAGE" : "CATALOG_CURRENT" }) };
+    ...calculateRecipeCostEstimate({ outputQty: Number(row.output_qty), assumptions: row.cost_assumptions, ingredients: row.ingredients, directItems: row.direct_items, costSource: chosen.costBasis === "WEIGHTED_AVERAGE" ? "MOVING_WEIGHTED_AVERAGE" : "CATALOG_CURRENT" }) };
 }

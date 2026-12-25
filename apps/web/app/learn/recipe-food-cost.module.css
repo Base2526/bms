@@ -1,0 +1,40 @@
+.section{margin:22px 0;padding:20px;border:1px solid var(--app-border);border-radius:14px;background:var(--app-surface);scroll-margin-top:80px}
+.section h2{margin:0 0 12px;font-size:21px;line-height:1.45}
+.section h3{margin:20px 0 10px;font-size:16px}
+.formulas{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:14px}
+.formulas p{margin:0;padding:12px 14px;border-radius:10px;background:var(--learn-soft);font-size:13px;line-height:1.7}
+.formulas strong{display:block;color:var(--learn-accent)}
+.scroll{max-width:100%;overflow-x:auto;border:1px solid var(--app-border);border-radius:10px}
+.scroll:focus-visible{outline:3px solid #1677ff;outline-offset:2px}
+.table{width:100%;min-width:600px;border-collapse:collapse;font-size:13px;line-height:1.6;font-variant-numeric:tabular-nums}
+.table th,.table td{padding:9px 12px;border-bottom:1px solid var(--app-border);text-align:right}
+.table th:first-child{text-align:left}
+.table thead th{background:var(--learn-soft);font-size:12px}
+.table tbody th{font-weight:600}
+.table tbody tr:last-child>*{border-bottom:0}
+.total>*{background:var(--learn-soft);font-weight:750}
+.note{margin:10px 0 0;color:var(--app-text-secondary);font-size:13px;line-height:1.75}
+.screens{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:14px;align-items:start}
+.screens figure:nth-child(3){grid-column:2;grid-row:1/span 2}
+.screens figure:nth-child(4){grid-column:1/-1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:center}
+.screens figure:nth-child(4) figcaption{border-top:0}
+.screens figure{min-width:0;margin:0;overflow:hidden;border:1px solid var(--app-border);border-radius:12px;background:var(--app-bg)}
+.screens figure>a{display:block;background:#fff}
+.screens figure>a:focus-visible{outline:3px solid #1677ff;outline-offset:-3px}
+.screens img{display:block;width:100%;height:auto}
+.screens figcaption{display:grid;gap:3px;padding:12px 14px;border-top:1px solid var(--app-border);font-size:13px;line-height:1.65}
+.screens figcaption span{color:var(--app-text-secondary)}
+.screens figcaption a{color:var(--learn-accent);font-size:12px;font-weight:700}
+.flow li strong{font-size:13px}
+.flow li small{font-size:11px}
+:global(html.dark) .flow li{background:var(--app-surface)}
+:global(html.dark) .flow li strong{color:var(--app-text)}
+@media(max-width:760px){.section{padding:15px}.formulas{grid-template-columns:minmax(0,1fr)}.screens,.screens figure:nth-child(4){grid-template-columns:minmax(0,1fr)}.screens figure:nth-child(3){grid-column:auto;grid-row:auto}.table{min-width:0;font-size:12px}.table th,.table td{padding:8px 5px}.table thead th{font-size:11px}}
+/* The shared audience cards use 9-10px text. Keep this guide readable without restyling the others. */
+.overview ul li{font-size:12px}
+.overview blockquote{font-size:13px}
+.overview dt{font-size:11px}
+.overview section[data-active]>p{font-size:12px}
+@media(max-width:600px){.tabs{grid-template-columns:repeat(2,minmax(0,1fr))}}
+:global(html.dark) .overview section[aria-labelledby=recipe-authority-title]{background:rgba(217,119,6,.12)}
+:global(html.dark) .overview section[aria-labelledby=recipe-authority-title] h3{color:#fdba74}
