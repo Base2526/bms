@@ -87,7 +87,7 @@ same route within ten minutes. The alert names the route and points to `/admin/l
 
 ### Alerts
 
-All alerts need `SLACK_WEBHOOK_URL` on `web`. The same alert is sent at most once in ten minutes, and a failed
+All alerts need `SLACK_WEBHOOK_URL` on `web`; the compose files pass it since 2026-12-25, and an empty value sends nothing. The same alert is sent at most once in ten minutes, and a failed
 delivery writes `alert.failed` to stderr. No alert names a shop, a device or an error message.
 
 | Signal | Sent when | First look |
