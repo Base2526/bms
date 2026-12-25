@@ -11,8 +11,8 @@ assert.ok(["localhost", "127.0.0.1", "[::1]"].includes(new URL(origin).hostname)
 const output = ".test-output/campaign-report-actions";
 await mkdir(output, { recursive: true });
 const TEXT = {
-  th: { cancel: "ยกเลิกฉบับรอตรวจ", keep: "เก็บไว้", cancelled: "ยกเลิกแล้ว", why: /ลูกค้าในฉบับนี้จะเข้าแคมเปญอื่น/, next: /เริ่มส่งรอบถัดไป/ },
-  en: { cancel: "Cancel draft", keep: "Keep it", cancelled: "Cancelled", why: /can join another campaign this month/, next: /goes out in the next round/ },
+  th: { cancel: "ยกเลิกฉบับรอตรวจ", keep: "เก็บไว้", cancelled: "ยกเลิกแล้ว", title: "ชื่อแคมเปญ", body: "ข้อความที่จะส่งจริง", save: "บันทึกฉบับรอตรวจ", used: /ดูในรายการแคมเปญก่อน/, why: /ลูกค้าในฉบับนี้จะเข้าแคมเปญอื่น/, next: /เริ่มส่งรอบถัดไป/ },
+  en: { cancel: "Cancel draft", keep: "Keep it", cancelled: "Cancelled", title: "Title", body: "Exact message body", save: "Save draft", used: /check the campaign list/, why: /can join another campaign this month/, next: /goes out in the next round/ },
 };
 const campaign = (id, title, status) => ({ id, title, messageBody: "FAKE message", periodKey: "2026-12", status, version: 1, maxRecipients: 30,
   plannedBudgetMinor: null, scheduledStartAt: null, scheduledEndAt: null, targetSegments: [], targetMembershipTierIds: [], linkedCouponId: null,
@@ -22,7 +22,7 @@ const campaign = (id, title, status) => ({ id, title, messageBody: "FAKE message
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 async function run(width, lang) {
   const text = TEXT[lang], context = await browser.newContext({ viewport: { width, height: 1000 } });
-  const page = await context.newPage(), errors = [], sent = [];
+  const page = await context.newPage(), errors = [], sent = [], saves = [];
   try {
     page.setDefaultTimeout(20000);
     page.on("pageerror", error => errors.push(error.message));
@@ -35,6 +35,10 @@ async function run(width, lang) {
         isAuthenticated: true, admin: { id: "FAKE-admin", role: "Administrator", name: "Fixture" } } });
       if (pathname !== "/api/graphql") return route.fulfill({ json: {} });
       const { query = "", variables = {} } = route.request().postDataJSON();
+      if (query.includes("bmsCreateRetentionCampaignDraft")) {
+        saves.push(variables.requestKey);
+        return route.fulfill({ json: { data: { bmsCreateRetentionCampaignDraft: { status: saves.length === 1 ? "IDEMPOTENCY_CONFLICT" : "DRAFT", campaignId: null, replayed: false } } } });
+      }
       if (query.includes("mutation")) {
         assert.ok(query.includes("bmsCancelRetentionCampaignDraft"), `unexpected mutation: ${query}`);
         sent.push(variables);
@@ -70,6 +74,14 @@ async function run(width, lang) {
     await draft.getByText(text.cancelled, { exact: true }).waitFor();
     assert.deepEqual(sent, [{ campaignId: "FAKE-draft", confirmed: true }]);
     assert.equal(await draft.getByRole("button", { name: text.cancel }).count(), 0);
+    // The answer to an earlier save was lost and the form then changed: staff are told where to look, and can save again.
+    await page.getByRole("textbox", { name: text.title }).fill("FAKE return visit");
+    await page.getByRole("textbox", { name: text.body }).fill("FAKE staff reviewed message for this shop.");
+    await page.getByRole("button", { name: text.save }).click();
+    await page.locator(".ant-message-notice").getByText(text.used).waitFor();
+    await page.getByRole("button", { name: text.save }).click();
+    await assert.doesNotReject(async () => { for (let i = 0; saves.length < 2; i++) { assert.ok(i < 100); await page.waitForTimeout(50); } });
+    assert.notEqual(saves[0], saves[1], "a used key must not block the next save");
     const pageOverflows = () => page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1);
     assert.equal(await pageOverflows(), false, "a wide table scrolls by itself, not the page");
     await page.screenshot({ path: `${output}/${width}-${lang}-campaign.png`, fullPage: true });

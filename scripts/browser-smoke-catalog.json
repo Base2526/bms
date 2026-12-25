@@ -117,6 +117,20 @@
       "fixture": "Playwright synthetic HTTP/WebSocket fixture"
     },
     {
+      "file": "scripts/board-game-booked-table-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://localhost:3002",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
       "file": "scripts/board-game-library-browser-smoke.mjs",
       "group": "pr",
       "server": "web-next",

@@ -5,8 +5,9 @@ import { Card, Col, Form, Input, Row, Select, Typography, Button, message, Colla
 import { gql, useMutation } from "@apollo/client";
 import { useI18n } from "@/lib/i18nContext";
 import { resolveBilingual } from "@/lib/static-page-i18n";
+import { supportEmail } from "@/lib/supportEmail";
 
-const { Title, Text } = Typography;
+const { Title, Text, Link } = Typography;
 const { TextArea } = Input;
 
 const CREATE_SUPPORT_TICKET = gql`
@@ -62,7 +63,6 @@ type SupportContent = {
   contact: {
     title: string;
     emailLabel: string;
-    emailValue: string;
     hoursLabel: string;
     hoursValue: string;
     tipLabel: string;
@@ -127,7 +127,6 @@ const SUPPORT: { en: SupportContent; th: SupportContent } = {
     contact: {
       title: "Contact",
       emailLabel: "Email:",
-      emailValue: "support@yourdomain.com",
       hoursLabel: "Hours:",
       hoursValue: "Mon–Fri (9:00–18:00)",
       tipLabel: "Tip:",
@@ -212,7 +211,6 @@ const SUPPORT: { en: SupportContent; th: SupportContent } = {
     contact: {
       title: "ติดต่อ",
       emailLabel: "อีเมล:",
-      emailValue: "support@yourdomain.com",
       hoursLabel: "เวลาให้บริการ:",
       hoursValue: "จันทร์–ศุกร์ (9:00–18:00)",
       tipLabel: "ทิป:",
@@ -260,6 +258,7 @@ const SUPPORT: { en: SupportContent; th: SupportContent } = {
 export default function SupportPage() {
   const { lang } = useI18n();
   const content = resolveBilingual(SUPPORT, lang);
+  const email = supportEmail();
 
   const [form] = Form.useForm<SupportFormValues>();
   const [mutate] = useMutation(CREATE_SUPPORT_TICKET);
@@ -416,9 +415,9 @@ export default function SupportPage() {
             <Title level={5} style={{ marginTop: 0 }}>
               {content.contact.title}
             </Title>
-            <div style={{ marginBottom: 8 }}>
-              <Text type="secondary">{content.contact.emailLabel}</Text> <Text>{content.contact.emailValue}</Text>
-            </div>
+            {email && <div style={{ marginBottom: 8 }}>
+              <Text type="secondary">{content.contact.emailLabel}</Text> <Link href={`mailto:${email}`}>{email}</Link>
+            </div>}
             <div style={{ marginBottom: 8 }}>
               <Text type="secondary">{content.contact.hoursLabel}</Text> <Text>{content.contact.hoursValue}</Text>
             </div>
