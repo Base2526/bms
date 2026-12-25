@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { authorizeAdminRoute } from "@/lib/bms/adminRouteAuth";
 import {
+  BoardGameReservationConflictError,
   addBoardGameParticipant,
   adjustBoardGameSessionTiming,
   cancelBoardGameSession,
@@ -139,6 +140,9 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: 
     }
     return NextResponse.json({ error: "Unknown action" }, { status: 400 });
   } catch (error) {
+    if (error instanceof BoardGameReservationConflictError) {
+      return NextResponse.json({ status: "RESERVATION_CONFLICT", error: error.message, reservedFor: error.reservedFor }, { status: 409 });
+    }
     return NextResponse.json(
       { error: error instanceof Error ? error.message : "อัปเดต session ไม่สำเร็จ" },
       { status: 400 }

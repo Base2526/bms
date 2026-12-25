@@ -134,7 +134,9 @@ const key = (prefix: string) => `${prefix}-${crypto.randomUUID()}`;
 async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, { cache: "no-store", ...init });
   const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(body?.error ?? `HTTP ${response.status}`);
+  if (!response.ok) {
+    throw Object.assign(new Error(body?.error ?? `HTTP ${response.status}`), { status: body?.status, reservedFor: body?.reservedFor });
+  }
   return body as T;
 }
 
@@ -169,6 +171,7 @@ export default function BoardGamePage() {
   const [openTable, setOpenTable] = useState<FloorTable | null>(null);
   const [detail, setDetail] = useState<SessionDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [seatingBusy, setSeatingBusy] = useState(false);
   const [relocateTargetId, setRelocateTargetId] = useState("");
   const [rateModal, setRateModal] = useState<Rate | "new" | null>(null);
   const [areaModal, setAreaModal] = useState(false);
@@ -479,17 +482,51 @@ export default function BoardGamePage() {
     setOpenTable(table);
   }
 
+  /**
+   * Seats people, asking first when the table is booked. The confirmed request is a different request,
+   * so `send` must build a new idempotency key each time. False = nobody was seated.
+   */
+  async function seatWithBookingCheck(send: (confirmed: { allowReservationConflict?: true }) => Promise<unknown>): Promise<boolean> {
+    if (seatingBusy) return false;
+    setSeatingBusy(true);
+    try {
+      try {
+        await send({});
+      } catch (error: any) {
+        if (error?.status !== "RESERVATION_CONFLICT") throw error;
+        const bookedAt = error.reservedFor ? new Date(error.reservedFor)
+          .toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" }) : "-";
+        const confirmed = await new Promise<boolean>((resolve) => Modal.confirm({
+          title: t("admin_board_game.booked_title"),
+          content: t("admin_board_game.booked_body", { time: bookedAt }),
+          okText: t("admin_board_game.booked_confirm"), cancelText: t("common.cancel"),
+          onOk: () => resolve(true), onCancel: () => resolve(false),
+        }));
+        if (!confirmed) return false;
+        await send({ allowReservationConflict: true });
+      }
+      return true;
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : t("admin_board_game.seating_failed"));
+      return false;
+    } finally {
+      setSeatingBusy(false);
+    }
+  }
+
   async function submitOpen() {
     if (!openTable || !locationId) return;
-    const values = await openForm.validateFields();
-    await api("/api/bms/board-game/sessions", {
+    const values = await openForm.validateFields().catch(() => null);
+    if (!values) return;
+    const seated = await seatWithBookingCheck((confirmed) => api("/api/bms/board-game/sessions", {
       method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({
         ...values,
         expectedDurationMinutes: values.billingMode === "FIXED_DURATION" ? values.expectedDurationMinutes : null,
-        locationId, tableId: openTable.id, idempotencyKey: key("open"),
+        locationId, tableId: openTable.id, idempotencyKey: key("open"), ...confirmed,
       }),
-    });
+    }));
+    if (!seated) return;
     message.success(t("admin_board_game.open_success"));
     setOpenTable(null);
     await refreshLocation();
@@ -530,9 +567,10 @@ export default function BoardGamePage() {
     const target = floor.tables.find((table) => table.id === relocateTargetId);
     if (!target) return;
     const merging = Boolean(target.openSession);
-    await sessionAction(merging ? "merge_seating" : "move_seating", {
-      targetTableId: target.id,
-    });
+    const moved = await seatWithBookingCheck((confirmed) => sessionAction(merging ? "merge_seating" : "move_seating", {
+      targetTableId: target.id, ...confirmed,
+    }));
+    if (!moved) return;
     setRelocateTargetId("");
     message.success(t(merging
       ? "admin_board_game.merge_seating_success"
@@ -1248,7 +1286,7 @@ export default function BoardGamePage() {
         ]} />
       )}
 
-      <Modal open={Boolean(openTable)} title={t("admin_board_game.open_table", { table: openTable?.name ?? "" })} onCancel={() => setOpenTable(null)} onOk={() => void submitOpen()} okText={t("admin_board_game.open_now")} width={720}>
+      <Modal open={Boolean(openTable)} title={t("admin_board_game.open_table", { table: openTable?.name ?? "" })} onCancel={() => setOpenTable(null)} onOk={() => void submitOpen()} confirmLoading={seatingBusy} okText={t("admin_board_game.open_now")} width={720}>
         <Form form={openForm} layout="vertical">
           <div className={styles.formGrid}>
             <Form.Item name="billingMode" label={t("admin_board_game.billing_mode")} rules={[{ required: true }]}><Select options={[{ value: "OPEN_ENDED", label: t("admin_board_game.open_ended") }, { value: "FIXED_DURATION", label: t("admin_board_game.fixed_duration") }]} /></Form.Item>
@@ -1306,7 +1344,7 @@ export default function BoardGamePage() {
                       : "admin_board_game.target_move")}`,
                   }))}
                   onChange={setRelocateTargetId} />
-                <Button icon={<SwapOutlined />} disabled={!relocateTargetId}
+                <Button icon={<SwapOutlined />} disabled={!relocateTargetId} loading={seatingBusy}
                   onClick={() => void relocateSeating()}>
                   {t("admin_board_game.relocate_confirm")}
                 </Button>
