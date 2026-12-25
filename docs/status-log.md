@@ -1764,3 +1764,8 @@ deployment the same day (`4f2af9087`). After a good switch it also removes older
 **Smaller images (2026-12-25; branch `perf/smaller-images`, no migration, not deployed).** The upload of a deployment went from 564 MB to
 203 MB: build tools, development packages and local test output no longer enter the images. Cloud and Retail Local share these
 Dockerfiles; `tsx` stays in the web image for provisioning. Details: [cloud-deploy.md](architecture/cloud-deploy.md).
+
+**Deployment history (2026-12-25; branch `feat/cloud-deploy-full-history`, no migration, not used in production yet).** Each result now also
+names the person, the SSH key fingerprint, the backup file, new migrations, the switch time and a rollback reason. `-History`/`--history`
+shows every line and keeps a copy on the deploying machine. A typed `yes` with stray keys in front of it is asked again instead of
+ending the round. Details: [cloud-deploy.md](architecture/cloud-deploy.md#ประวัติ-deploy).
