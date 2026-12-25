@@ -13,7 +13,8 @@ import { mergeCustomers } from "../apps/web/lib/bms/customers.ts";
 import { signCustomerToken } from "../apps/web/lib/bms/customerSecurityToken.ts";
 import { RETENTION_MARKETING_CONSENT_POLICY } from "../apps/web/lib/bms/retentionConsentPolicy.ts";
 import {
-  approveRetentionCampaign, cancelRetentionCampaignDraft, createRetentionCampaignDraft, dispatchRetentionCampaignRecipient, listRetentionCampaignRecipients,
+  approveRetentionCampaign, cancelRetentionCampaignDraft, createRetentionCampaignDraft, dispatchRetentionCampaignBatch,
+  dispatchRetentionCampaignRecipient, listRetentionCampaignRecipients, pauseRetentionCampaign,
   optOutRetentionByToken, previewRetentionCampaignAudience, retentionCampaignAttribution,
 } from "../apps/web/lib/bms/retentionCampaigns.ts";
 import { fakeCustomerMergeReview } from "./testing/customerMerge.mts";
@@ -32,7 +33,7 @@ async function withShop(run: (shop: Awaited<ReturnType<typeof makeShop>>) => Pro
       await client.query("BEGIN");
       for (const table of ["bms_retention_campaign_events", "bms_retention_campaign_recipients", "bms_retention_campaigns",
         "bms_retention_marketing_consents", "bms_retention_cases", "bms_orders", "bms_messages", "bms_conversations",
-        "bms_customer_identities", "bms_tenant_channels", "bms_customer_ai_summary", "bms_customers", "bms_locations", "bms_audit_log", "users"])
+        "bms_customer_identities", "bms_coupons", "bms_tenant_channels", "bms_customer_ai_summary", "bms_customers", "bms_locations", "bms_audit_log", "users"])
         await client.query(`DELETE FROM ${table} WHERE tenant_id=$1`, [shop.tenant]);
       await client.query("DELETE FROM bms_tenants WHERE id=$1", [shop.tenant]);
       await client.query("COMMIT");
@@ -194,4 +195,112 @@ test("a cancelled place does not stop the live one from following a merged custo
   await shop.merge(kept, source);
   assert.deepEqual((await listRetentionCampaignRecipients(shop.tenant, live)).map((row: any) => row.customer_id), [kept]);
   assert.deepEqual((await listRetentionCampaignRecipients(shop.tenant, cancelled)).map((row: any) => row.customer_id), [kept, kept]);
+}));
+
+type Shop = Awaited<ReturnType<typeof makeShop>>;
+const lineStatus = (shop: Shop, status: string, active = true) =>
+  query("UPDATE bms_tenant_channels SET status=$2,active=$3 WHERE tenant_id=$1 AND channel='line'", [shop.tenant, status, active]);
+const places = async (shop: Shop, campaignId: string) => (await query(`SELECT status,suppression_reason AS reason
+  FROM bms_retention_campaign_recipients WHERE tenant_id=$1 AND campaign_id=$2 ORDER BY id`, [shop.tenant, campaignId])).rows;
+const approve = (shop: Shop, campaignId: string) =>
+  approveRetentionCampaign({ tenantId: shop.tenant, actorId: shop.actor, campaignId, expectedVersion: 1, confirmed: true });
+function allowSending(shop: Shop) {
+  process.env.BMS_RETENTION_SEND_ENABLED = "true";
+  process.env.BMS_RETENTION_SEND_PILOT_TENANTS = shop.tenant;
+  process.env.NEXT_PUBLIC_BASE_URL = "https://fake.example.invalid";
+}
+async function dispatchOne(shop: Shop, campaignId: string) {
+  const [row] = await listRetentionCampaignRecipients(shop.tenant, campaignId);
+  return dispatchRetentionCampaignRecipient({ tenantId: shop.tenant, actorId: shop.actor, recipientId: row.id, confirmed: true },
+    (async (_tenant: string, _channel: string, ref: string) => { shop.sentTo.push(ref); return { delivered: true, providerMessageIds: ["fake"] }; }) as any);
+}
+
+test("a channel that is quiet or failed once still sends; only one that cannot send stops the campaign", () => withShop(async (shop) => {
+  await shop.customer("steady");
+  for (const status of ["no_events", "webhook_failed", "rate_limited", "send_failed"]) {
+    await lineStatus(shop, status);
+    assert.equal((await previewRetentionCampaignAudience(shop.tenant, 10)).eligibleCount, 1, status);
+  }
+  for (const [status, active] of [["token_expired", true], ["connected", false]] as const) {
+    await lineStatus(shop, status, active);
+    assert.deepEqual((await previewRetentionCampaignAudience(shop.tenant, 10)).decisions.map((row: any) => row.reason), ["CHANNEL_UNAVAILABLE"]);
+  }
+}));
+
+test("approving while the shop's LINE cannot send keeps the draft and every place in it", () => withShop(async (shop) => {
+  await shop.customer("one"); const leaving = await shop.customer("two");
+  const campaign = await shop.draft();
+  await query("UPDATE bms_customers SET followup_opt_out=TRUE WHERE tenant_id=$1 AND id=$2", [shop.tenant, leaving]);
+  await lineStatus(shop, "token_expired");
+  assert.equal((await approve(shop, campaign)).status, "CHANNEL_UNAVAILABLE");
+  assert.deepEqual((await places(shop, campaign)).map((row) => row.status), ["ELIGIBLE", "ELIGIBLE"]);
+  await lineStatus(shop, "connected");
+  assert.deepEqual(await approve(shop, campaign), { status: "APPROVED", queued: 1 });
+  assert.deepEqual((await places(shop, campaign)).map((row) => row.reason).sort(), ["OPTED_OUT", null].sort(), "the customer's own reason still removes them");
+}));
+
+test("a shop problem before the send leaves the customer waiting, and one message goes out once it is fixed", () => withShop(async (shop) => {
+  await shop.customer("patient");
+  const coupon = (await query(`INSERT INTO bms_coupons(tenant_id,code,type,value,active) VALUES ($1,'FAKE-FAIR','PERCENT',5,TRUE) RETURNING id`, [shop.tenant])).rows[0].id as string;
+  const campaign = await shop.draft({ linkedCouponId: coupon });
+  allowSending(shop);
+  assert.equal((await approve(shop, campaign)).status, "APPROVED");
+  const waits = async (reason: string) => {
+    assert.equal((await dispatchOne(shop, campaign)).status, reason);
+    assert.deepEqual(await places(shop, campaign), [{ status: "QUEUED", reason: null }], reason);
+    const batch = await dispatchRetentionCampaignBatch({ tenantId: shop.tenant, actorId: shop.actor, campaignId: campaign, confirmed: true, limit: 10 });
+    assert.equal(batch.status, reason, "a batch says why nothing was sent");
+  };
+  await lineStatus(shop, "token_expired");
+  await waits("CHANNEL_UNAVAILABLE");
+  await lineStatus(shop, "connected");
+  await query("UPDATE bms_coupons SET starts_at=now()+interval '1 day' WHERE id=$1", [coupon]);
+  await waits("PLANNING_REFERENCE_UNAVAILABLE");
+  await query("UPDATE bms_coupons SET starts_at=NULL WHERE id=$1", [coupon]);
+  // The opt-out link needs a public HTTPS address: found only after the send was claimed.
+  process.env.NEXT_PUBLIC_BASE_URL = "http://fake.example.invalid";
+  await waits("PUBLIC_URL_UNAVAILABLE");
+  assert.deepEqual(shop.sentTo, []);
+  process.env.NEXT_PUBLIC_BASE_URL = "https://fake.example.invalid";
+  assert.equal((await dispatchOne(shop, campaign)).status, "SENT_TO_PROVIDER");
+  assert.equal((await dispatchOne(shop, campaign)).status, "NOT_QUEUED");
+  assert.equal(shop.sentTo.length, 1);
+}));
+
+test("a shop problem that appears after the claim gives the claim back without calling the provider", () => withShop(async (shop) => {
+  const customer = await shop.customer("claimed");
+  const campaign = await shop.draft();
+  allowSending(shop);
+  await approve(shop, campaign);
+  const key = JSON.stringify([shop.tenant, customer]);
+  // The final check waits on this lock, so each change lands between the claim and that check.
+  const during = async (change: () => Promise<unknown>) => {
+    const gate = await getClient();
+    try {
+      await gate.query("SELECT pg_advisory_lock(hashtextextended($1, 932))", [key]);
+      const sending = dispatchOne(shop, campaign); sending.catch(() => undefined);
+      for (let i = 0; (await places(shop, campaign))[0].status !== "SENDING"; i++) {
+        assert.ok(i < 200, "the send was never claimed");
+        await new Promise((done) => setTimeout(done, 25));
+      }
+      await change();
+      await gate.query("SELECT pg_advisory_unlock(hashtextextended($1, 932))", [key]);
+      return await sending;
+    } finally { gate.release(); }
+  };
+  const window = (start: string, end: string) => query(`UPDATE bms_retention_campaigns SET scheduled_start_at=${start},scheduled_end_at=${end}
+    WHERE tenant_id=$1 AND id=$2`, [shop.tenant, campaign]);
+  assert.equal((await during(() => lineStatus(shop, "token_expired"))).status, "CHANNEL_UNAVAILABLE");
+  assert.deepEqual(await places(shop, campaign), [{ status: "QUEUED", reason: null }]);
+  await lineStatus(shop, "connected");
+  assert.equal((await during(() => window("now()+interval '1 hour'", "now()+interval '2 hours'"))).status, "OUTSIDE_SCHEDULE");
+  await window("NULL", "NULL");
+  assert.equal((await during(() => pauseRetentionCampaign({ tenantId: shop.tenant, actorId: shop.actor, campaignId: campaign, confirmed: true }))).status, "CAMPAIGN_PAUSED");
+  const row = (await query("SELECT status,suppression_reason,attempted_at FROM bms_retention_campaign_recipients WHERE tenant_id=$1", [shop.tenant])).rows[0];
+  assert.deepEqual(row, { status: "QUEUED", suppression_reason: null, attempted_at: null });
+  await query("UPDATE bms_retention_campaigns SET status='APPROVED' WHERE tenant_id=$1 AND id=$2", [shop.tenant, campaign]);
+  const optedOut = await during(() => query("UPDATE bms_customers SET followup_opt_out=TRUE WHERE tenant_id=$1 AND id=$2", [shop.tenant, customer]));
+  assert.equal(optedOut.status, "SUPPRESSED");
+  assert.deepEqual(await places(shop, campaign), [{ status: "SUPPRESSED", reason: "OPTED_OUT" }]);
+  assert.deepEqual(shop.sentTo, []);
 }));
