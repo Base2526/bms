@@ -41,7 +41,7 @@ const LABELS: Record<string, { th: string; en: string }> = {
   INVALID_SEGMENTS: { th: "กลุ่ม RFM ไม่ถูกต้อง", en: "Invalid RFM segments" },
   INVALID_MEMBERSHIP_TIERS: { th: "ชั้นสมาชิกไม่ถูกต้อง", en: "Invalid membership tiers" },
   INVALID_STATE: { th: "สถานะปัจจุบันทำรายการนี้ไม่ได้", en: "Not allowed in the current state" },
-  IDEMPOTENCY_CONFLICT: { th: "คำขอนี้ถูกใช้กับข้อมูลอื่นแล้ว โหลดหน้าใหม่", en: "Request already used with different details; reload" },
+  IDEMPOTENCY_CONFLICT: { th: "ฉบับก่อนหน้านี้บันทึกไปแล้ว ดูในรายการแคมเปญก่อนกดบันทึกอีกครั้ง", en: "An earlier version was already saved; check the campaign list before saving again" },
   PERIOD_CONFLICT: { th: "แคมเปญนี้เป็นของเดือนอื่น", en: "Campaign belongs to another month" },
   STALE: { th: "ข้อมูลเปลี่ยนไปแล้ว โหลดใหม่แล้วตรวจอีกครั้ง", en: "Data changed; reload and review again" },
   NOT_FOUND: { th: "ไม่พบรายการ", en: "Not found" },

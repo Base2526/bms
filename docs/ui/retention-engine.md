@@ -33,6 +33,11 @@ Attribution is limited to 30 days and stale open cases become `EXPIRED`.
 - **Who is counted.** The recipient limit counts only people the shop may contact now; people without
   consent no longer use up the month's audience. The message goes only to the LINE account whose own
   chat holds the consent, never to another account linked to the same customer.
+- **Shop problems wait, customer reasons end it.** A LINE channel that cannot send (off, no token or an expired token), a
+  coupon or promotion that is not usable, a time outside the schedule, a paused campaign or a missing HTTPS address stops the
+  approval or the send and says why; everyone keeps their place. Only the customer's own reasons (opt-out, no consent, no LINE
+  account, tier or case changed) suppress them for the month. A quiet channel, one bad webhook signature or one failed send does
+  not stop a campaign. A claimed recipient goes back to the queue only when the provider was never called.
 - **Opt-out after a merge.** An opt-out link sent before staff merged two customers applies to the
   customer record that was kept. Consent and campaign rows move with the merge.
 - **Cancelling a draft (`10.184`).** A draft that nobody approved can be cancelled after a confirmation (`retention.manage`). Its

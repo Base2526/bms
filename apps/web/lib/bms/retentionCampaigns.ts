@@ -52,6 +52,13 @@ async function eligibilityForCustomersInTx(client: PoolClient, tenantId: string,
   return new Map(found.rows.map(row => [row.customer_id, eligibilityOf(row)]));
 }
 
+/**
+ * Reasons that belong to the shop, not to one customer. They clear once staff fix something or the time
+ * comes, so they stop the send and never cost a customer their one place in the month.
+ */
+const SHOP_REASONS = new Set(["CHANNEL_UNAVAILABLE", "PLANNING_REFERENCE_UNAVAILABLE", "OUTSIDE_SCHEDULE",
+  "PUBLIC_URL_UNAVAILABLE", "CAMPAIGN_PAUSED", "LINE_NOT_PLANNED"]);
+
 function eligibilityOf(row: any): Eligibility {
   if (row.deleted_at) return { ok: false, reason: "CUSTOMER_UNAVAILABLE" };
   if (row.followup_opt_out) return { ok: false, reason: "OPTED_OUT" };
@@ -59,7 +66,8 @@ function eligibilityOf(row: any): Eligibility {
       !/^v2:[0-9a-f-]{36}:[1-9]\d*$/i.test(String(row.evidence_ref ?? "")))
     return { ok: false, reason: "NO_VERIFIED_MARKETING_CONSENT" };
   if (!row.external_ref || String(row.external_ref).startsWith("FAKE-")) return { ok: false, reason: "NO_VERIFIED_LINE_IDENTITY" };
-  if (!row.channel_active || row.channel_status !== "connected" || !row.access_token) return { ok: false, reason: "CHANNEL_UNAVAILABLE" };
+  // Quiet days, one bad webhook signature or one failed send leave a channel that can still send.
+  if (!row.channel_active || row.channel_status === "token_expired" || !row.access_token) return { ok: false, reason: "CHANNEL_UNAVAILABLE" };
   return { ok: true, customerRef: String(row.external_ref) };
 }
 
@@ -362,6 +370,9 @@ export async function approveRetentionCampaign(input: { tenantId: string; actorI
         ["NEW", "ACCEPTED"].includes(recipient.case_status)
         ? await eligibilityInTx(client, input.tenantId, recipient.customer_id)
         : { ok: false as const, reason: "CASE_CHANGED" };
+      if (!decision.ok && SHOP_REASONS.has(decision.reason)) {
+        await client.query("ROLLBACK"); return { status: decision.reason };
+      }
       const tierMatches = decision.ok && await memberMatchesTargetTier(client, input.tenantId, recipient.customer_id,
         row.target_membership_tier_ids?.length ? row.target_membership_tier_ids : null);
       await client.query(`UPDATE bms_retention_campaign_recipients SET status=$3,suppression_reason=$4,updated_at=now()
@@ -509,6 +520,7 @@ export async function dispatchRetentionCampaignRecipient(input: {
       recipient.linked_promotion_ids ?? [], true);
     if (!eligibility.ok || !tierMatches || !referencesReady) {
       const reason = !eligibility.ok ? eligibility.reason : !tierMatches ? "MEMBERSHIP_TIER_CHANGED" : "PLANNING_REFERENCE_UNAVAILABLE";
+      if (SHOP_REASONS.has(reason)) { await client.query("ROLLBACK"); return { status: reason }; }
       await client.query(`UPDATE bms_retention_campaign_recipients SET status='SUPPRESSED',suppression_reason=$3,updated_at=now()
         WHERE tenant_id=$1 AND id=$2`, [input.tenantId, recipient.id, reason]);
       await client.query(`INSERT INTO bms_audit_log(tenant_id,actor,action,target,meta)
@@ -546,14 +558,15 @@ export async function dispatchRetentionCampaignRecipient(input: {
     const referencesReady = currentRow ? await campaignReferencesActive(lock, input.tenantId, currentRow.linked_coupon_id ?? null,
       currentRow.linked_promotion_ids ?? [], true) : false;
     await lock.query("COMMIT");
+    // The customer's own reasons first: they end this send for good, a shop problem only postpones it.
     if (!eligibility.ok) suppression = eligibility.reason;
-    else if (!currentRow?.planned_channels?.includes("LINE")) suppression = "LINE_NOT_PLANNED";
+    else if (!currentRow || currentRow.other_case_blocks || currentRow.cohort !== "TREATMENT" || !["NEW", "ACCEPTED"].includes(currentRow.case_status)) suppression = "CASE_CHANGED";
     else if (!tierMatches) suppression = "MEMBERSHIP_TIER_CHANGED";
+    else if (!currentRow.planned_channels?.includes("LINE")) suppression = "LINE_NOT_PLANNED";
     else if (!referencesReady) suppression = "PLANNING_REFERENCE_UNAVAILABLE";
-    else if (currentRow?.status !== "APPROVED") suppression = "CAMPAIGN_PAUSED";
-    else if ((currentRow?.scheduled_start_at && new Date(currentRow.scheduled_start_at).getTime() > Date.now())
-        || (currentRow?.scheduled_end_at && new Date(currentRow.scheduled_end_at).getTime() <= Date.now())) suppression = "OUTSIDE_SCHEDULE";
-    else if (currentRow?.other_case_blocks || currentRow?.cohort !== "TREATMENT" || !["NEW", "ACCEPTED"].includes(currentRow?.case_status)) suppression = "CASE_CHANGED";
+    else if (currentRow.status !== "APPROVED") suppression = "CAMPAIGN_PAUSED";
+    else if ((currentRow.scheduled_start_at && new Date(currentRow.scheduled_start_at).getTime() > Date.now())
+        || (currentRow.scheduled_end_at && new Date(currentRow.scheduled_end_at).getTime() <= Date.now())) suppression = "OUTSIDE_SCHEDULE";
     else {
       const base = String(process.env.NEXT_PUBLIC_BASE_URL ?? "").replace(/\/$/, "");
       if (!/^https:\/\//.test(base)) suppression = "PUBLIC_URL_UNAVAILABLE";
@@ -572,6 +585,7 @@ export async function dispatchRetentionCampaignRecipient(input: {
     try { await lock.query(`SELECT pg_advisory_unlock(hashtextextended($1, 932))`, [JSON.stringify([input.tenantId, recipient.customer_id])]); } catch {}
     lock.release();
   }
+  if (suppression && SHOP_REASONS.has(suppression)) return releaseUnsentClaim(input, recipient, suppression);
   const finalStatus = suppression ? "SUPPRESSED" : outcome?.uncertain ? "UNCERTAIN"
     : outcome?.delivered ? "SENT_TO_PROVIDER" : "FAILED";
   const finalize = await getClient();
@@ -623,6 +637,27 @@ export async function dispatchRetentionCampaignRecipient(input: {
   finally { finalize.release(); }
 }
 
+/** The provider was never called, so the customer goes back to the queue for the next confirmed send. */
+async function releaseUnsentClaim(input: { tenantId: string; actorId: string }, recipient: { id: string; campaign_id: string }, reason: string) {
+  const client = await getClient();
+  try {
+    await beginTenantTx(client, input.tenantId, { editorId: input.actorId });
+    // Only this attempt's own claim: one the watchdog already marked uncertain stays for staff to review.
+    const released = await client.query(`UPDATE bms_retention_campaign_recipients
+      SET status='QUEUED',attempted_at=NULL,updated_at=now()
+      WHERE tenant_id=$1 AND id=$2 AND status='SENDING'`, [input.tenantId, recipient.id]);
+    if (released.rowCount) {
+      await client.query(`INSERT INTO bms_retention_campaign_events(tenant_id,campaign_id,recipient_id,event_type,actor,detail)
+        VALUES($1,$2,$3,'SEND_POSTPONED',$4,$5::jsonb)`, [input.tenantId, recipient.campaign_id, recipient.id, input.actorId, JSON.stringify({ reason })]);
+      await client.query(`INSERT INTO bms_audit_log(tenant_id,actor,action,target,meta)
+        VALUES($1,$2,'retention.campaign_send_postponed',$3,$4::jsonb)`, [input.tenantId, input.actorId, recipient.id, JSON.stringify({ reason })]);
+    }
+    await client.query("COMMIT");
+    return { status: released.rowCount ? reason : "UNCERTAIN", providerAccepted: false, delivered: false };
+  } catch (error) { try { await client.query("ROLLBACK"); } catch {} throw error; }
+  finally { client.release(); }
+}
+
 /** Staff-confirmed batch. Each recipient still makes an independent durable send claim. */
 export async function dispatchRetentionCampaignBatch(input: {
   tenantId: string; actorId: string; campaignId: string; confirmed: boolean; limit: number;
@@ -647,9 +682,13 @@ export async function dispatchRetentionCampaignBatch(input: {
   } catch (error) { try { await client.query("ROLLBACK"); } catch {} throw error; }
   finally { client.release(); }
   const results = [];
-  for (const id of ids) results.push({ recipientId: id,
-    ...(await dispatchRetentionCampaignRecipient({ tenantId: input.tenantId, actorId: input.actorId,
-      recipientId: id, confirmed: true }, transport)) });
+  for (const id of ids) {
+    const result = await dispatchRetentionCampaignRecipient({ tenantId: input.tenantId, actorId: input.actorId,
+      recipientId: id, confirmed: true }, transport);
+    results.push({ recipientId: id, ...result });
+    // The same problem would stop everyone after this one, so say what it is instead of "processed".
+    if (SHOP_REASONS.has(result.status)) return { status: result.status, results };
+  }
   return { status: "PROCESSED", results };
 }
 
