@@ -33,6 +33,9 @@ container() { compose ps -q "$1" </dev/null; }
 # printenv reads the process environment, so a value here is what the running code sees.
 commit_of() { local id; id=$(container "$1"); [ -n "$id" ] && docker exec "$id" printenv BMS_SOURCE_COMMIT </dev/null 2>/dev/null || echo unknown; }
 revision_of() { docker image inspect "$1" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' 2>/dev/null || true; }
+# The browser bundle carries the NEXT_PUBLIC_* values of its build. The image names them by digest.
+public_of() { docker image inspect "$1" --format '{{index .Config.Labels "bms.public-config"}}' 2>/dev/null || true; }
+public_args() { compose config web </dev/null | grep -E '^ {8}NEXT_PUBLIC_[A-Z0-9_]+:' | LC_ALL=C sort; }
 arch_of() { docker image inspect "$1" --format '{{.Architecture}}'; }
 free_mb() { df -Pm "$1" | awk 'NR==2 {print $4}'; }
 history_lines() { sed 's/^/HISTORY /' "$STATE/history.log" 2>/dev/null || true; }
@@ -44,6 +47,7 @@ status() {
   echo "RUNNING_WS=$(commit_of ws)"
   [ "$(revision_of "myapp-web:$SHORT")" = "$COMMIT" ] && [ "$(revision_of "myapp-ws:$SHORT")" = "$COMMIT" ] \
     && echo "HAS_IMAGES=yes" || echo "HAS_IMAGES=no"
+  echo "IMAGE_PUBLIC=$(public_of "myapp-web:$SHORT")"
   echo "BACKUP_FREE_MB=$(free_mb "$HOME")"
   echo "DOCKER_FREE_MB=$(free_mb "$(docker info --format '{{.DockerRootDir}}')")"
   building && echo "BUILDING=yes" || echo "BUILDING=no"
@@ -56,7 +60,7 @@ status() {
   grep -aE "  (สำเร็จ|ย้อนกลับ)  $SHORT  แทน |  ล้มเหลว  $SHORT  ย้อนกลับ|  ย้อนกลับ  [^ ]+  แทน $SHORT  " "$STATE/history.log" 2>/dev/null \
     | tail -n 1 | sed 's/^/SEEN /' || true
   # Baked into the browser bundle at build time, so both .env.prod files must agree. Digests only.
-  compose config web </dev/null | grep -E '^ {8}NEXT_PUBLIC_[A-Z0-9_]+:' | sort | while IFS= read -r line; do
+  public_args | while IFS= read -r line; do
     name=${line%%:*}; echo "ARG ${name// /} $(printf '%s' "$line" | sha256sum | cut -c1-16)"
   done
   # deploy.sh puts the readiness SQL of the new commit in front of this file. It only creates a TEMP table.
@@ -144,6 +148,8 @@ prepare_now() {
     # An image for another processor would load and then fail to start.
     [ "$(arch_of "myapp-$service:$SHORT")" = "$(arch_of "myapp-$service:rollback-$STAMP")" ] || die "image $service สร้างมาสำหรับชิปคนละแบบกับเซิร์ฟเวอร์"
   done
+  [ "$(public_of "myapp-web:$SHORT")" = "$(public_args | sha256sum | cut -c1-16)" ] \
+    || die "ค่า NEXT_PUBLIC_* ใน image ไม่ตรงกับ .env.prod ของเซิร์ฟเวอร์ ตรวจด้วยคำสั่งตรวจแล้วเรียกใหม่"
   STEP=สำรองฐาน
   backup
   printf '%s\n' "$COMMIT rollback-$STAMP" >"$STATE/prepared"

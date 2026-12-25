@@ -138,6 +138,7 @@ export async function listDeliveryFinance(tenantId: string, limit = 100, allowed
       settlements: settlements.rows.map(branchShare), lines: lines.rows, adjustments: adjustments.rows, disputes: disputes.rows,
       integrations: integrations.rows, availableLocations: availableLocations.rows, orders: orders.rows,
       evidence: evidence.rows,
+      canImportStatement: allowedLocationIds === null,
     };
   } catch (error) {
     try { await client.query("ROLLBACK"); } catch {}
@@ -150,6 +151,9 @@ export async function importManualDeliverySettlement(input: {
   statementReference: unknown; periodStart: unknown; periodEnd: unknown; currency?: unknown;
   discountAmount?: unknown; commissionAmount?: unknown; lines: unknown;
 }) {
+  // One statement covers every branch, like the connection it came through. A partial import would use up
+  // its reference and report every other branch's order as missing.
+  if (input.allowedLocationIds !== null) throw new Error("DELIVERY_FINANCE_BRANCH_FORBIDDEN");
   if (!UUID_RE.test(input.integrationId)) throw new Error("DELIVERY_INTEGRATION_ID_INVALID");
   const provider = String(input.provider ?? "").toUpperCase();
   if (!PROVIDERS.has(provider)) throw new Error("DELIVERY_PROVIDER_INVALID");
@@ -212,7 +216,6 @@ export async function importManualDeliverySettlement(input: {
         [input.tenantId, input.integrationId, line.providerOrderId],
       );
       const matched = order.rows[0];
-      requireOrderBranch(matched?.location_id, input.allowedLocationIds);
       const expectedLine = matched ? Number(matched.expected_settlement_amount) : 0;
       const expectedAfterStatement = Math.round((expectedLine - line.fee - line.refund + line.adjustment) * 100) / 100;
       let refundMatches = line.refund === 0;

@@ -591,6 +591,9 @@ test("the shift report keeps the void out of sales and out of returns", async ()
   assert.equal(report!.pettyCashExpenseCount, 1);
   assert.equal(report!.pettyCashExpenseTotal, 80);
   assert.equal(report!.openExpenseCount, 0);
+  const overview = (await listPosShiftOverview(tenantId, { limit: 100 })).rows.find((row) => row.id === shiftId);
+  assert.equal(overview!.cashRefunds, 0, "the back office does not count the void as cash paid out");
+  assert.equal(overview!.expectedCash, report!.expectedCash, "the back office and the register expect the same cash");
   assert.equal(await getPosShiftReport(tenantId, shiftId, crypto.randomUUID()), null,
     "เครื่องอื่นที่รู้ shift UUID ต้องอ่านรายงานนี้ไม่ได้");
 });

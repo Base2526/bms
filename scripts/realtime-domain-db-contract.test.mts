@@ -29,6 +29,10 @@ const parkedSaleDeleteMigration = readFileSync(
   new URL("../db/migrations/9.86__bms_realtime_parked_sale_delete.sql", import.meta.url),
   "utf8",
 );
+const paymentBranchMigration = readFileSync(
+  new URL("../db/migrations/10.186__bms_realtime_payment_branch.sql", import.meta.url),
+  "utf8",
+);
 
 const REMAINING_REALTIME_TABLES = [
   "bms_ar_accounts", "bms_ar_invoices", "bms_ar_ledger", "bms_ar_receipts",
@@ -51,6 +55,8 @@ test("order commit emits scoped events while rollback emits none", async (t) => 
   await query(posDeviceHeartbeatFilterMigration);
   await query(remainingBusinessEventsMigration);
   await query(parkedSaleDeleteMigration);
+  await query(paymentBranchMigration);
+  await query(paymentBranchMigration);
 
   const posTriggerOwners = await query<{
     proname: string;
@@ -120,6 +126,8 @@ test("order commit emits scoped events while rollback emits none", async (t) => 
     await query("DELETE FROM bms_realtime_outbox WHERE tenant_id = $1", [tenantId]);
     await query("DELETE FROM bms_pos_no_sales WHERE tenant_id = $1", [tenantId]);
     await query("DELETE FROM bms_pos_petty_cash_wallets WHERE tenant_id = $1", [tenantId]);
+    for (const table of ["bms_payments", "bms_board_game_waitlist", "bms_board_game_member_passes", "bms_board_game_pass_plans", "bms_customers"])
+      await query(`DELETE FROM ${table} WHERE tenant_id = $1`, [tenantId]);
     await query("DELETE FROM bms_orders WHERE tenant_id = $1", [tenantId]);
     await query("DELETE FROM bms_pos_shifts WHERE tenant_id = $1", [tenantId]);
     await query("DELETE FROM bms_pos_devices WHERE tenant_id = $1", [tenantId]);
@@ -326,4 +334,40 @@ test("order commit emits scoped events while rollback emits none", async (t) => 
     location_id: locationId,
     safe_payload: { change: "INSERT", status: "INSERT" },
   });
+
+  // Money without an order: a table reservation deposit and a member pass.
+  const id = async (sql: string, args: unknown[]) => (await query<{ id: string }>(sql, args)).rows[0].id;
+  const pay = (column: string, type: string, target: string) => id(
+    `INSERT INTO bms_payments(tenant_id, payable_type, ${column}, method, amount) VALUES($1, $2, $3, 'BANK_TRANSFER', 100) RETURNING id`,
+    [tenantId, type, target]);
+  const reservation = await id(
+    `INSERT INTO bms_board_game_waitlist(tenant_id, location_id, kind, source, service_date, status, party_size, guest_name, guest_phone, guest_email,
+       public_manage_token_hash, public_request_key_hash, public_request_hash, request_expires_at,
+       reserved_for, reserved_duration_minutes, deposit_policy_snapshot, deposit_amount, deposit_status)
+     VALUES($1, $2, 'RESERVATION', 'PUBLIC', current_date, 'REQUESTED', 2, 'FAKE guest', '0800000000', 'fake@example.invalid',
+       repeat('a', 64), repeat('b', 64), repeat('c', 64), now() + interval '1 hour', now() + interval '1 day', 120, 'FIXED', 100, 'PENDING')
+     RETURNING id`, [tenantId, locationId]);
+  const customer = await id("INSERT INTO bms_customers(tenant_id, name) VALUES($1, 'FAKE member') RETURNING id", [tenantId]);
+  const pass = async (branch: string | null) => {
+    const plan = await id(`INSERT INTO bms_board_game_pass_plans(tenant_id, location_id, code, name, kind, price, duration_days)
+      VALUES($1, $2, $3, 'FAKE plan', 'UNLIMITED', 100, 30) RETURNING id`, [tenantId, branch, branch ? "BRANCH" : "ALL"]);
+    return id(`INSERT INTO bms_board_game_member_passes(tenant_id, customer_id, plan_id, plan_code, plan_name, kind, price_paid, expires_at)
+      VALUES($1, $2, $3, 'FAKE', 'FAKE plan', 'UNLIMITED', 100, now() + interval '30 days') RETURNING id`, [tenantId, customer, plan]);
+  };
+  for (const [label, payment, branch] of [
+    ["reservation", () => pay("board_game_reservation_id", "BOARD_GAME_RESERVATION", reservation), locationId],
+    ["branch pass", async () => pay("board_game_member_pass_id", "BOARD_GAME_MEMBER_PASS", await pass(locationId)), locationId],
+    ["pass for every branch", async () => pay("board_game_member_pass_id", "BOARD_GAME_MEMBER_PASS", await pass(null)), null],
+  ] as const) {
+    const dashboards = async () => Number((await query(`SELECT count(*) AS n FROM bms_realtime_outbox
+      WHERE tenant_id = $1 AND event_type = 'dashboard.invalidated' AND safe_payload->>'source' = 'payment'`, [tenantId])).rows[0].n);
+    const before = await dashboards();
+    const paymentId = await payment();
+    await query("UPDATE bms_payments SET status = 'CONFIRMED', confirmed_at = now(), updated_at = now() WHERE id = $1", [paymentId]);
+    const sent = (await query<any>(`SELECT event_type, location_id FROM bms_realtime_outbox
+      WHERE tenant_id = $1 AND entity_type = 'payment' AND entity_id = $2 ORDER BY id`, [tenantId, paymentId])).rows;
+    assert.deepEqual(sent, branch ? [{ event_type: "payment.submitted", location_id: branch }, { event_type: "payment.confirmed", location_id: branch }] : [],
+      `${label}: a branch event always names its branch`);
+    assert.equal(await dashboards(), before + 2, `${label}: the dashboard still refreshes`);
+  }
 });
