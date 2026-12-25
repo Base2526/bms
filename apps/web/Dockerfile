@@ -124,6 +124,10 @@ COPY --from=deps /app/apps/web/node_modules ./node_modules
 
 ARG BMS_SOURCE_COMMIT=unknown
 LABEL org.opencontainers.image.revision=$BMS_SOURCE_COMMIT
+# Digest of the NEXT_PUBLIC_* values compiled into the browser bundle, never the values. The deploy script
+# builds again when they no longer match .env.prod, because the commit alone does not show it.
+ARG BMS_PUBLIC_CONFIG_DIGEST=unknown
+LABEL bms.public-config=$BMS_PUBLIC_CONFIG_DIGEST
 # Readable by the process, so every server log row names the commit it came from.
 ENV BMS_SOURCE_COMMIT=$BMS_SOURCE_COMMIT
 
