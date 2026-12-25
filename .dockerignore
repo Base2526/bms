@@ -1,9 +1,9 @@
 .git
 .gitignore
-.DS_Store
+**/.DS_Store
 .env
 .env.*
-.test-output
+**/.test-output
 .tokensave
 .pnpm-store
 **/node_modules
