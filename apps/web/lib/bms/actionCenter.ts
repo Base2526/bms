@@ -164,7 +164,9 @@ async function collectSignals(tenantId: string): Promise<Signal[]> {
     query<any>(`SELECT COUNT(DISTINCT p.id)::int AS count
       FROM bms_payments p
       JOIN bms_orders o ON o.tenant_id=p.tenant_id AND o.id=p.order_id
-      WHERE p.tenant_id=$1 AND p.status='CONFIRMED' AND o.status='PENDING'`, [tenantId]),
+      WHERE p.tenant_id=$1 AND p.status='CONFIRMED' AND o.status='PENDING'
+        AND NOT EXISTS (SELECT 1 FROM bms_pos_deposits d
+          WHERE d.tenant_id=o.tenant_id AND d.order_id=o.id AND d.status='OPEN')`, [tenantId]),
     query<any>(`WITH paid AS (
         SELECT (total_amount+COALESCE(shipping_fee,0))::numeric AS amount
           FROM bms_orders

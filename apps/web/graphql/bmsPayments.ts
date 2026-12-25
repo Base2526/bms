@@ -10,6 +10,7 @@
 
 import {
   DEPOSIT_OPEN_MESSAGE,
+  OpenDepositRefundError,
   submitPayment,
   confirmPayment,
   rejectPayment,
@@ -120,8 +121,13 @@ export const bmsPaymentsResolvers = {
     async bmsRefundPayment(_p: unknown, args: { id: string }, ctx: any) {
       await requirePermission(ctx, "payment.refund");
       await assertBranchAccess(ctx, { paymentId: args.id });
-      const ok = await refundPayment(getTenantId(ctx), args.id, actorOf(ctx));
-      return ok;
+      try {
+        return await refundPayment(getTenantId(ctx), args.id, actorOf(ctx));
+      } catch (error) {
+        if (error instanceof OpenDepositRefundError)
+          throw new GraphQLError(error.message, { extensions: { code: "CONFLICT", status: "DEPOSIT_OPEN" } });
+        throw error;
+      }
     },
 
     async bmsVerifyPaymentSlip(_p: unknown, args: { id: string }, ctx: any) {

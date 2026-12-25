@@ -556,6 +556,11 @@ export type CancelDepositResult =
   | { status: "FORFEITED"; forfeited: number }
   | { status: "INVALID"; reason: string };
 
+/** What is left of payment `p` after refunds and returns already recorded against it. */
+const UNREFUNDED_AMOUNT = `GREATEST(0, p.amount - p.refunded_amount - COALESCE((
+  SELECT SUM(a.amount) FROM bms_pos_refund_allocations a
+   WHERE a.tenant_id = p.tenant_id AND a.payment_id = p.id), 0))`;
+
 /**
  * ยกเลิกมัดจำ — ของกลับไปขายได้ และร้านตัดสินใจว่าคืนเงินหรือยึด
  *
@@ -608,9 +613,7 @@ export async function closeDeposit(input: {
     const cashOutKey = `deposit-refund:${dep.id}`;
     // Cash the back office or a return already paid back is not returned a second time.
     const cash = (await client.query<{ total: string; recorded: string }>(
-      `SELECT COALESCE((SELECT SUM(p.amount - GREATEST(p.refunded_amount, COALESCE((
-                                 SELECT SUM(a.amount) FROM bms_pos_refund_allocations a
-                                  WHERE a.tenant_id = p.tenant_id AND a.payment_id = p.id), 0)))
+      `SELECT COALESCE((SELECT SUM(${UNREFUNDED_AMOUNT})
                           FROM bms_payments p
                          WHERE p.tenant_id = $1 AND p.order_id = $2 AND p.method = 'CASH'
                            AND p.status = 'CONFIRMED'), 0) AS total,
@@ -619,7 +622,9 @@ export async function closeDeposit(input: {
       [input.tenantId, input.orderId, cashOutKey]
     )).rows[0];
     const paid = Number(dep.deposit_paid);
-    const owedCash = round2(Number(cash.total) - Number(cash.recorded));
+    // A recorded cash-out always returned everything owed and marked those payments refunded. Closings
+    // made before the payments were marked still show them as unpaid, so the record decides.
+    const owedCash = Number(cash.recorded) > 0 ? 0 : round2(Number(cash.total));
     const cashOut = register && dep.status === "OPEN" ? owedCash : 0;
     const cashOutRecorded = round2(Number(cash.recorded) + cashOut);
     const closed: CancelDepositResult = input.outcome === "FORFEITED"
@@ -665,7 +670,19 @@ export async function closeDeposit(input: {
         WHERE tenant_id = $1 AND id = $2`,
       [input.tenantId, dep.id, input.outcome, input.actorUserId, reason]
     );
+    let refundedPaymentIds: string[] = [];
     if (register && cashOut > 0) {
+      // The money has left the drawer, so the back office must not offer to return it again. The payment
+      // stays CONFIRMED: it was really received in its own shift, and the cash-out is what offsets it.
+      refundedPaymentIds = (await client.query<{ id: string }>(
+        `UPDATE bms_payments p
+            SET refunded_amount = p.refunded_amount + ${UNREFUNDED_AMOUNT},
+                refunded_at = COALESCE(p.refunded_at, now()), updated_at = now()
+          WHERE p.tenant_id = $1 AND p.order_id = $2 AND p.method = 'CASH' AND p.status = 'CONFIRMED'
+            AND ${UNREFUNDED_AMOUNT} > 0
+          RETURNING p.id`,
+        [input.tenantId, input.orderId]
+      )).rows.map((row) => row.id);
       const moved = await client.query<{ id: string }>(
         `INSERT INTO bms_pos_cash_movements
            (tenant_id, shift_id, device_id, direction, amount, reason, actor_user_id, approved_by, idempotency_key)
@@ -684,7 +701,7 @@ export async function closeDeposit(input: {
       `INSERT INTO bms_audit_log (tenant_id, actor, action, target, meta)
        VALUES ($1,$2,'pos.deposit.close',$3,$4)`,
       [input.tenantId, input.actorUserId, input.orderId,
-        JSON.stringify({ outcome: input.outcome, reason, depositPaid: paid, ...(cashOut > 0 ? { cashOut } : {}) })]
+        JSON.stringify({ outcome: input.outcome, reason, depositPaid: paid, ...(cashOut > 0 ? { cashOut, refundedPaymentIds } : {}) })]
     );
     if (!alreadyCancelled) await enqueueOrderStatusEmailInTx(client, input.tenantId, input.orderId, "cancelled");
     await client.query("COMMIT");
