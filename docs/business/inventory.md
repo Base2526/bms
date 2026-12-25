@@ -1601,6 +1601,22 @@ onValuesChange. Existing
 recipe source SQL/RLS and migration prerequisites still require DB verification later; pure contracts
 and mocked browser tests cannot certify them. Phase-6 calculations never rewrite prior sale snapshots.
 
+**Yield, Q-Factor and food cost % (no migration).** Three planning fields for recipes; none of them changes stock, bills or reports.
+
+- **Yield** is optional on each ingredient line. The line quantity stays what leaves stock, before trimming, so yield adds no cost:
+  the trimmed-off part is already in that quantity. The estimate shows the usable quantity (quantity × yield) and the cost per usable
+  unit (unit cost ÷ yield). When a recipe gives the trimmed weight, type it in the usable-amount box and the editor fills in the stock
+  quantity (usable ÷ yield, rounded up to a whole base unit). The usable amount itself is not saved. A subrecipe's yields are shown on
+  its own recipe, so when both use the same ingredient the dialog shows usable / before trimming for this recipe's line only.
+- **Q-Factor** is an optional percentage of ingredient cost for small items nobody weighs, with a required source note. It covers the
+  whole recipe including subrecipes; a child recipe's Q-Factor is not added. Leaving it out means no allowance and does not make an
+  estimate incomplete. A published menu bundle carries its children's Q-Factors over as one weighted percentage. Actual-cost reports
+  and buffet costing do not use it.
+- **Food cost %** = (ingredients + Q-Factor) ÷ revenue before VAT. Labor, energy, packaging and GP are left out, so it can be known
+  while the full recipe cost is not. The recipe cost dialog compares with today's normal price (the branch price when a branch is
+  chosen; no promotions, packs or modifiers) and says why when the price, VAT setting or an ingredient cost is missing. The price plan
+  shows it for every scenario and can return the lowest price that reaches an optional target.
+
 Phase 5 adds read-only price/break-even previews from expanded recipe rows in Stock models, with
 product.view + report.view. Reuse one tenant-scoped current complete recipe estimate per request
 (inactive versions supported). Up to 12 named scenarios are alternatives assuming only this recipe

@@ -1,9 +1,25 @@
 /** Recipe quantities are PostgreSQL INTEGER base units, not rounded display quantities. */
-export type RecipeComponentInput = { sku: string; size: string; qty: number };
+/**
+ * qty is what leaves stock, before trimming. yieldPercent only records how much of it is usable afterwards:
+ * it never changes stock or cost, because the trimmed-off part is already inside qty.
+ */
+export type RecipeComponentInput = { sku: string; size: string; qty: number; yieldPercent?: number | null };
 export type RecipeDefinition = { outputQty: number; items: RecipeComponentInput[] };
 
 export function positiveBaseQuantity(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0 && value <= 2_147_483_647;
+}
+
+/** More than 0, at most 100, at most two decimals. */
+export function validYieldPercent(value: unknown): value is number {
+  return typeof value === "number" && value > 0 && value <= 100 && /^\d+(?:\.\d{1,2})?$/.test(String(value));
+}
+
+/** Whole base units to take from stock so that at least usableQty is left after trimming. */
+export function stockQtyForUsable(usableQty: number, yieldPercent: number): number | null {
+  if (!Number.isFinite(usableQty) || usableQty <= 0 || !validYieldPercent(yieldPercent)) return null;
+  const qty = Math.ceil(Number(((usableQty * 100) / yieldPercent).toFixed(6)));
+  return positiveBaseQuantity(qty) ? qty : null;
 }
 
 export function normalizeRecipeDefinition(input: RecipeDefinition): RecipeDefinition {
@@ -21,7 +37,10 @@ export function normalizeRecipeDefinition(input: RecipeDefinition): RecipeDefini
     const key = JSON.stringify([sku, size]);
     if (keys.has(key)) throw new Error(`วัตถุดิบซ้ำในสูตร: ${sku} (${size})`);
     keys.add(key);
-    return { sku, size, qty: item.qty };
+    if (item.yieldPercent != null && !validYieldPercent(item.yieldPercent)) {
+      throw new Error(`Yield ของ ${sku} (${size}) ต้องมากกว่า 0 และไม่เกิน 100% ทศนิยมไม่เกิน 2 ตำแหน่ง`);
+    }
+    return { sku, size, qty: item.qty, ...(item.yieldPercent == null ? {} : { yieldPercent: item.yieldPercent }) };
   });
   return { outputQty: input.outputQty, items };
 }
@@ -29,7 +48,7 @@ export function normalizeRecipeDefinition(input: RecipeDefinition): RecipeDefini
 /** Row order is presentation only; reordering a recipe must not manufacture a new version. */
 export function sameRecipeDefinition(a: RecipeDefinition, b: RecipeDefinition): boolean {
   const canonical = (items: RecipeComponentInput[]) => items
-    .map(({ sku, size, qty }) => JSON.stringify([sku, size, qty])).sort();
+    .map(({ sku, size, qty, yieldPercent }) => JSON.stringify([sku, size, qty, yieldPercent ?? null])).sort();
   return a.outputQty === b.outputQty
     && JSON.stringify(canonical(a.items)) === JSON.stringify(canonical(b.items));
 }

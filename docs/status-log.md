@@ -1791,3 +1791,12 @@ ending the round. Details: [cloud-deploy.md](architecture/cloud-deploy.md#ปร
   anything, as well as in their layout.
 - Platform admins see the running commit under the left menu and, with the one of `ws`, on `/admin/system-health`.
 - `ws` now receives the stop signal, so a deploy tells its clients to reconnect instead of cutting them off.
+
+**Recipe yield, Q-Factor and food cost % (2026-12-26; branch `claude/recipe-yield-qfactor-foodcost`, no migration, not deployed).**
+Recipe lines can record the usable share after trimming, a recipe can add a percentage for small unmeasured items, and the recipe cost
+dialog, price plan and planning workbook show food cost % with an optional target price. None of it changes stock, bills or reports.
+The staff assistant has a guide for it (`inventory.recipe-food-cost`), pinned by eleven corpus questions.
+`/learn/recipe-food-cost` is a ten-lesson Thai/English guide with a step Flow, real screens, recorded Thai
+narration (Google AI Studio) and a worked example that a test recalculates.
+Rules: [inventory.md](business/inventory.md). Before rolling the web back past this change, read the Q-Factor note in
+[database.md](architecture/database.md).

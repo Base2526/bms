@@ -8949,17 +8949,21 @@ export type SchemaBmsReceiveStockTransferInput = {
   transferId: Scalars['ID']['input'];
 };
 
+/** qty is what leaves stock, before trimming. yieldPercent (directItems only) is the usable share after trimming; it does not change stock or cost. */
 export type SchemaBmsRecipeComponent = {
   __typename?: 'BmsRecipeComponent';
   qty: Scalars['Int']['output'];
   size: Scalars['String']['output'];
   sku: Scalars['String']['output'];
+  yieldPercent: Maybe<Scalars['Float']['output']>;
 };
 
+/** Omitting yieldPercent keeps the saved value; null clears it. */
 export type SchemaBmsRecipeComponentInput = {
   qty: Scalars['Int']['input'];
   size: Scalars['String']['input'];
   sku: Scalars['String']['input'];
+  yieldPercent: InputMaybe<Scalars['Float']['input']>;
 };
 
 export type SchemaBmsRecipeCostAssumptions = {
@@ -8967,12 +8971,15 @@ export type SchemaBmsRecipeCostAssumptions = {
   electricity: Maybe<SchemaBmsRecipeCostRate>;
   gas: Maybe<SchemaBmsRecipeCostRate>;
   labor: Maybe<SchemaBmsRecipeCostRate>;
+  qFactor: Maybe<SchemaBmsRecipeQFactor>;
 };
 
+/** Omitting qFactor keeps the saved value; null clears it. */
 export type SchemaBmsRecipeCostAssumptionsInput = {
   electricity: InputMaybe<SchemaBmsRecipeCostRateInput>;
   gas: InputMaybe<SchemaBmsRecipeCostRateInput>;
   labor: InputMaybe<SchemaBmsRecipeCostRateInput>;
+  qFactor: InputMaybe<SchemaBmsRecipeQFactorInput>;
 };
 
 export type SchemaBmsRecipeCostEstimate = {
@@ -8980,6 +8987,9 @@ export type SchemaBmsRecipeCostEstimate = {
   calculatedAt: Scalars['String']['output'];
   costBasis: Maybe<Scalars['String']['output']>;
   currency: Scalars['String']['output'];
+  foodBatchCost: Maybe<Scalars['Float']['output']>;
+  foodCost: Maybe<SchemaBmsRecipeFoodCost>;
+  foodUnitCost: Maybe<Scalars['Float']['output']>;
   ingredientBatchCost: Maybe<Scalars['Float']['output']>;
   ingredients: Array<SchemaBmsRecipeIngredientCost>;
   knownBatchCost: Scalars['Float']['output'];
@@ -8987,6 +8997,7 @@ export type SchemaBmsRecipeCostEstimate = {
   missingIngredientCount: Scalars['Int']['output'];
   outputQty: Scalars['Int']['output'];
   overhead: Array<SchemaBmsRecipeOverheadCost>;
+  qFactor: Maybe<SchemaBmsRecipeQFactorCost>;
   recipeId: Scalars['ID']['output'];
   recipeVersion: Scalars['Int']['output'];
   scope: Scalars['String']['output'];
@@ -9008,6 +9019,15 @@ export type SchemaBmsRecipeCostRateInput = {
   source: Scalars['String']['input'];
 };
 
+/** Food cost at today's normal selling price. status: COMPLETE, COST_UNKNOWN, PRICE_UNKNOWN or VAT_UNKNOWN. */
+export type SchemaBmsRecipeFoodCost = {
+  __typename?: 'BmsRecipeFoodCost';
+  foodCostPercent: Maybe<Scalars['Float']['output']>;
+  netRevenue: Maybe<Scalars['Float']['output']>;
+  sellingPrice: Maybe<Scalars['Float']['output']>;
+  status: Scalars['String']['output'];
+};
+
 export type SchemaBmsRecipeIngredientCost = {
   __typename?: 'BmsRecipeIngredientCost';
   batchCost: Maybe<Scalars['Float']['output']>;
@@ -9016,6 +9036,9 @@ export type SchemaBmsRecipeIngredientCost = {
   sku: Scalars['String']['output'];
   source: Scalars['String']['output'];
   unitCost: Maybe<Scalars['Float']['output']>;
+  usableQty: Maybe<Scalars['Float']['output']>;
+  usableUnitCost: Maybe<Scalars['Float']['output']>;
+  yieldPercent: Maybe<Scalars['Float']['output']>;
 };
 
 export type SchemaBmsRecipeOverheadCost = {
@@ -9025,6 +9048,25 @@ export type SchemaBmsRecipeOverheadCost = {
   quantity: Maybe<Scalars['Float']['output']>;
   rate: Maybe<Scalars['Float']['output']>;
   source: Maybe<Scalars['String']['output']>;
+};
+
+/** Allowance for small items nobody weighs, as a percentage of ingredient cost. */
+export type SchemaBmsRecipeQFactor = {
+  __typename?: 'BmsRecipeQFactor';
+  percent: Scalars['Float']['output'];
+  source: Scalars['String']['output'];
+};
+
+export type SchemaBmsRecipeQFactorCost = {
+  __typename?: 'BmsRecipeQFactorCost';
+  batchCost: Maybe<Scalars['Float']['output']>;
+  percent: Scalars['Float']['output'];
+  source: Scalars['String']['output'];
+};
+
+export type SchemaBmsRecipeQFactorInput = {
+  percent: Scalars['Float']['input'];
+  source: Scalars['String']['input'];
 };
 
 export type SchemaBmsRecipeReference = {
@@ -9607,6 +9649,9 @@ export type SchemaBmsRestaurantPriceScenario = {
   contribution: Maybe<Scalars['Float']['output']>;
   contributionMarginPercent: Maybe<Scalars['Float']['output']>;
   customerTotal: Scalars['Float']['output'];
+  foodCostPercent: Maybe<Scalars['Float']['output']>;
+  /** Food cost = ingredients + Q-Factor, over revenue before VAT. Calculated in the price plan only; null in menu plans. */
+  foodUnitCost: Maybe<Scalars['Float']['output']>;
   gpAmount: Scalars['Float']['output'];
   label: Scalars['String']['output'];
   netRevenue: Scalars['Float']['output'];
@@ -9614,6 +9659,8 @@ export type SchemaBmsRestaurantPriceScenario = {
   projectedDailyProfit: Maybe<Scalars['Float']['output']>;
   status: Scalars['String']['output'];
   targetDailyUnits: Maybe<Scalars['Float']['output']>;
+  targetFoodCostPrice: Maybe<Scalars['Float']['output']>;
+  targetFoodCostStatus: Maybe<Scalars['String']['output']>;
   targetPrice: Maybe<Scalars['Float']['output']>;
   targetPriceStatus: Scalars['String']['output'];
   variableUnitCost: Maybe<Scalars['Float']['output']>;
@@ -9626,6 +9673,7 @@ export type SchemaBmsRestaurantPriceScenarioInput = {
   gpPercent: Scalars['Float']['input'];
   label: Scalars['String']['input'];
   price: Scalars['Float']['input'];
+  targetFoodCostPercent: InputMaybe<Scalars['Float']['input']>;
   targetMarginPercent: InputMaybe<Scalars['Float']['input']>;
   vatMode: Scalars['String']['input'];
   vatPercent: Scalars['Float']['input'];

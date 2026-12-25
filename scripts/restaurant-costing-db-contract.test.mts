@@ -5,6 +5,7 @@ import { getClient, query } from "../apps/web/lib/db.ts";
 import { beginTenantTx } from "../apps/web/lib/bms/tenant.ts";
 import { listProductRecipes, upsertProductRecipe } from "../apps/web/lib/bms/productRecipes.ts";
 import { getRecipeCostEstimate } from "../apps/web/lib/bms/recipeCostEstimates.ts";
+import { getRecipeFoodCost } from "../apps/web/lib/bms/recipeFoodCost.ts";
 import { previewRestaurantPricePlan } from "../apps/web/lib/bms/restaurantPricePlans.ts";
 import { previewRestaurantMenuPlan } from "../apps/web/lib/bms/restaurantMenuPlans.ts";
 import { getOperatingCostReport, getOperatingCostsInTx, reviewOperatingCost } from "../apps/web/lib/bms/operatingCosts.ts";
@@ -563,5 +564,35 @@ test("API: unauthenticated/denied requests fail; real tenant permissions gate re
     await bmsCostAllocationResolvers.Query.bmsCostAllocations(null,{month:f.month},f.ctx("Cashier"));
     await assert.rejects(bmsCostAllocationResolvers.Mutation.bmsSaveCostAllocation(null,{input:{}},f.ctx("Cashier")),
       (error:any)=>error.extensions.permission==="expense.manage");
+  });
+});
+
+test("yield and Q-Factor version the recipe, survive older clients and never change what stock deducts", async () => {
+  await withCostingFixture(async f => {
+    await recipeFixture(f);
+    await query("UPDATE bms_products SET price=107 WHERE tenant_id=$1 AND sku='FAKE-MENU'", [f.tenant]);
+    const line = { sku: "FAKE-RICE", size: "BASE", qty: 2 }, qFactor = { percent: 5, source: "FAKE oil and garnish" };
+    const plain = await recipe(f);
+    const saved = await recipe(f, "FAKE-MENU", { id: plain.id, directItems: [{ ...line, yieldPercent: 80 }], costAssumptions: { ...assumptions, qFactor } });
+    assert.notEqual(saved.id, plain.id); assert.deepEqual(saved.items, plain.items);
+    assert.deepEqual(saved.directItems, [{ ...line, yieldPercent: 80 }]);
+    const bom = (id: string) => query("SELECT component_sku,component_size,qty FROM bms_product_recipe_items WHERE tenant_id=$1 AND recipe_id=$2", [f.tenant, id]);
+    assert.deepEqual((await bom(saved.id)).rows, (await bom(plain.id)).rows);
+    const estimate = (await getRecipeCostEstimate(f.tenant, saved.id))!;
+    assert.equal(estimate.ingredients[0].usableQty, 1.6); assert.equal(estimate.ingredients[0].usableUnitCost, 12.5);
+    assert.equal(estimate.qFactor!.batchCost, 1); assert.equal(estimate.totalBatchCost, 61); assert.equal(estimate.foodUnitCost, 10.5);
+    const foodCost = await getRecipeFoodCost(f.tenant, estimate);
+    assert.deepEqual(foodCost, { status: "COMPLETE", sellingPrice: 107, netRevenue: 100, foodCostPercent: 10.5 });
+    assert.equal((await getRecipeFoodCost(randomUUID(), estimate)).status, "PRICE_UNKNOWN");
+    const price = await previewRestaurantPricePlan(f.tenant, { ...priceInput(saved.id), scenarios: [scenario("Retail", { targetFoodCostPercent: 30 })] });
+    assert.equal(price.scenarios[0].foodCostPercent, 10.5); assert.equal(price.scenarios[0].targetFoodCostPrice, 37.45);
+
+    // A client that does not know the fields sends the same content back: nothing is lost, no new version.
+    assert.equal((await recipe(f, "FAKE-MENU", { id: saved.id })).id, saved.id);
+    const cleared = await recipe(f, "FAKE-MENU", { id: saved.id, directItems: [{ ...line, yieldPercent: null }], costAssumptions: { ...assumptions, qFactor: null } });
+    assert.notEqual(cleared.id, saved.id); assert.deepEqual(cleared.directItems, [line]);
+    const raw = (await query("SELECT cost_assumptions FROM bms_product_recipes WHERE tenant_id=$1 AND id=$2", [f.tenant, cleared.id])).rows[0];
+    assert.ok(!("qFactor" in raw.cost_assumptions));
+    assert.equal((await getRecipeCostEstimate(f.tenant, saved.id))!.totalBatchCost, 61);
   });
 });

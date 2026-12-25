@@ -8575,34 +8575,46 @@ input BmsReceiveStockTransferInput {
   transferId: ID!
 }
 
+"""
+qty is what leaves stock, before trimming. yieldPercent (directItems only) is the usable share after trimming; it does not change stock or cost.
+"""
 type BmsRecipeComponent {
   qty: Int!
   size: String!
   sku: String!
+  yieldPercent: Float
 }
 
+"""Omitting yieldPercent keeps the saved value; null clears it."""
 input BmsRecipeComponentInput {
   qty: Int!
   size: String!
   sku: String!
+  yieldPercent: Float
 }
 
 type BmsRecipeCostAssumptions {
   electricity: BmsRecipeCostRate
   gas: BmsRecipeCostRate
   labor: BmsRecipeCostRate
+  qFactor: BmsRecipeQFactor
 }
 
+"""Omitting qFactor keeps the saved value; null clears it."""
 input BmsRecipeCostAssumptionsInput {
   electricity: BmsRecipeCostRateInput
   gas: BmsRecipeCostRateInput
   labor: BmsRecipeCostRateInput
+  qFactor: BmsRecipeQFactorInput
 }
 
 type BmsRecipeCostEstimate {
   calculatedAt: String!
   costBasis: String
   currency: String!
+  foodBatchCost: Float
+  foodCost: BmsRecipeFoodCost
+  foodUnitCost: Float
   ingredientBatchCost: Float
   ingredients: [BmsRecipeIngredientCost!]!
   knownBatchCost: Float!
@@ -8610,6 +8622,7 @@ type BmsRecipeCostEstimate {
   missingIngredientCount: Int!
   outputQty: Int!
   overhead: [BmsRecipeOverheadCost!]!
+  qFactor: BmsRecipeQFactorCost
   recipeId: ID!
   recipeVersion: Int!
   scope: String!
@@ -8630,6 +8643,16 @@ input BmsRecipeCostRateInput {
   source: String!
 }
 
+"""
+Food cost at today's normal selling price. status: COMPLETE, COST_UNKNOWN, PRICE_UNKNOWN or VAT_UNKNOWN.
+"""
+type BmsRecipeFoodCost {
+  foodCostPercent: Float
+  netRevenue: Float
+  sellingPrice: Float
+  status: String!
+}
+
 type BmsRecipeIngredientCost {
   batchCost: Float
   qty: Int!
@@ -8637,6 +8660,9 @@ type BmsRecipeIngredientCost {
   sku: String!
   source: String!
   unitCost: Float
+  usableQty: Float
+  usableUnitCost: Float
+  yieldPercent: Float
 }
 
 type BmsRecipeOverheadCost {
@@ -8645,6 +8671,25 @@ type BmsRecipeOverheadCost {
   quantity: Float
   rate: Float
   source: String
+}
+
+"""
+Allowance for small items nobody weighs, as a percentage of ingredient cost.
+"""
+type BmsRecipeQFactor {
+  percent: Float!
+  source: String!
+}
+
+type BmsRecipeQFactorCost {
+  batchCost: Float
+  percent: Float!
+  source: String!
+}
+
+input BmsRecipeQFactorInput {
+  percent: Float!
+  source: String!
 }
 
 type BmsRecipeReference {
@@ -9185,6 +9230,12 @@ type BmsRestaurantPriceScenario {
   contribution: Float
   contributionMarginPercent: Float
   customerTotal: Float!
+  foodCostPercent: Float
+
+  """
+  Food cost = ingredients + Q-Factor, over revenue before VAT. Calculated in the price plan only; null in menu plans.
+  """
+  foodUnitCost: Float
   gpAmount: Float!
   label: String!
   netRevenue: Float!
@@ -9192,6 +9243,8 @@ type BmsRestaurantPriceScenario {
   projectedDailyProfit: Float
   status: String!
   targetDailyUnits: Float
+  targetFoodCostPrice: Float
+  targetFoodCostStatus: String
   targetPrice: Float
   targetPriceStatus: String!
   variableUnitCost: Float
@@ -9204,6 +9257,7 @@ input BmsRestaurantPriceScenarioInput {
   gpPercent: Float!
   label: String!
   price: Float!
+  targetFoodCostPercent: Float
   targetMarginPercent: Float
   vatMode: String!
   vatPercent: Float!

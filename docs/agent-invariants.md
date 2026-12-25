@@ -1816,6 +1816,10 @@ it, how its stock is consumed) independently of how many units are on a shelf.
   time. Missing/invalid cost or unprovided overhead is unknown, never zero; expose known subtotal
   separately and null full totals. Staff source notes are assumptions, not verified expenses. Never
   import this estimator into sales, stock, sent-item snapshots or profit reports. No actual COGS claim.
+- **Yield and Q-Factor never move stock.** `qty` on a recipe line is the quantity before trimming; `yieldPercent` lives only in
+  `direct_items` and must not reach the leaf BOM or multiply cost again. `qFactor` is written to `cost_assumptions` only when used,
+  because older code rejects the key. An omitted field keeps the saved value (older clients); null clears it. Food cost % is
+  ingredients + Q-Factor over revenue before VAT, and stays null when a cost, price or VAT setting is unknown.
 
 - **Price/break-even preview (phase 5) is read-only planning.** Require product.view + report.view,
   derive tenant, reuse the current complete recipe estimate, and never accept a client unit cost as
