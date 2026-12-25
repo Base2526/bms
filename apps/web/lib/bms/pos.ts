@@ -2068,6 +2068,7 @@ function posShiftOverviewBaseSql(whereSql: string) {
                  AND COALESCE(a.completed_shift_id, pr.shift_id, ro.pos_shift_id) = f.id
                  AND a.method = 'CASH'
                  AND a.status = 'COMPLETED'
+                 AND pr.is_void = FALSE
             ) AS cash_refunds,
             (
               SELECT COUNT(*)::int
