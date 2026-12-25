@@ -7,6 +7,7 @@ import { BusinessGuideOverview } from "../BusinessGuideOverview";
 import { InventoryGuideOverview } from "../InventoryGuideOverview";
 import { TaxAccountingGuideOverview } from "../TaxAccountingGuideOverview";
 import { KioskGuideOverview } from "../KioskGuideOverview";
+import { RecipeFoodCostOverview } from "../RecipeFoodCostOverview";
 import type { BusinessTrackId } from "@/lib/learning/businessGuideFlow";
 import s from "../learning.module.css";
 import StructuredData from "@/components/seo/StructuredData";
@@ -61,6 +62,13 @@ const retailFormats: Record<RetailFormat, Omit<FormatOption, "value">> = {
   },
 };
 
+const recipeCategoryLabels: Record<keyof typeof categoryLabels, { th: string; en: string }> = {
+  setup: { th: "ทำความเข้าใจและเตรียมข้อมูล", en: "Understand and prepare" },
+  daily: { th: "ใส่สูตร อ่านต้นทุน และตั้งราคา", en: "Enter, read and price" },
+  growth: categoryLabels.growth,
+  recovery: { th: "แก้สูตรเดิมและแก้ปัญหา", en: "Existing recipes and problems" },
+};
+
 function formatNotice(format: TrackFormat | undefined, lang: "th" | "en") {
   const th = lang === "th";
   if (format === "counter-kitchen") return th
@@ -98,6 +106,8 @@ export default async function TrackPage(
     ? (th ? ["รับสินค้า", "โอนย้ายสาขา", "นับสต็อก", "ตัดสต็อก"] : ["Receive", "Transfer", "Count", "Deduct"])
     : id === "kiosk"
     ? (th ? ["ตั้งร้านและเครื่อง", "รับคำขอใน POS", "คิว / ใบเสร็จ", "ซ้อมก่อนเปิด"] : ["Set up shop & device", "Review in POS", "Queue / receipt", "Rehearse first"])
+    : id === "recipe-food-cost"
+    ? (th ? ["ชั่งหา Yield", "เผื่อ Q-Factor", "อ่าน Food cost %", "ตั้งราคาจากเป้า"] : ["Weigh for yield", "Add Q-Factor", "Read food cost %", "Price from a target"])
     : id === "tax-accounting"
     ? (th ? ["ตรวจข้อยกเว้น", "เลือกงวด / สาขา", "ส่งออกรายงาน", "ส่งให้นักบัญชี"] : ["Review exceptions", "Period / branch", "Export reports", "Share with accountant"])
     : id === "retail"
@@ -164,9 +174,9 @@ export default async function TrackPage(
         <p className={s.formatNotice}>{formatNotice(format, lang)}</p>
       </section>}
 
-      {id === "inventory" ? <InventoryGuideOverview lang={lang} /> : id === "kiosk" ? <KioskGuideOverview lang={lang} /> : id === "tax-accounting" ? <TaxAccountingGuideOverview lang={lang} /> : id === "getting-started" ? <section className={s.callout}><h2>{th ? "เดินตามลำดับ แล้วตรวจผลจริง" : "Follow the path and verify real results"}</h2><p>{th ? "ทุกบทอ่านได้โดยไม่ต้องล็อกอิน การตั้งค่าร้านและข้อมูลจริงยังต้องใช้บัญชีและสิทธิ์ของร้าน ใช้ร้านทดสอบและข้อมูลสมมติเมื่อซ้อมงาน" : "Every lesson is public. Shop settings and live records still require an authorized account. Rehearse in a test shop with fictional data."}</p></section> : <BusinessGuideOverview track={id as BusinessTrackId} lang={lang} />}
+      {id === "inventory" ? <InventoryGuideOverview lang={lang} /> : id === "kiosk" ? <KioskGuideOverview lang={lang} /> : id === "tax-accounting" ? <TaxAccountingGuideOverview lang={lang} /> : id === "recipe-food-cost" ? <RecipeFoodCostOverview lang={lang} /> : id === "getting-started" ? <section className={s.callout}><h2>{th ? "เดินตามลำดับ แล้วตรวจผลจริง" : "Follow the path and verify real results"}</h2><p>{th ? "ทุกบทอ่านได้โดยไม่ต้องล็อกอิน การตั้งค่าร้านและข้อมูลจริงยังต้องใช้บัญชีและสิทธิ์ของร้าน ใช้ร้านทดสอบและข้อมูลสมมติเมื่อซ้อมงาน" : "Every lesson is public. Shop settings and live records still require an authorized account. Rehearse in a test shop with fictional data."}</p></section> : <BusinessGuideOverview track={id as BusinessTrackId} lang={lang} />}
 
-      {id !== "inventory" && id !== "kiosk" && id !== "tax-accounting" && id !== "getting-started" && <section className={`${s.callout} ${s.businessInventoryCallout}`}><div><h2>{th ? "ต้องทำงานสต็อกแบบละเอียด?" : "Need the full inventory workflow?"}</h2><p>{th ? "งานรับเข้า โอน ตรวจนับ ยอดจอง ล็อต กักกัน ของเสีย และกระทบยอดอยู่ในคู่มือเฉพาะงาน" : "Receiving, transfers, counts, reservations, lots, quarantine, wastage and reconciliation live in the specialist guide."}</p></div><Link href={localizedPublicPath("/learn/inventory", lang)}>{th ? "เปิดคู่มือสต็อกและคลังสินค้า →" : "Open inventory & warehouse guide →"}</Link></section>}
+      {id !== "inventory" && id !== "kiosk" && id !== "tax-accounting" && id !== "recipe-food-cost" && id !== "getting-started" && <section className={`${s.callout} ${s.businessInventoryCallout}`}><div><h2>{th ? "ต้องทำงานสต็อกแบบละเอียด?" : "Need the full inventory workflow?"}</h2><p>{th ? "งานรับเข้า โอน ตรวจนับ ยอดจอง ล็อต กักกัน ของเสีย และกระทบยอดอยู่ในคู่มือเฉพาะงาน" : "Receiving, transfers, counts, reservations, lots, quarantine, wastage and reconciliation live in the specialist guide."}</p></div><Link href={localizedPublicPath("/learn/inventory", lang)}>{th ? "เปิดคู่มือสต็อกและคลังสินค้า →" : "Open inventory & warehouse guide →"}</Link></section>}
 
       <section className={s.inventoryLessonCatalog} aria-labelledby={`${id}-lessons-title`}>
         <div className={s.inventoryLessonCatalogHeading}><div><span aria-hidden="true">▣</span><h2 id={`${id}-lessons-title`}>{th ? "รายการบทเรียนทั้งหมด" : "All lessons"}</h2></div><strong>{items.length} {th ? "บทเรียน" : "lessons"}</strong></div>
@@ -175,7 +185,7 @@ export default async function TrackPage(
             const categoryItems = items.filter((lesson) => lesson.category === category);
             if (!categoryItems.length) return null;
             return <section className={s.inventoryLessonGroup} data-category={category} key={category}>
-              <h2 className={s.sectionTitle}><span aria-hidden="true">{categoryIcons[category]}</span>{id === "tax-accounting" && category === "setup" ? (th ? "เตรียมข้อมูลภาษี" : "Prepare tax records") : id === "tax-accounting" && category === "daily" ? (th ? "ส่งออกรายงานและส่งต่อ" : "Export and hand off") : id === "building-materials" && category === "recovery" ? (th ? "แก้ปัญหาและซ้อมก่อน pilot" : "Recovery & pilot rehearsal") : localize(categoryLabels[category], lang)}<small>{categoryItems.length} {th ? "บทเรียน" : "lessons"}</small></h2>
+              <h2 className={s.sectionTitle}><span aria-hidden="true">{categoryIcons[category]}</span>{id === "recipe-food-cost" ? recipeCategoryLabels[category][lang] : id === "tax-accounting" && category === "setup" ? (th ? "เตรียมข้อมูลภาษี" : "Prepare tax records") : id === "tax-accounting" && category === "daily" ? (th ? "ส่งออกรายงานและส่งต่อ" : "Export and hand off") : id === "building-materials" && category === "recovery" ? (th ? "แก้ปัญหาและซ้อมก่อน pilot" : "Recovery & pilot rehearsal") : localize(categoryLabels[category], lang)}<small>{categoryItems.length} {th ? "บทเรียน" : "lessons"}</small></h2>
               <ol className={`${s.lessonList} ${s.compactLessons}`}>{categoryItems.map((lesson) => <li key={lesson.slug}>
                 <Link className={s.lessonRow} href={localizedPublicPath(`/learn/guides/${lesson.slug}?${lessonQuery}`, lang)}><span>{String(items.indexOf(lesson) + 1).padStart(2, "0")}</span><div><h3>{localize(lesson.title, lang)}</h3><p>{localize(lesson.summary, lang)}</p></div><b aria-hidden="true">›</b></Link>
               </li>)}</ol>

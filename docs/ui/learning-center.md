@@ -27,7 +27,7 @@ requires `report.view` plus source permissions (`tax.document.view` or `expense.
 and server-checked branch scope. Staff-assistant email requires `report.email`, source permission
 and human confirmation.
 
-`apps/web/lib/learning/catalog.ts` is an explicitly authored, bilingual public catalogue: 130 unique
+`apps/web/lib/learning/catalog.ts` is an explicitly authored, bilingual public catalogue: 140 unique
 articles, reused in the board-game, restaurant and building-materials paths. Every article has
 audience, menu, prerequisites, steps, success check and relevant limitations. It does not expose
 internal documentation, assistant tool metadata, permissions catalogues or tenant data. Content is
@@ -63,6 +63,28 @@ does not enable the branch QR preference. No Word/PDF download is shown because
 no Kiosk file has been authored and visually verified through the download
 pipeline; the online lessons are the current public version. The detailed Thai
 operator instructions remain in `docs/business/android-kiosk-operator-guide-th.md`.
+
+## Recipe and food cost guide
+
+`/learn/recipe-food-cost` is a bilingual specialist path for Yield, Q-Factor and food cost %.
+It has ten lessons in `apps/web/lib/learning/recipeFoodCostLessons.ts`, a 12-node, three-lane Flow in
+`recipeFoodCostFlow.ts`, a worked shrimp fried rice example and four real screens per language.
+The example figures are fictional. `learning-center-contract` recalculates them with the production
+recipe and price calculators, so a formula change fails the test instead of leaving the guide wrong.
+Like the business guides, it has customer and owner AI sections with badges on two Flow nodes. They state
+what the tools expose: no AI tool calculates a recipe or food cost %, and customer tools return no cost.
+Thai narration is a complete pack of 12 Google AI Studio recordings (`gemini-3.8-flash-tts`, voice Kore),
+served as MP3 with `recipeFoodCostThaiAudio.json` and `provenance.json`; the page makes no Google request.
+If a Thai line changes, the page returns to the device voice and the contract test fails until that line is
+recorded again and `scripts/import-recipe-food-cost-thai-audio.mts` republishes the pack. English uses the
+device speech engine. No Word/PDF download is offered.
+
+The screens in `apps/web/public/guides/recipe-food-cost/` come from
+`scripts/capture-recipe-food-cost-guide.mjs`, which opens the real Stock models page with mocked API
+answers and the same example. Run it against a local production build after changing those screens,
+then look at every image before committing. The Stock models page and `/admin/manual` link to the
+guide. The full Thai text, including administrator and rollback notes, is in
+`docs/manual/recipe-food-cost.md`.
 
 The `/learn/getting-started` path is the public, cross-business entry point. Its 16 bilingual
 articles live in `apps/web/lib/learning/gettingStartedLessons.ts` and reuse the existing lesson
@@ -118,7 +140,7 @@ reading progress, print, copy-link and related lessons remain available with com
 The shared header now keeps four desktop choices: All guides, Getting started, Business types and
 Specialist guides. The latter two are native disclosure menus, so their server-rendered links remain
 available without JavaScript. The Business types menu contains the six business tracks; Specialist
-guides contains tax and accounting, inventory, the Kiosk pilot, both existing pilot paths, POS and hardware, LINE OA + AI, troubleshooting and the
+guides contains recipe and food cost, tax and accounting, inventory, the Kiosk pilot, both existing pilot paths, POS and hardware, LINE OA + AI, troubleshooting and the
 launch checklist. The brand still goes home, and the original sidebar and footer stay available.
 LanguageControl remains in the header and preserves the current path, query and hash. StoreLink
 continues to determine its destination from the account state; it appears beside the desktop menu
@@ -143,6 +165,7 @@ Header navigation parity (all destinations are localized with `localizedPublicPa
 | `/learn/pharmacy` | Flat header link; sidebar link | Business types; sidebar link | Business guides group; sidebar link |
 | `/learn/building-materials` | Flat header link; sidebar link, pilot label | Business types; sidebar link, pilot label | Business guides group; sidebar link, pilot label |
 | `/learn/inventory` | Flat header link; sidebar link | Specialist guides; sidebar link | Specialist guides group; sidebar link |
+| `/learn/recipe-food-cost` | New guide | Specialist guides; sidebar link | Specialist guides group; sidebar link |
 | `/learn/tax-accounting` | New guide | Specialist guides; sidebar link | Specialist guides group; sidebar link |
 | `/learn/kiosk` | No public path | Specialist guides; sidebar link, pilot label | Specialist guides group; sidebar link, pilot label |
 | `/learn/twenty-baht-shop` | Flat header link; sidebar link, pilot label | Specialist guides; sidebar link, pilot label | Specialist guides group; sidebar link, pilot label |

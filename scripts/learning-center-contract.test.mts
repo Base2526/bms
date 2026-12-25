@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { businessTrackIds, getTrackLessons, isRestaurantFormat, isRetailFormat, isTrack, lessons, searchLessons, specialistTrackIds, trackOrder } from "../apps/web/lib/learning/catalog.ts";
 import { inventoryNarrationCues } from "../apps/web/lib/learning/inventoryNarration.ts";
 import { businessGuideFlows, businessNarrationCues, type BusinessTrackId } from "../apps/web/lib/learning/businessGuideFlow.ts";
 import { factoryNodes } from "../apps/web/lib/learning/factoryGuideFlow.ts";
 import { kioskFlowLanes, kioskFlowNodes } from "../apps/web/lib/learning/kioskGuideFlow.ts";
+import { recipeFoodCostAi, recipeFoodCostExample, recipeFoodCostLanes, recipeFoodCostNodes } from "../apps/web/lib/learning/recipeFoodCostFlow.ts";
+import { calculateRecipeCostEstimate } from "../apps/web/lib/bms/recipeCosting.ts";
+import { calculatePricePlan } from "../apps/web/lib/bms/restaurantPricePlanning.ts";
 import { twentyBahtFlow, twentyBahtSteps } from "../apps/web/lib/learning/twentyBahtGuide.ts";
 
 test("twenty-baht pilot guide ships complete bilingual steps and verified Thai clips", () => {
@@ -41,8 +44,8 @@ test("public learning paths resolve unique bilingual lessons and real action des
     const path = getTrackLessons(track);
     assert.equal(path.length, trackOrder[track].length);
     assert.equal(new Set(path.map((lesson) => lesson.slug)).size, path.length);
-    assert.equal(path[0].slug, track === "inventory" ? "inventory-overview" : track === "tax-accounting" ? "tax-accounting-exceptions" : track === "kiosk" ? "kiosk-overview" : track === "pet-supply" ? "pet-supply-start" : "start-here");
-    assert.equal(path.at(-1)?.slug, track === "inventory" ? "inventory-rehearsal" : track === "tax-accounting" ? "tax-accounting-share" : track === "kiosk" ? "kiosk-rehearsal" : track === "building-materials" ? "building-materials-rehearsal" : track === "pet-supply" ? "pet-supply-launch" : "launch-checklist");
+    assert.equal(path[0].slug, track === "inventory" ? "inventory-overview" : track === "tax-accounting" ? "tax-accounting-exceptions" : track === "kiosk" ? "kiosk-overview" : track === "recipe-food-cost" ? "recipe-food-cost-overview" : track === "pet-supply" ? "pet-supply-start" : "start-here");
+    assert.equal(path.at(-1)?.slug, track === "inventory" ? "inventory-rehearsal" : track === "tax-accounting" ? "tax-accounting-share" : track === "kiosk" ? "kiosk-rehearsal" : track === "recipe-food-cost" ? "recipe-food-cost-troubleshooting" : track === "building-materials" ? "building-materials-rehearsal" : track === "pet-supply" ? "pet-supply-launch" : "launch-checklist");
     for (const lesson of path) assert.ok(lesson.tracks.includes(track));
     assert.deepEqual(new Set(path.map((lesson) => lesson.slug)), new Set(lessons.filter((lesson) => lesson.tracks.includes(track)).map((lesson) => lesson.slug)));
   }
@@ -106,7 +109,7 @@ test("getting-started path is ordered, public, bilingual and linked from task pa
 
 test("inventory is a cross-business specialist guide with the complete controlled stock lifecycle", () => {
   assert.deepEqual(businessTrackIds, ["retail", "board-game", "restaurant", "pharmacy", "pet-supply", "building-materials"]);
-  assert.deepEqual(specialistTrackIds, ["inventory", "tax-accounting", "kiosk"]);
+  assert.deepEqual(specialistTrackIds, ["inventory", "recipe-food-cost", "tax-accounting", "kiosk"]);
   const path = getTrackLessons("inventory");
   const slugs = path.map((lesson) => lesson.slug);
   for (const required of [
@@ -320,6 +323,84 @@ test("Kiosk Flow stays assisted and publishes AI Studio voice only as a complete
     assert.equal(createHash("sha256").update(readFileSync(file)).digest("hex"), clip.sha256);
     assert.equal(provenance.cues[index].sha256, clip.sha256);
   }
+});
+
+test("recipe food cost guide publishes AI Studio voice only as a complete verified pack", () => {
+  const manifest = JSON.parse(readFileSync(new URL("../apps/web/app/learn/recipeFoodCostThaiAudio.json", import.meta.url), "utf8"));
+  const folder = new URL("../apps/web/public/audio/learning-recipe-food-cost/th/", import.meta.url);
+  const provenance = JSON.parse(readFileSync(new URL("provenance.json", folder), "utf8"));
+  assert.deepEqual([provenance.provider, provenance.model, provenance.voice, provenance.locale], ["google-ai-studio", "gemini-3.8-flash-tts", "Kore", "th-TH"]);
+  assert.deepEqual(Object.keys(manifest), recipeFoodCostNodes.map((_, index) => String(index)));
+  assert.equal(provenance.cues.length, recipeFoodCostNodes.length);
+  const published = new Set(["provenance.json"]);
+  for (const [index, node] of recipeFoodCostNodes.entries()) {
+    const clip = manifest[String(index)];
+    // Changing a Thai line needs a new recording: see scripts/import-recipe-food-cost-thai-audio.mts.
+    assert.equal(clip.text, node.narration.th, `${node.id}: narration changed after it was recorded`);
+    const id = createHash("sha256").update(`${provenance.model}\0${provenance.voice}\0${clip.text}`).digest("hex").slice(0, 24);
+    assert.equal(clip.file, `/audio/learning-recipe-food-cost/th/${id}.mp3`);
+    assert.ok(clip.duration > 2 && clip.duration < 60, node.id);
+    assert.equal(createHash("sha256").update(readFileSync(new URL(`${id}.mp3`, folder))).digest("hex"), clip.sha256);
+    assert.deepEqual(provenance.cues[index], { index, text: clip.text, id, duration: clip.duration, sha256: clip.sha256 });
+    published.add(`${id}.mp3`);
+  }
+  assert.deepEqual(readdirSync(folder).filter((name) => !name.startsWith(".")).sort(), [...published].sort(), "No leftover recordings");
+});
+
+test("recipe food cost guide is bilingual, linked from the app and backed by the real calculators", () => {
+  const path = getTrackLessons("recipe-food-cost");
+  assert.deepEqual(path.map((lesson) => lesson.slug), trackOrder["recipe-food-cost"]);
+  assert.equal(path.length, 10);
+  assert.equal(recipeFoodCostLanes.length, 3);
+  assert.equal(recipeFoodCostNodes.length, 12);
+  assert.equal(new Set(recipeFoodCostNodes.map((node) => node.id)).size, 12);
+  for (const node of recipeFoodCostNodes) {
+    assert.ok(path.some((lesson) => lesson.slug === node.lesson), node.id);
+    for (const field of [node.title, node.detail, node.narration]) assert.ok(field.th.trim() && field.en.trim());
+  }
+  // AI badges point at the audience card that explains them, and the copy claims no recipe tool.
+  for (const audience of ["customer", "owner"] as const) {
+    assert.deepEqual(recipeFoodCostNodes.filter((node) => node.ai === audience).map((node) => node.id), [recipeFoodCostAi[audience].focus]);
+  }
+  for (const lang of ["th", "en"] as const) for (const list of [recipeFoodCostAi.customer.capabilities, recipeFoodCostAi.owner.capabilities, recipeFoodCostAi.authority]) {
+    assert.ok(list[lang].length >= 3 && list[lang].every((item) => item.trim()));
+  }
+  assert.match(recipeFoodCostAi.customer.limit.en, /never see .*cost/);
+  assert.match(recipeFoodCostAi.owner.limit.en, /cannot calculate/);
+  const example = recipeFoodCostExample;
+  const cost = calculateRecipeCostEstimate({ outputQty: 1,
+    assumptions: { labor: { quantity: 5, rate: example.labor * 12, source: "example" }, electricity: { quantity: 0, rate: 0, source: "none" },
+      gas: { quantity: 1, rate: example.gas, source: "example" }, qFactor: { percent: example.qFactorPercent, source: "example" } },
+    ingredients: example.ingredients.map((item) => ({ sku: item.name.en, size: "BASE", qty: item.qty, unitCost: String(item.unitCost) })) });
+  assert.deepEqual(cost.ingredients.map((item) => item.batchCost?.toFixed(2)), example.ingredients.map((item) => item.cost));
+  assert.equal(cost.ingredientBatchCost?.toFixed(2), example.ingredientTotal);
+  assert.equal(cost.qFactor?.batchCost?.toFixed(2), example.qFactor);
+  assert.equal(cost.foodUnitCost?.toFixed(2), example.foodCost);
+  for (const item of example.ingredients) if (item.yieldPercent) assert.equal(Math.ceil(item.usable! * 100 / item.yieldPercent), item.qty);
+  const results = calculatePricePlan({ recipeId: "00000000-0000-4000-8000-000000000001", assumptionSource: "example", dailyFixedCost: null, dailyTargetProfit: 0,
+    scenarios: example.scenarios.map((item) => ({ label: item.name.en, price: item.price, vatMode: item.vatPercent ? "INCLUSIVE" : "NONE", vatPercent: item.vatPercent,
+      gpPercent: item.gpPercent, gpBasis: "CUSTOMER_TOTAL", extraUnitCost: item.box, expectedDailyUnits: null, targetMarginPercent: null, targetFoodCostPercent: example.targetPercent })) },
+  cost.totalUnitCost, cost.foodUnitCost);
+  assert.deepEqual(results.map((item) => [item.netRevenue.toFixed(2), `${item.foodCostPercent}%`, item.targetFoodCostPrice?.toFixed(2), item.contribution?.toFixed(2)]),
+    example.scenarios.map((item) => [item.net, item.percent, item.target, item.contribution]));
+  // The example lesson, the flow and docs/manual quote the same figures.
+  const lesson = path.find((item) => item.slug === "recipe-food-cost-example")!;
+  const manual = readFileSync(new URL("../docs/manual/recipe-food-cost.md", import.meta.url), "utf8");
+  for (const lang of ["th", "en"] as const) {
+    const copy = lesson.steps.map((step) => step[lang]).join(" ");
+    const flow = recipeFoodCostNodes.map((node) => `${node.detail[lang]} ${node.narration[lang]}`).join(" ");
+    for (const figure of [example.ingredientTotal, example.qFactor, example.foodCost, "39.22", "30.46", "73.12", "51.80"]) {
+      assert.ok(copy.includes(figure) && flow.includes(figure) && manual.includes(figure), `${lang}: ${figure}`);
+    }
+    for (const screen of ["yield", "q-factor", "cost", "price"]) {
+      assert.ok(statSync(new URL(`../apps/web/public/guides/recipe-food-cost/${lang}-${screen}.png`, import.meta.url)).size > 5_000);
+    }
+  }
+  assert.ok(searchLessons("Q-Factor", "th", "recipe-food-cost").some((item) => item.slug === "recipe-q-factor"));
+  for (const page of ["stock-models", "manual"]) {
+    assert.match(readFileSync(resolve(import.meta.dirname, "../apps/web/app/(admin)/admin", page, "page.tsx"), "utf8"), /\/learn\/recipe-food-cost/);
+  }
+  assert.match(readFileSync(new URL("../apps/web/app/learn/layout.tsx", import.meta.url), "utf8"), /path: "\/learn\/recipe-food-cost"/);
 });
 
 test("restaurant and cafe guide filters Restaurant POS formats without treating an ordinary counter cafe as a kitchen workflow", () => {

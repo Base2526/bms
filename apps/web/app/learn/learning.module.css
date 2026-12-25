@@ -122,6 +122,7 @@ a.card:hover{border-color:var(--learn-accent);box-shadow:0 5px 18px rgba(var(--a
 .businessTrackHero[data-track=restaurant]{background:linear-gradient(110deg,#fff 0%,#fffaf5 58%,#fff0e2 100%)}
 .businessTrackHero[data-track=pharmacy]{background:linear-gradient(110deg,#fff 0%,#f6fffb 58%,#e7f8ef 100%)}
 .businessTrackHero[data-track=tax-accounting]{background:linear-gradient(110deg,#fff 0%,#f7fbff 58%,#eaf3ff 100%)}
+.businessTrackHero[data-track=recipe-food-cost]{background:linear-gradient(110deg,#fff 0%,#f7fdf9 58%,#e3f6ea 100%);color:#0f172a}.businessTrackHero[data-track=recipe-food-cost] p{color:#475569}
 .businessTrackHero[data-track=pet-supply]{background:linear-gradient(110deg,#fff 0%,#fffaf5 58%,#ffead6 100%)}
 .businessTrackHero[data-track=building-materials]{background:linear-gradient(110deg,#fff 0%,#fffaf1 58%,#f7e7c6 100%)}
 .businessTrackHero[data-track=kiosk]{background:linear-gradient(110deg,#fff 0%,#f4f9ff 58%,#e6f3ff 100%);color:#0f172a}.businessTrackHero[data-track=kiosk] p{color:#475569}
@@ -129,6 +130,7 @@ a.card:hover{border-color:var(--learn-accent);box-shadow:0 5px 18px rgba(var(--a
 .businessHeroVisual[data-track=board-game]{background:linear-gradient(135deg,#f5f3ff,#ddd6fe)}
 .businessHeroVisual[data-track=restaurant]{background:linear-gradient(135deg,#fff7ed,#fed7aa)}
 .businessHeroVisual[data-track=pharmacy]{background:linear-gradient(135deg,#ecfdf5,#bbf7d0)}
+.businessHeroVisual[data-track=recipe-food-cost]{background:linear-gradient(135deg,#f0fdf4,#bbf7d0)}
 .businessHeroVisual[data-track=pet-supply]{background:linear-gradient(135deg,#fff7ed,#fed7aa)}
 .businessHeroVisual[data-track=building-materials]{background:linear-gradient(135deg,#fff7ed,#f2cf9f)}
 .businessHeroIcon{position:absolute;left:46px;top:42px;z-index:2;font-size:68px;filter:drop-shadow(0 10px 12px rgba(15,23,42,.13))}
