@@ -1,5 +1,5 @@
 // app/(admin)/admin/system-health/page.tsx
-// gate: อยู่ใน system-health/layout.tsx (requirePlatformAdminPage)
+// Checked here as well as in the layout: Next renders the page beside its layout.
 //
 // รวมของที่มีอยู่แล้วเป็นหน้าเดียว — ไม่สร้าง subsystem ใหม่:
 //   - DB/Redis: read ใหม่ (เล็ก, read-only) เพราะยังไม่มีทางดูมาก่อนเลย
@@ -8,6 +8,7 @@
 //   - Channel Health / Failure Incidents: เพิ่ม read ข้ามร้าน (ของเดิม tenant-scoped
 //     อย่างเดียว / ไม่มี list เลย) เพราะหน้านี้เป็นภาพรวมทั้งแพลตฟอร์ม
 import "server-only";
+import { requirePlatformAdminPage } from "@/lib/auth/platform-page";
 import {
   getDbHealth,
   getRedisHealth,
@@ -32,6 +33,7 @@ export default async function SystemHealthPage(
     searchParams?: Promise<{ window?: string }>;
   }
 ) {
+  await requirePlatformAdminPage();
   const searchParams = await props.searchParams;
   const requested = Number(searchParams?.window);
   const windowMinutes = ALLOWED_WINDOWS.includes(requested) ? requested : 60;
