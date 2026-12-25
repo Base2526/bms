@@ -5,6 +5,7 @@
 #   deploy.sh --check            read-only: compare this commit with the server and its database
 #   deploy.sh --migrations-done  confirm that the listed migrations were applied by hand
 #   deploy.sh --rollback         go back to the images that ran before the last switch
+#   deploy.sh --history          read-only: every deployment so far, also from the copy on this machine
 #
 # The server has too little memory to build, so images are built here. Nothing on the live site
 # changes before the typed confirmation. Settings: .env.deploy (see deploy.env.example).
@@ -15,6 +16,7 @@ MODE=deploy; MIGRATIONS_DONE=no
 for arg in "$@"; do case "$arg" in
   --check) MODE=check ;;
   --rollback) MODE=rollback ;;
+  --history) MODE=history ;;
   --migrations-done) MIGRATIONS_DONE=yes ;;
   *) echo "ไม่รู้จักตัวเลือก $arg" >&2; exit 2 ;;
 esac; done
@@ -23,7 +25,19 @@ say() { printf '\n== %s\n' "$*"; }
 stop() { printf '\nหยุด: %s\n' "$*" >&2; exit 1; }
 setting() { sed -n "s/^$1=//p" .env.deploy | tail -1 | tr -d '\r'; }
 compose() { docker compose --env-file .env.prod -f docker-compose.yml -f docker-compose.prod.yml "$@"; }
-confirm() { local answer; printf '\n%s\nพิมพ์ yes เพื่อทำต่อ: ' "$1"; read -r answer || answer=; [ "$answer" = yes ]; }
+# Keys pressed while waiting, or a half-deleted Thai letter, can sit invisibly in front of a typed yes.
+# So ask again and show what arrived, instead of ending the round. No answer is ever taken as a yes.
+confirm() {
+  local answer try
+  printf '\n%s\n' "$1"
+  for try in 1 2 3 4 5; do
+    printf 'พิมพ์ yes เพื่อทำต่อ หรือ no เพื่อหยุด: '
+    read -r answer || return 1
+    case "$(printf '%s' "$answer" | LC_ALL=C tr -d '\000-\040\177' | LC_ALL=C tr 'A-Z' 'a-z')" in yes) return 0 ;; no) return 1 ;; esac
+    printf 'ไม่ใช่ yes หรือ no (ได้รับ %q) ลองพิมพ์ใหม่\n' "$answer"
+  done
+  return 1
+}
 
 [ -f .env.deploy ] || stop "ไม่มีไฟล์ .env.deploy (รันจากเครื่องนักพัฒนา ไม่ใช่บนเซิร์ฟเวอร์) คัดลอกจาก deploy/cloud/deploy.env.example แล้วใส่ค่า"
 [ -f .env.prod ] || stop "ไม่มีไฟล์ .env.prod"
@@ -53,23 +67,47 @@ pace() {
   date +%s >"$LAST_SSH"
 }
 
-# Named in the server's deployment history.
+# Named in the server's deployment history. The text is base64 on the command line, "-" when empty.
 FROM=$(hostname 2>/dev/null | cut -d. -f1 | tr -cd 'A-Za-z0-9-') || true
+encoded() { if [ -n "$1" ]; then printf '%s' "$1" | base64 | tr -d '\n'; else printf '%s' -; fi; }
+WHO64=$(encoded "$(git config user.name || id -un)")
+NOTE64=-
+
+# A copy outside the checkout, so the history outlives the server and a new clone. Lines are only added:
+# a server that lost its history must not empty the copy.
+HISTORY_COPY=$HOME/bms-deploy/history.log
+keep_history() { # history lines on stdin
+  { mkdir -p "${HISTORY_COPY%/*}" && touch "$HISTORY_COPY" \
+    && awk -v copy="$HISTORY_COPY" 'BEGIN { while ((getline line < copy) > 0) seen[line] = 1 } /^[0-9]/ && !($0 in seen)' >>"$HISTORY_COPY"; } \
+    || echo "เก็บสำเนาประวัติลงเครื่องนี้ไม่ได้: $HISTORY_COPY" >&2
+}
+
+# "Prepared" matters only when nothing followed it, so it is hidden once the same release has a result.
+show_history() { # short|full
+  awk -F '  ' -v view="$1" '
+    function show(line) { if (view == "short") sub(/  [|]  .*/, "", line); else sub(/  [|]  /, "\n        ", line); print "    " line }
+    { if (held != "" && $3 != commit) show(held); held = "" }
+    $2 == "เตรียมแล้ว" { held = $0; commit = $3; next }
+    { show($0) }
+    END { if (held != "") show(held) }' "$HISTORY_COPY" 2>/dev/null || true
+}
 
 remote() { # action commit [archive-sha] [job]
   pace
   { [ "$1" != status ] || echo "READINESS_B64='$(base64 <db/checks/schema-readiness.sql | tr -d '\n')'"
-    cat deploy/cloud/remote.sh; } | ssh "${SSH_OPTIONS[@]}" "$HOST" "bash -s -- $1 $DIR ${2:-none} ${3:-none} ${4:+$4 ${FROM:-unknown}}"
+    cat deploy/cloud/remote.sh; } | ssh "${SSH_OPTIONS[@]}" "$HOST" "bash -s -- $1 $DIR ${2:-none} ${3:-none} ${4:+$4 ${FROM:-unknown} $WHO64 $NOTE64}"
 }
 
 # The server finishes the work even if SSH drops (ssh then exits 255). Asking again with the same
 # job name shows the result, or starts the work if the first request never arrived.
 job() { # action [commit] [archive-sha]
-  local id try code
+  local id try code log=.test-output/deploy/last-job.log
+  mkdir -p "${log%/*}"
   id="$1-$(date +%Y%m%d-%H%M%S)-$$"
   for try in 1 2 3 4 5 6 7 8 9 10; do
     [ "$try" = 1 ] || echo "SSH หลุด งานที่เริ่มแล้วยังทำต่อบนเซิร์ฟเวอร์ จะต่อกลับไปดูผล (ครั้งที่ $try จาก 10)"
-    code=0; remote "$1" "${2:-none}" "${3:-none}" "$id" || code=$?
+    code=0; remote "$1" "${2:-none}" "${3:-none}" "$id" | tee "$log" || code=$?
+    sed -n 's/^บันทึก: //p' "$log" | keep_history
     [ "$code" = 255 ] || return "$code"
   done
   return 255
@@ -104,8 +142,18 @@ tidy_here() { # commit to keep
     | while read -r image; do docker rmi "$image" </dev/null >/dev/null && echo "ลบ image เก่าบนเครื่องนี้ $image"; done
 }
 
+if [ "$MODE" = history ]; then
+  if LINES_THERE=$(remote history); then sed -n 's/^HISTORY //p' <<<"$LINES_THERE" | keep_history
+  else echo "ต่อเซิร์ฟเวอร์ไม่ได้ แสดงจากสำเนาบนเครื่องนี้ ซึ่งอาจไม่ใช่ล่าสุด"; fi
+  say "ประวัติ deploy ทั้งหมด"
+  show_history full
+  printf '\nสำเนาบนเครื่องนี้: %s\n' "$HISTORY_COPY"; exit 0
+fi
+
 if [ "$MODE" = rollback ]; then
   confirm "ย้อน web และ ws กลับไปรุ่นก่อนหน้า (เว็บหลุดช่วงสั้น ๆ ฐานข้อมูลไม่ถูกย้อน)" || stop "ยกเลิกแล้ว ไม่มีอะไรเปลี่ยน"
+  printf 'เหตุผลสั้น ๆ สำหรับประวัติ (กด Enter เพื่อข้าม): '; read -r REASON || REASON=
+  [ -z "$REASON" ] || NOTE64=$(encoded "เหตุผล: ${REASON:0:200}")
   job rollback || stop "ย้อนกลับไม่สำเร็จ หรือต่อ SSH ไม่ได้ ตรวจด้วย --check"
   say "ย้อนกลับแล้ว ลอง login และ POS"; exit 0
 fi
@@ -125,8 +173,16 @@ grep -qx READINESS_DONE <<<"$STATUS" || stop "ผลตรวจ migration ไ�
 RUNNING=$(value RUNNING_WEB)
 echo "กำลังรัน web ${RUNNING:0:9} · ws $(value RUNNING_WS | cut -c1-9) · ผล deploy ล่าสุด $(value LAST_RESULT)"
 echo "ดิสก์ว่าง: ที่เก็บไฟล์สำรอง $(value BACKUP_FREE_MB) MB · Docker $(value DOCKER_FREE_MB) MB"
-HISTORY=$(sed -n 's/^HISTORY /    /p' <<<"$STATUS")
-[ -z "$HISTORY" ] || printf 'ประวัติ deploy ล่าสุด:\n%s\n' "$HISTORY"
+HISTORY=$(sed -n 's/^HISTORY //p' <<<"$STATUS")
+if [ -n "$HISTORY" ]; then
+  keep_history <<<"$HISTORY"
+  echo "ประวัติ deploy ล่าสุด:"; show_history short | tail -n 5
+  # The release the last result left running. Empty after a rollback that failed.
+  EXPECTED=$(awk -F '  ' '$2 == "สำเร็จ" || $2 == "ย้อนกลับ" { live = $3 }
+    $2 == "ล้มเหลว" && $4 ~ /^ย้อนกลับ/ { live = ""; if (split($4, part, " ") == 3) live = part[2] } END { print live }' <<<"$HISTORY")
+  [ -z "$EXPECTED" ] || [ "$EXPECTED" = "${RUNNING:0:9}" ] \
+    || echo "⚠ รุ่นที่รันอยู่ ${RUNNING:0:9} ไม่ตรงกับประวัติล่าสุด ${EXPECTED} อาจมีคนเปลี่ยนโดยไม่ผ่านสคริปต์นี้"
+fi
 
 BLOCKED=
 block() { BLOCKED=yes; echo "✗ $*"; }
@@ -193,6 +249,10 @@ if [ "$MODE" = check ]; then
 fi
 [ -z "$SAME_APP$TROUBLE" ] || confirm "อ่านคำเตือน ⚠ ข้างบนก่อน ตอนนี้ยังไม่ได้ build หรือเปลี่ยนอะไรบนเซิร์ฟเวอร์" \
   || stop "ยกเลิกแล้ว ไม่มีอะไรเปลี่ยน"
+
+NOTE="เริ่ม $(TZ=ICT-7 date '+%d/%m %H:%M') · ไม่มี migration ใหม่"
+[ -z "$NEW" ] || NOTE="${NOTE%ไม่มี*}ยืนยันว่ารัน migration แล้ว: $(sed -E 's#^db/migrations/##; s/__.*//' <<<"$NEW" | paste -s -d , -)"
+NOTE64=$(encoded "$NOTE")
 
 ARCHIVE_SHA=loaded
 if [ "$(value HAS_IMAGES)" = yes ]; then

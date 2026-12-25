@@ -2,6 +2,7 @@
 # Server half of deploy/cloud/deploy.sh. Do not run by hand; deploy.sh sends it over SSH.
 #
 #   status            read-only: what runs, free disk, migrations the database is missing
+#   history           read-only: every line of history.log
 #   prepare           keep the running images, load the new ones, back up the database
 #   switch, rollback  recreate web and ws
 #
@@ -11,13 +12,16 @@
 # It never builds, never applies a migration, never touches Postgres/Redis containers, and never
 # deletes a backup. After a successful switch it removes older images and uploads, but only those
 # with a name this script gives, and never the running release or the one to roll back to.
-# An upload never outlives the round it was sent for. history.log gets one line per result.
+# An upload never outlives the round it was sent for. history.log gets one line per result and is
+# never shortened.
 set -euo pipefail
 umask 077
 
 ACTION=${1:-}; DIR=${2:-}; COMMIT=${3:-}; ARCHIVE_SHA=${4:-none}
 JOB=${5:-$ACTION-$(date +%Y%m%d-%H%M%S)}
 FROM=${6:-server}
+# Free text (a person's name, a reason) travels as base64, so it can never become part of a command.
+WHO64=${7:--}; NOTE64=${8:--}
 SHORT=${COMMIT:0:9}
 ARCHIVE="$HOME/bms-$SHORT-${ARCHIVE_SHA:0:12}.tar.gz"
 STATE="$HOME/bms-deploy"
@@ -31,6 +35,7 @@ commit_of() { local id; id=$(container "$1"); [ -n "$id" ] && docker exec "$id" 
 revision_of() { docker image inspect "$1" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' 2>/dev/null || true; }
 arch_of() { docker image inspect "$1" --format '{{.Architecture}}'; }
 free_mb() { df -Pm "$1" | awk 'NR==2 {print $4}'; }
+history_lines() { sed 's/^/HISTORY /' "$STATE/history.log" 2>/dev/null || true; }
 building() { pgrep -f 'docker.*compose.*(--build| build )|next build' >/dev/null; }
 
 status() {
@@ -46,7 +51,7 @@ status() {
   # "running" without the lock means the server stopped halfway; it must not block for ever.
   if [ "$last" = running ] && flock -n "$STATE/lock" true; then last=interrupted; fi
   echo "LAST_RESULT=$last"
-  tail -n 5 "$STATE/history.log" 2>/dev/null | sed 's/^/HISTORY /' || true
+  history_lines
   # The last time this commit went live, or was taken off again.
   grep -aE "  (สำเร็จ|ย้อนกลับ)  $SHORT  แทน |  ล้มเหลว  $SHORT  ย้อนกลับ|  ย้อนกลับ  [^ ]+  แทน $SHORT  " "$STATE/history.log" 2>/dev/null \
     | tail -n 1 | sed 's/^/SEEN /' || true
@@ -91,14 +96,31 @@ sweep() {
     -regex '.*/bms-[0-9a-f]{9}-[0-9a-f]{12}\.tar\.gz' -delete -printf 'ลบไฟล์ส่งค้าง %f\n'
 }
 
+# Two spaces separate the fields of a history line, so typed text must not contain them.
+plain() { # base64
+  [ "$1" = - ] || printf '%s' "$1" | base64 -d 2>/dev/null | tr -d '\000-\037\177|' | tr -s ' ' || true
+}
+
+# Everyone logs in as the same user and a git name can be anything, but the key of this connection is
+# known to sshd. Only its fingerprint is kept.
+key_of_connection() {
+  local ip port
+  read -r ip port _ <<<"${SSH_CONNECTION:-}" || true
+  [ -z "$port" ] || journalctl -q --no-pager -o cat --since -10min -t sshd -t sshd-session 2>/dev/null \
+    | grep -F " from $ip port $port " | grep -oE 'SHA256:[A-Za-z0-9+/]{43}' | tail -n 1 || true
+}
+
 # Thai time without needing the server's time zone data. A full disk must not turn a good switch into a failure.
-record() { # result text
-  local line; line="$(TZ=ICT-7 date '+%d/%m/%Y %H:%M')  $1  $2  จาก $FROM"
+record() { # result text [detail]
+  local line who note
+  who=$(plain "$WHO64"); note=$(plain "$NOTE64")
+  line="$(TZ=ICT-7 date '+%d/%m/%Y %H:%M')  $1  $2  จาก $FROM  โดย ${who:-ไม่ทราบ}  |  ${3:+$3 · }${note:+$note · }key ${DEPLOY_KEY:-ไม่ทราบ}"
   echo "$line" >>"$STATE/history.log" && echo "บันทึก: $line" || echo "บันทึกประวัติไม่ได้: $line"
 }
 
 prepare_now() {
   STAMP=$(date +%Y%m%d-%H%M%S)
+  STEP=เก็บรุ่นเดิม
   sweep || true
   local service id image
   for service in web ws; do
@@ -110,6 +132,7 @@ prepare_now() {
   done
   echo "ROLLBACK=rollback-$STAMP"
 
+  STEP='โหลด image'
   # Loading only adds images. It comes before the backup, so the upload is gone as early as possible.
   if [ "$ARCHIVE_SHA" != loaded ]; then
     echo "$ARCHIVE_SHA  $ARCHIVE" | sha256sum -c --quiet - || die "ไฟล์ image ที่ส่งมาไม่ถูกต้อง เรียกคำสั่งเดิมเพื่อส่งใหม่"
@@ -121,9 +144,11 @@ prepare_now() {
     # An image for another processor would load and then fail to start.
     [ "$(arch_of "myapp-$service:$SHORT")" = "$(arch_of "myapp-$service:rollback-$STAMP")" ] || die "image $service สร้างมาสำหรับชิปคนละแบบกับเซิร์ฟเวอร์"
   done
+  STEP=สำรองฐาน
   backup
   printf '%s\n' "$COMMIT rollback-$STAMP" >"$STATE/prepared"
   finish "PREPARED-$SHORT"
+  record เตรียมแล้ว "$SHORT  ยังไม่สลับ" "สำรอง bms-before-$SHORT-$STAMP.dump"
 }
 
 recreate() { # tag
@@ -171,7 +196,7 @@ switch_now() {
   if recreate "$SHORT" && healthy && [ "$(commit_of web)" = "$COMMIT" ] && [ "$(commit_of ws)" = "$COMMIT" ]; then
     echo "$tag" >"$STATE/rollback-tag"; rm -f "$STATE/prepared"
     finish "OK-$SHORT"
-    record สำเร็จ "$SHORT  แทน ${before:0:9}"
+    record สำเร็จ "$SHORT  แทน ${before:0:9}" "สลับใน $SECONDS วินาที · สำรอง bms-before-$SHORT-${tag#rollback-}.dump"
     cleanup "$tag" || echo "เก็บกวาดไม่ครบ รุ่นใหม่ใช้งานได้ตามปกติ"
     return 0
   fi
@@ -191,7 +216,7 @@ rollback_now() {
   tag=$(cat "$STATE/rollback-tag" 2>/dev/null) || die "ไม่มีรุ่นก่อนหน้าให้ย้อนกลับ"
   before=$(commit_of web)
   if recreate "$tag" && healthy; then
-    now=$(commit_of web); finish "OK-$tag"; record ย้อนกลับ "${now:0:9}  แทน ${before:0:9}"
+    now=$(commit_of web); finish "OK-$tag"; record ย้อนกลับ "${now:0:9}  แทน ${before:0:9}" "สลับใน $SECONDS วินาที"
   else
     finish "ROLLBACK-FAILED-$tag"; record ล้มเหลว "$tag  ย้อนกลับไม่สำเร็จ เว็บอาจล่ม"; return 1
   fi
@@ -201,12 +226,13 @@ rollback_now() {
 # detached from the SSH session. It keeps the lock (fd 9) until it ends, and leaves its exit code.
 start() {
   exec 9>"$STATE/lock"; flock -n 9 || die "มีการ deploy อื่นทำงานอยู่"
+  export DEPLOY_KEY; DEPLOY_KEY=$(key_of_connection)
   # git may leave a cleanup process behind; it must not inherit the lock.
   if [ "$ACTION" = prepare ] && ! (update_code) 9>&-; then
-    rm -f "$ARCHIVE"; record ล้มเหลว "$SHORT  ขั้นเตรียม เว็บยังเป็นรุ่นเดิม"; exit 1
+    rm -f "$ARCHIVE"; record ล้มเหลว "$SHORT  ขั้นเตรียม (ดึงโค้ด) เว็บยังเป็นรุ่นเดิม"; exit 1
   fi
   echo running >"$STATE/last-result"
-  setsid nohup bash deploy/cloud/remote.sh "$ACTION-now" "$DIR" "$COMMIT" "$ARCHIVE_SHA" "$JOB" "$FROM" >"$STATE/$JOB.log" 2>&1 </dev/null &
+  setsid nohup bash deploy/cloud/remote.sh "$ACTION-now" "$DIR" "$COMMIT" "$ARCHIVE_SHA" "$JOB" "$FROM" "$WHO64" "$NOTE64" >"$STATE/$JOB.log" 2>&1 </dev/null &
   exec 9>&-
 }
 
@@ -225,7 +251,7 @@ ended() { # exit code of the detached half
   if [ "$(cat "$STATE/last-result")" = running ]; then
     echo "FAILED-${ACTION%-now}" >"$STATE/last-result" || true
     case "$ACTION" in
-      prepare-now) record ล้มเหลว "$SHORT  ขั้นเตรียม เว็บยังเป็นรุ่นเดิม" ;;
+      prepare-now) record ล้มเหลว "$SHORT  ขั้นเตรียม (${STEP:-เริ่มงาน}) เว็บยังเป็นรุ่นเดิม" ;;
       *) record ล้มเหลว "$SHORT  ขั้น ${ACTION%-now} ไม่สำเร็จ" ;;
     esac
   fi
@@ -236,8 +262,9 @@ main() {
   case "$DIR" in /*) ;; *) die "ไม่ได้ระบุโฟลเดอร์" ;; esac
   [[ "$JOB" =~ ^[a-z0-9-]+$ ]] || die "ชื่องานไม่ถูกต้อง"
   [[ "$FROM" =~ ^[A-Za-z0-9-]+$ ]] || die "ชื่อเครื่องไม่ถูกต้อง"
+  [[ "$WHO64$NOTE64" =~ ^[A-Za-z0-9+/=-]+$ ]] || die "ข้อมูลสำหรับประวัติไม่ถูกต้อง"
   cd "$DIR"
-  if [ "$ACTION" = status ]; then status; return; fi
+  case "$ACTION" in status) status; return ;; history) history_lines; return ;; esac
   mkdir -p "$STATE"
   case "$ACTION" in *-now) trap 'ended $?' EXIT ;; esac
   case "$ACTION" in
