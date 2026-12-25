@@ -556,6 +556,14 @@ export type CancelDepositResult =
   | { status: "FORFEITED"; forfeited: number }
   | { status: "INVALID"; reason: string };
 
+/**
+ * Payments that go back with the deposit. An order that ends with its deposit returns all its cash, including
+ * deposits from before 9.2 stored a key. On an order the customer keeps, only the deposit's own payments count:
+ * takeDeposit() and addToDeposit() are the only ones that store a key.
+ */
+const DEPOSIT_PAYMENT = `(p.idempotency_key IS NOT NULL OR EXISTS (
+  SELECT 1 FROM bms_orders o WHERE o.tenant_id = p.tenant_id AND o.id = p.order_id AND o.status IN ('PENDING','CANCELLED')))`;
+
 /** What is left of payment `p` after refunds and returns already recorded against it. */
 const UNREFUNDED_AMOUNT = `GREATEST(0, p.amount - p.refunded_amount - COALESCE((
   SELECT SUM(a.amount) FROM bms_pos_refund_allocations a
@@ -569,8 +577,9 @@ const UNREFUNDED_AMOUNT = `GREATEST(0, p.amount - p.refunded_amount - COALESCE((
  * ถ้าไม่ได้หยิบจากลิ้นชัก (`cashRefundFrom: "OTHER"`) จะไม่ลงให้ · ผู้ทำต้องมีสิทธิ์
  * `pos.deposit.cancel` ซึ่งผู้เรียกตรวจแล้ว จึงบันทึกคนเดียวกันเป็นผู้อนุมัติ แบบเดียวกับการคืนสินค้า
  *
- * การยกเลิกบิล (คืน reserved) ทำโดยผู้เรียกผ่าน cancelOrder เพื่อให้เส้นทางคืนของ
- * มีที่เดียว
+ * บิลที่ยังรอชำระถูกยกเลิกไปด้วยผ่าน cancelOrderInTx เพื่อให้เส้นทางคืนของมีที่เดียว ·
+ * บิลที่เลยขั้นนั้นแล้ว (ข้อมูลเก่าที่สลิปเต็มยอดถูกยืนยันทับมัดจำ) ลูกค้าจ่ายครบแล้ว จึงปิดเฉพาะมัดจำ
+ * และคืนเฉพาะเงินของมัดจำเอง
  */
 export async function closeDeposit(input: {
   tenantId: string;
@@ -616,7 +625,7 @@ export async function closeDeposit(input: {
       `SELECT COALESCE((SELECT SUM(${UNREFUNDED_AMOUNT})
                           FROM bms_payments p
                          WHERE p.tenant_id = $1 AND p.order_id = $2 AND p.method = 'CASH'
-                           AND p.status = 'CONFIRMED'), 0) AS total,
+                           AND p.status = 'CONFIRMED' AND ${DEPOSIT_PAYMENT}), 0) AS total,
               COALESCE((SELECT amount FROM bms_pos_cash_movements
                          WHERE tenant_id = $1 AND idempotency_key = $3), 0) AS recorded`,
       [input.tenantId, input.orderId, cashOutKey]
@@ -657,10 +666,10 @@ export async function closeDeposit(input: {
       `SELECT status FROM bms_orders WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
       [input.tenantId, input.orderId]
     );
-    // The order may have been cancelled some other way: its goods went back then, so only the
-    // deposit is left to close.
-    const alreadyCancelled = order.rows[0]?.status === "CANCELLED";
-    if (!alreadyCancelled && !(await cancelOrderInTx(client, input.tenantId, input.orderId))) {
+    // Only an unpaid order goes away with its deposit. One already cancelled gave its goods back then,
+    // and one paid in full, packed or shipped still belongs to the customer.
+    const cancelsOrder = order.rows[0]?.status === "PENDING";
+    if (cancelsOrder && !(await cancelOrderInTx(client, input.tenantId, input.orderId))) {
       await client.query("ROLLBACK");
       return { status: "INVALID", reason: "บิลนี้ไม่ได้อยู่ในสถานะที่ยกเลิกและคืนของจองได้" };
     }
@@ -679,7 +688,7 @@ export async function closeDeposit(input: {
             SET refunded_amount = p.refunded_amount + ${UNREFUNDED_AMOUNT},
                 refunded_at = COALESCE(p.refunded_at, now()), updated_at = now()
           WHERE p.tenant_id = $1 AND p.order_id = $2 AND p.method = 'CASH' AND p.status = 'CONFIRMED'
-            AND ${UNREFUNDED_AMOUNT} > 0
+            AND ${DEPOSIT_PAYMENT} AND ${UNREFUNDED_AMOUNT} > 0
           RETURNING p.id`,
         [input.tenantId, input.orderId]
       )).rows.map((row) => row.id);
@@ -701,11 +710,11 @@ export async function closeDeposit(input: {
       `INSERT INTO bms_audit_log (tenant_id, actor, action, target, meta)
        VALUES ($1,$2,'pos.deposit.close',$3,$4)`,
       [input.tenantId, input.actorUserId, input.orderId,
-        JSON.stringify({ outcome: input.outcome, reason, depositPaid: paid, ...(cashOut > 0 ? { cashOut, refundedPaymentIds } : {}) })]
+        JSON.stringify({ outcome: input.outcome, reason, depositPaid: paid, ...(cancelsOrder ? {} : { orderKept: order.rows[0]?.status ?? null }), ...(cashOut > 0 ? { cashOut, refundedPaymentIds } : {}) })]
     );
-    if (!alreadyCancelled) await enqueueOrderStatusEmailInTx(client, input.tenantId, input.orderId, "cancelled");
+    if (cancelsOrder) await enqueueOrderStatusEmailInTx(client, input.tenantId, input.orderId, "cancelled");
     await client.query("COMMIT");
-    if (!alreadyCancelled) await afterOrderCancellationCommitted(input.tenantId, input.orderId);
+    if (cancelsOrder) await afterOrderCancellationCommitted(input.tenantId, input.orderId);
     return closed;
   } catch (err) {
     try { await client.query("ROLLBACK"); } catch {}

@@ -116,6 +116,11 @@ test("หน้าภาพรวมกะคิดเงินสดด้ว�
   assert.match(cashSalesSub, /pay\.method = 'CASH'/, "subquery ที่เล็งไม่ใช่ตัวที่รวมเงินสด — เล็งเทสใหม่");
   assert.match(cashSalesSub, /voided_at IS NULL/,
     "cash_sales ของหน้าภาพรวมกะต้องตัดบิลที่ถูกยกเลิกออก เหมือน POS_SHIFT_CASH_SQL");
+  const beforeRefundAlias = overview.slice(0, overview.lastIndexOf(") AS cash_refunds"));
+  const cashRefundsSub = beforeRefundAlias.slice(beforeRefundAlias.lastIndexOf("FROM bms_pos_refund_allocations"));
+  assert.match(cashRefundsSub, /a\.method = 'CASH'/, "subquery ที่เล็งไม่ใช่ตัวที่รวมเงินสดที่คืน — เล็งเทสใหม่");
+  assert.match(cashRefundsSub, /pr\.is_void = FALSE/,
+    "ยอดขายของบิลที่ void ถูกตัดไปแล้ว ถ้าขาคืนยังนับ เงินที่ควรมีจะขาดไปเท่ายอดบิลนั้น");
 
   // เลขคณิตต้องมีชุดเดียว: ตัวห่อของหน้านี้ต้องเรียก drawerExpectedFrom ไม่ใช่คิดเอง
   const expectedFn = pos.slice(pos.indexOf("const expected = (row: any) =>"));
