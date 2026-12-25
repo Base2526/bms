@@ -1785,3 +1785,9 @@ ending the round. Details: [cloud-deploy.md](architecture/cloud-deploy.md#ปร
   delivery statement needs access to every branch.
 - Live events: board-game calls reach the register, and reservation and pass payments refresh screens (`10.186`).
 - Meta retries take one job per shop in turn. A deploy builds again when `NEXT_PUBLIC_*` changed.
+
+**Running version, and page-level platform checks (2026-12-25; branch `claude/admin-version-20261225`, no migration, not deployed).**
+- `/admin/env`, `/admin/system-health` and `/admin/operations-schedule` now check for a platform admin themselves, before reading
+  anything, as well as in their layout.
+- Platform admins see the running commit under the left menu and, with the one of `ws`, on `/admin/system-health`.
+- `ws` now receives the stop signal, so a deploy tells its clients to reconnect instead of cutting them off.

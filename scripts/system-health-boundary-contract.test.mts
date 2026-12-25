@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, globSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import test from "node:test";
@@ -66,6 +66,25 @@ test("system-health reads are platform gated and display failures as warning dat
   assert.match(page, /listLatestJobRunPerJob\(\)\.catch\(/);
   assert.match(page, /getDbHealth\(\)/);
   assert.doesNotMatch(page, /recordJobRun|INSERT INTO|UPDATE bms_|DELETE FROM/);
+});
+
+test("a platform page that reads data on the server checks the visitor itself", () => {
+  // Next renders the page beside its layout, so the layout's check alone is not enough.
+  const admin = path.join(root, "apps/web/app/(admin)/admin");
+  const checked: string[] = [];
+  for (const file of globSync("**/page.tsx", { cwd: admin })) {
+    const source = readFileSync(path.join(admin, file), "utf8").replace(/\r\n/g, "\n");
+    if (/^\s*["']use client["']/m.test(source) || !/from "@\/lib\//.test(source)) continue;
+    let folder = path.dirname(path.join(admin, file)), gated = false;
+    for (; folder.startsWith(admin); folder = path.dirname(folder)) {
+      const layout = path.join(folder, "layout.tsx");
+      if (existsSync(layout) && readFileSync(layout, "utf8").includes("requirePlatformAdminPage()")) gated = true;
+    }
+    if (!gated) continue;
+    checked.push(file.replaceAll("\\", "/"));
+    assert.match(source, /export default async function \w+\([\s\S]*?\) \{\n  await requirePlatformAdminPage\(\);\n/, file);
+  }
+  assert.deepEqual(checked.sort(), ["env/page.tsx", "operations-schedule/page.tsx", "system-health/page.tsx"]);
 });
 
 test("system-health platform gate denies missing, staff and uncertain identities", async () => {

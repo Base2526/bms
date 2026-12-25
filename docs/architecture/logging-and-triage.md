@@ -168,6 +168,7 @@ before comparing trends or claiming a production fix.
 
 Use read-only, parameterized queries or the authenticated admin API for inspection. Do not copy
 raw tokens, customer data, request bodies or database credentials into an issue or AI prompt.
+The commit running now is on `/admin/system-health` ([what each label means](cloud-deploy.md#ดูว่า-production-ใช้รุ่นไหนอยู่)).
 `/admin/system-health` is read-only and summarizes current signals; it is not a replacement for
 the time-ordered log and process/container logs. When PostgreSQL is unavailable, `system_logs`
 cannot capture the database outage itself, so check durable container output as well.

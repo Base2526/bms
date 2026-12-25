@@ -33,7 +33,7 @@ Test names leave out `-contract.test.mts`.
 | 2.4 | Sales could have the assistant summarise a chat they neither own nor help with | `customer-branch-scope-db` runs the tool | VERIFIED |
 | 2.5 | The follow-up queue showed other people's chats to Sales, and purchases of every branch to branch-limited staff. The score no longer claims "first sale" to someone who cannot see every branch | `customer-branch-scope-db` through GraphQL | VERIFIED |
 | 2.6 | A table call or waitlist change in a board-game shop never reached the tablet: the register's ticket lacked the permission. Every event of every Mobile subscription is now checked with the real ticket | `realtime-subscription-auth` | VERIFIED |
-| 2.7 | A statement imported by branch-limited staff reported other branches' orders as missing and used up its reference. The import is refused and the button is hidden | `delivery-branch-scope-db`, `delivery-partial-statement` browser smoke, extended for the button but not yet run on a build with this change | FIXED |
+| 2.7 | A statement imported by branch-limited staff reported other branches' orders as missing and used up its reference. The import is refused and the button is hidden | `delivery-branch-scope-db`, `delivery-partial-statement` browser smoke, extended for the button: fails on the build before this change, passes on `c6031e4a2` | VERIFIED |
 | 2.8 | After `.env.prod` changed, a deploy of the same commit reused the image with the old `NEXT_PUBLIC_*` values. The image carries a digest of them; both machines compare it and build again. Values are never printed | `cloud-deploy` runs the build step with a stand-in Docker | VERIFIED |
 | 2.9 | Payments for table reservations and passes sent no live event. Migration `10.186` finds the branch | `realtime-domain-db` | VERIFIED |
 | 2.10 | One shop with many waiting Meta messages used the whole run, and one failing shop stopped the rest. Now one job per shop in each round, longest waiting first, and a failing shop is left for the next run. If nothing at all worked, the job still fails visibly | `inbox-durability-db` | VERIFIED |
@@ -53,9 +53,9 @@ Limits: 2.8 was not run against the real server, and the first deploy after it a
 1. Put `SLACK_WEBHOOK_URL` in `.env.prod` on the server. Until then alerts stay silent.
 2. Confirm that `NEXT_PUBLIC_SUPPORT_TO_EMAIL` is an address someone reads. It is built into the pages, so changing it needs a new build
    (since 2.8 the deploy script notices the change before the switch; once a commit is live, a new commit is still needed).
-3. 1.4 came with `bfe1c39a2` (Base2526/bms#523). Do not deploy `develop` without this branch. The last production commit on record,
-   `4f2af9087`, does not contain it, but that was not checked on the server.
-4. If #523 has already been in use, this read-only query counts deposits whose returned cash still looks unrefunded. It changes nothing:
+3. 1.4 came with `bfe1c39a2` (Base2526/bms#523). Do not deploy `develop` without this branch. The deploy check of
+   2026-12-25 found `42a255a9b` on production, which contains #523 and not this fix.
+4. Because #523 is in use, run this read-only query. It counts deposits whose returned cash still looks unrefunded, and changes nothing:
 
    ```sql
    SELECT COUNT(DISTINCT d.id)
@@ -68,8 +68,8 @@ Limits: 2.8 was not run against the real server, and the first deploy after it a
 
 5. Customers already suppressed by a shop problem before this change stay suppressed for that month. Restoring them was not part of this work.
 
-6. Apply `10.186` before or after the web deploy, in either order. Apply the whole file: it holds the grants the trigger needs.
-   Payments work without it.
+6. `10.186` is applied on production (the owner's check of its five results, 2026-12-25). Other databases need the whole file, in
+   either order with the web deploy: it holds the grants the trigger needs.
 7. For 2.3, this read-only query lists open deposits on orders that are no longer waiting for payment. Closing one now keeps the order:
 
    ```sql
@@ -82,15 +82,16 @@ Limits: 2.8 was not run against the real server, and the first deploy after it a
 
 ## Final checks of section 2
 
-The pull request was opened before every check had ended. Nothing had failed by then. Run on `759bdaee5`; later commits change documents only.
+Run on `759bdaee5`, after which only documents changed; the build and the browser smokes on the merge into `develop`, `c6031e4a2`.
 
 | Check | Result |
 | --- | --- |
 | `release:features:check`, `regression:inventory`, `typecheck` | exit 0 each |
 | The contract tests of items 2.1–2.10 | passed one by one on throwaway databases or stand-ins; `realtime-domain-db` fails without `10.186` |
-| `npm run test:pure`, `npm run test:db:suite` | IN-PROGRESS |
-| Production build and `npm run browser:pr` | TODO |
-| The delivery page at 1280 and 390 px in Thai and English | TODO, covered by the `delivery-partial-statement` smoke |
+| `npm run test:pure` | exit 0 · 4,597 tests: 4,591 passed, 0 failed, 6 skipped |
+| `npm run test:db:suite` | exit 0 · 176 files, 1,587 passed, 0 failed, 3 skipped; `freemium-restored` is left out |
+| Production build and `npm run browser:pr` | exit 0 · 102 of 102 smokes passed |
+| The delivery page at 1280 and 390 px in Thai and English | passed, by the `delivery-partial-statement` smoke |
 
 ## Final checks of section 1
 
@@ -101,7 +102,7 @@ Run on `3dcca622a`; later commits change documents only. The gate steps ran side
 | `release:features:check`, `regression:inventory`, `typecheck`, production build | exit 0 each |
 | `npm run test:pure` | exit 0 · 4,595 tests: 4,589 passed, 0 failed, 6 skipped |
 | `npm run test:db:suite` | exit 0 · 176 files, 1,582 passed, 0 failed, 3 skipped; `freemium-restored` is left out |
-| `npm run browser:pr` (102 smokes) | IN-PROGRESS · 78 passed, 0 failed so far |
+| `npm run browser:pr` (102 smokes) | exit 0 · 102 of 102 passed |
 | CI of Base2526/bms#527 (`bacdd7b9b`) | GitGuardian, `database`, Mobile contracts, `linux-contract` and `windows-bootstrap` passed · `gate` still running · `macos-bootstrap` never ran: GitHub had no Mac runner for it |
 | Tests against the old code | The new tests fail there: support and route contracts, compose settings, deposits, campaigns and both browser smokes |
 | Changed pages in a browser | Board-game tables, campaigns, PDPA, Support and data deletion at 1280 and 390 px in Thai and English; the last three with and without a support address. The refund message on `/admin/payment` was checked through GraphQL and the page source, not in a browser |

@@ -1,6 +1,7 @@
 // app/admin/env/page.tsx
 import "server-only";
 import { cookies } from "next/headers";
+import { requirePlatformAdminPage } from "@/lib/auth/platform-page";
 import { getMessage, type Lang } from "@/i18n";
 import {
   DEFAULT_AI_PROVIDER,
@@ -37,7 +38,7 @@ export type ConfigDiagnostic = {
   title: string;
   detail: string;
 };
-// gate: อยู่ใน env/layout.tsx (requirePlatformAdminPage)
+// Checked here as well as in the layout: Next renders the page beside its layout.
 
 function maskValue(v: string) {
   if (!v) return "";
@@ -358,6 +359,7 @@ function buildConfigDiagnostics(t: (key: string, vars?: Record<string, string | 
 }
 
 export default async function EnvPage() {
+  await requirePlatformAdminPage();
   const lang = ((await cookies()).get("lang")?.value === "en" ? "en" : "th") as Lang;
   const t = (key: string, vars?: Record<string, string | number>) => getMessage(lang, key, vars);
 
