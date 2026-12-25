@@ -3,6 +3,7 @@ import { Redis } from 'ioredis';
 import { RedisPubSub } from 'graphql-redis-subscriptions';
 import type { RedisOptions } from 'ioredis';
 import { safePubSubLogValue } from './events.js';
+import { removeServiceRelease, reportServiceRelease } from './serviceRelease.js';
 
 const runtimeProcess = (globalThis as typeof globalThis & {
   process?: { env?: Record<string, string | undefined> };
@@ -115,6 +116,14 @@ export async function realtimeRedisPing(): Promise<boolean> {
 
 export async function readRealtimeRedisValue(key: string): Promise<string | null> {
   return publisher.get(key);
+}
+
+export async function reportRealtimeServiceRelease(service: string, member: string): Promise<void> {
+  await reportServiceRelease(publisher, service, member);
+}
+
+export async function removeRealtimeServiceRelease(service: string, member: string): Promise<void> {
+  await removeServiceRelease(publisher, service, member);
 }
 
 const ACQUIRE_LEASE_SCRIPT = `

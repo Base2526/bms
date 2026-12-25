@@ -700,8 +700,8 @@ test("the collapsed rail gives its own breathing room and every control reads as
   assert.match(sidebar, /background: 'var\(--app-surface-2\)',\r?\n\s*border: '1px solid var\(--app-border\)',/);
   // Controls without their own box (help pair, profile) rely on hover as the only affordance.
   assert.match(source("apps/web/app/globals.css"), /\.bms-sider-quiet:hover/);
-  assert.equal((sidebar.match(/className="bms-sider-quiet"/g) ?? []).length, 5,
-    "search, the assistant row, both identity targets and the collapsed avatar need a hover state");
+  assert.equal((sidebar.match(/className="bms-sider-quiet"/g) ?? []).length, 6,
+    "search, the assistant row, both identity targets, the collapsed avatar and the version line need a hover state");
   // The bottom cluster used to be three containers, each with its own divider and padding pair —
   // that is where its 191px went (223px collapsed, i.e. *more* than expanded). One container now.
   assert.equal((sidebar.match(/borderTop: '1px solid var\(--app-border\)'/g) ?? []).length, 1,
