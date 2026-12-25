@@ -50,7 +50,8 @@ export function flattenRecipeComposition(productSku: string, direct: RecipeCompo
     const key = JSON.stringify([item.sku, item.size]);
     const qty = (totals.get(key)?.qty ?? 0) + item.qty;
     if (!integer(qty)) throw new Error("จำนวนวัตถุดิบรวมเกินขอบเขตหน่วยฐาน");
-    totals.set(key, { ...item, qty });
+    // Yield describes one author-entered line. The leaf BOM may merge several, so it stays out.
+    totals.set(key, { sku: item.sku, size: item.size, qty });
   };
   for (const item of normalizeDirectRecipeItems(direct)) add(item);
   for (const child of children) {

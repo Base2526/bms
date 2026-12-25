@@ -111,3 +111,25 @@ function load(path: string, dependency: (name: string) => any) {
   new Function("require", "exports", ts.transpileModule(read(path), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText)(dependency, exports);
   return exports;
 }
+
+test("food cost % is measured on revenue before VAT and GP, separately from contribution", () => {
+  const food = (row: any = {}, foodCost: number | null = 30, total: number | null = 40) => calculatePricePlan(plan(row), total, foodCost)[0];
+  for (const [price, vatMode] of [[107, "INCLUSIVE"], [100, "EXCLUSIVE"]] as const) {
+    const r = food({ price, vatMode, vatPercent: 7, gpPercent: 30, extraUnitCost: 5 });
+    assert.equal(r.foodCostPercent, 30); assert.equal(r.foodUnitCost, 30); assert.equal(r.contribution, 25);
+  }
+  // Known food cost survives unknown labor/energy; the profit figures stay unknown.
+  const partial = food({}, 30, null); assert.equal(partial.foodCostPercent, 30); assert.equal(partial.contribution, null);
+  assert.equal(food({}, null).foodCostPercent, null); assert.equal(food({ price: 0 }).foodCostPercent, null);
+  assert.equal(calc().foodCostPercent, null, "callers without a food cost, such as menu plans, get unknown, not zero");
+});
+test("target food cost price is the lowest satang that reaches the target", () => {
+  const vat = { vatMode: "INCLUSIVE", vatPercent: 7, gpPercent: 30, targetFoodCostPercent: 35 };
+  const at = (price: number) => calculatePricePlan(plan({ ...vat, price }), 40, 30)[0];
+  const r = at(107); assert.equal(r.targetFoodCostPrice, 91.72); assert.equal(r.targetFoodCostStatus, "COMPLETE"); // 30 / 0.35 * 1.07
+  assert.ok(at(91.72).foodCostPercent! <= 35); assert.ok(30 / (91.71 / 1.07) > 0.35);
+  const unset = calculatePricePlan(plan(), 40, 30)[0]; assert.equal(unset.targetFoodCostStatus, "NOT_REQUESTED"); assert.equal(unset.targetFoodCostPrice, null);
+  const unknown = calculatePricePlan(plan(vat), 40, null)[0]; assert.equal(unknown.targetFoodCostStatus, "INCOMPLETE_COST"); assert.equal(unknown.targetFoodCostPrice, null);
+  for (const targetFoodCostPercent of [0, -1, 100.01, 1.001, "35"]) assert.throws(() => normalizePricePlan(plan({ targetFoodCostPercent })), /INVALID_INPUT/);
+  assert.ok(!("targetFoodCostPercent" in normalizePricePlan(plan()).scenarios[0]), "existing plans keep their fingerprint");
+});

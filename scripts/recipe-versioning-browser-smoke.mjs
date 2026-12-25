@@ -52,7 +52,10 @@ try {
             status: incomplete ? "INCOMPLETE" : "COMPLETE", currency: "THB", scope: "WHOLE_BATCH_INCLUDING_SUBRECIPES",
             missingIngredientCount: incomplete ? 1 : 0, ingredientBatchCost: incomplete ? null : 26,
             knownBatchCost: incomplete ? 48.25 : 68.25, totalBatchCost: incomplete ? null : 68.25, totalUnitCost: incomplete ? null : 34.13,
-            ingredients: [{ sku: "FAKE-RICE", size: "GRAM", qty: 100, unitCost: incomplete ? null : 0.2, batchCost: incomplete ? null : 20, source: incomplete ? "MISSING" : "CATALOG_CURRENT" },
+            qFactor: { percent: 5, source: "FAKE oil and garnish", batchCost: incomplete ? null : 1.3 },
+            foodBatchCost: incomplete ? null : 27.3, foodUnitCost: incomplete ? null : 13.65,
+            foodCost: { status: incomplete ? "COST_UNKNOWN" : "COMPLETE", sellingPrice: 48.79, netRevenue: 45.6, foodCostPercent: incomplete ? null : 29.93 },
+            ingredients: [{ sku: "FAKE-RICE", size: "GRAM", qty: 150, yieldPercent: 80, usableQty: 80, usableUnitCost: incomplete ? null : 0.25, unitCost: incomplete ? null : 0.2, batchCost: incomplete ? null : 20, source: incomplete ? "MISSING" : "CATALOG_CURRENT" },
               { sku: "FAKE-SUGAR", size: "GRAM", qty: 12, unitCost: 0.5, batchCost: 6, source: "CATALOG_CURRENT" }],
             overhead: [{ category: "labor", quantity: 30, rate: 80, source: "FAKE roster estimate", batchCost: 40 },
               { category: "electricity", quantity: 0.5, rate: 4.5, source: "FAKE meter estimate", batchCost: 2.25 },
@@ -93,6 +96,22 @@ try {
         await dialog.locator(`#costs_${category}_rate`).fill(rate);
         await dialog.locator(`#costs_${category}_source`).fill(source);
       }
+      // The usable amount is a calculator: 80 g usable at 80% yield takes 100 g from stock.
+      await dialog.locator('#items_0_yieldPercent').fill("80");
+      assert.equal(await dialog.locator('#items_0_qty').inputValue(), "100", "yield alone must not change the stock quantity");
+      await dialog.locator('#items_0_usableQty').fill("200");
+      assert.equal(await dialog.locator('#items_0_qty').inputValue(), "250");
+      await dialog.locator('#items_0_qty').fill("100");
+      assert.equal(await dialog.locator('#items_0_usableQty').inputValue(), "", "typing the stock quantity clears the calculator");
+      await dialog.locator('#items_0_usableQty').fill("80");
+      assert.equal(await dialog.locator('#items_0_qty').inputValue(), "100");
+      await dialog.locator('#items_0_yieldPercent').scrollIntoViewIfNeeded();
+      await page.screenshot({ path: `${output}/${lang}-${width}-yield.png`, fullPage: true, animations: "disabled" });
+      await dialog.locator('#costs_qFactor_enabled').check();
+      await dialog.locator('#costs_qFactor_percent').fill("5");
+      await dialog.locator('#costs_qFactor_source').fill("FAKE oil and garnish");
+      await dialog.locator('#costs_qFactor_source').scrollIntoViewIfNeeded();
+      await page.screenshot({ path: `${output}/${lang}-${width}-q-factor.png`, fullPage: true, animations: "disabled" });
       await dialog.locator('#costs_electricity_source').scrollIntoViewIfNeeded();
       await page.screenshot({ path: `${output}/${lang}-${width}-cost-input.png`, fullPage: true, animations: "disabled" });
       await dialog.getByRole("button", { name: lang === "th" ? "เพิ่มสูตรย่อย" : "Add subrecipe" }).click();
@@ -111,16 +130,19 @@ try {
       assert.equal(await page.locator('tr[data-row-key="recipe-1"]').count(), 1);
       assert.equal(savedInput.id, "recipe-1"); assert.equal(savedInput.outputQty, 2);
       assert.equal(savedInput.items, undefined);
-      assert.deepEqual(savedInput.directItems, [{ sku: "FAKE-RICE", size: "GRAM", qty: 100 }]);
+      assert.deepEqual(savedInput.directItems, [{ sku: "FAKE-RICE", size: "GRAM", qty: 100, yieldPercent: 80 }]);
       assert.deepEqual(savedInput.subrecipes, [{ recipeId: childId, qty: 20 }]);
       assert.deepEqual(savedInput.sopSteps, ["Mix sauce with rice"]);
       assert.deepEqual(savedInput.costAssumptions, { labor: { quantity: 30, rate: 80, source: "FAKE roster estimate" },
-        electricity: { quantity: 0.5, rate: 4.5, source: "FAKE meter estimate" }, gas: { quantity: 0, rate: 30, source: "FAKE no gas used" } });
+        electricity: { quantity: 0.5, rate: 4.5, source: "FAKE meter estimate" }, gas: { quantity: 0, rate: 30, source: "FAKE no gas used" },
+        qFactor: { percent: 5, source: "FAKE oil and garnish" } });
       assert.ok(!JSON.stringify(savedInput).includes("__typename"));
       await page.locator('tr[data-row-key="recipe-2"]').getByRole("button", { name: edit, exact: true }).click();
       assert.equal(await dialog.locator('#subrecipes_0_qty').inputValue(), "20");
       assert.equal(await dialog.locator('#sopSteps_0').inputValue(), "Mix sauce with rice");
       assert.equal(await dialog.locator('#costs_gas_quantity').inputValue(), "0");
+      assert.equal(Number(await dialog.locator('#items_0_yieldPercent').inputValue()), 80);
+      assert.equal(await dialog.locator('#costs_qFactor_percent').inputValue(), "5");
       assert.equal(await dialog.locator('#costs_labor_source').inputValue(), "FAKE roster estimate");
       await dialog.locator('.ant-modal-close').click();
       permissions = ["product.view"];
@@ -133,6 +155,9 @@ try {
       await page.getByRole("button", { name: lang === "th" ? "ต้นทุนประมาณการสูตร" : "Recipe cost estimate", exact: true }).click();
       const costCard = page.getByRole("dialog").locator('.ant-card');
       await costCard.getByText(/34\.13/).waitFor();
+      await costCard.getByText(/29\.93%/).waitFor();
+      // 150 g includes a subrecipe's share; the yield applies only to the 100 g typed in this recipe.
+      await costCard.getByText(/฿0\.25 · 80 \/ 100$/).waitFor(); await costCard.getByText(/FAKE oil and garnish/).waitFor();
       await costCard.scrollIntoViewIfNeeded();
       const bounds = await costCard.boundingBox();
       assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= width, `cost details must fit ${width}px`);

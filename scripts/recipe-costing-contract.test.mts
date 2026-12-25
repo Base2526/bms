@@ -135,3 +135,67 @@ test("costing migration is additive; estimates cannot become bill/stock/report a
   const schema = read("apps/web/graphql/typeDefs.ts");
   assert.match(schema, /bmsRecipeCostEstimate\(recipeId: ID!, costBasis: String, locationId: ID\): BmsRecipeCostEstimate/);
 });
+
+test("yield explains the usable part of a line without changing its cost or the batch total", () => {
+  const plain = calculate(), trimmed = calculate({ directItems: [{ sku: "RICE", size: "GRAM", qty: 100, yieldPercent: 80 }] });
+  assert.equal(trimmed.totalBatchCost, plain.totalBatchCost); assert.equal(trimmed.ingredients[0].batchCost, plain.ingredients[0].batchCost);
+  assert.deepEqual([trimmed.ingredients[0].yieldPercent, trimmed.ingredients[0].usableQty, trimmed.ingredients[0].usableUnitCost], [80, 80, 0.25]);
+  assert.deepEqual([trimmed.ingredients[1].yieldPercent, trimmed.ingredients[1].usableQty, trimmed.ingredients[1].usableUnitCost], [null, null, null]);
+  // The leaf BOM also holds 40 g from a subrecipe: yield is reported for the author's own 60 g only.
+  assert.equal(calculate({ directItems: [{ sku: "RICE", size: "GRAM", qty: 60, yieldPercent: 50 }] }).ingredients[0].usableQty, 30);
+  const unknown = calculate({ ingredients: [{ ...ingredients[0], unitCost: null }], directItems: [{ sku: "RICE", size: "GRAM", qty: 100, yieldPercent: 80 }] });
+  assert.equal(unknown.ingredients[0].usableUnitCost, null); assert.equal(unknown.ingredients[0].usableQty, 80);
+});
+
+test("Q-Factor is a share of ingredient cost only, included once and rounded with the total", () => {
+  const result = calculate({ assumptions: { ...assumptions, qFactor: { percent: 5, source: "Oil and garnish" } } });
+  assert.deepEqual(result.qFactor, { percent: 5, source: "Oil and garnish", batchCost: 1.5 });
+  assert.equal(result.ingredientBatchCost, 30); assert.equal(result.foodBatchCost, 31.5); assert.equal(result.foodUnitCost, 15.75);
+  assert.equal(result.totalBatchCost, 79.75); assert.equal(result.knownBatchCost, 79.75); assert.equal(result.totalUnitCost, 39.88);
+  assert.equal(calculate().qFactor, null); assert.equal(calculate().foodBatchCost, 30); assert.equal(calculate().status, "COMPLETE");
+  // 0.004 + 25% = 0.005: rounding each part first would give 0.
+  const tiny = calculate({ outputQty: 1, assumptions: { labor: zero, electricity: zero, gas: zero, qFactor: { percent: 25, source: "x" } },
+    ingredients: [{ sku: "A", size: "G", qty: 1, unitCost: "0.004" }] });
+  assert.equal(tiny.totalBatchCost, 0.01); assert.equal(tiny.qFactor?.batchCost, 0);
+});
+
+test("food cost needs every ingredient but not labor or energy; Q-Factor never hides a missing cost", () => {
+  const qFactor = { percent: 10, source: "x" };
+  const noOverhead = calculate({ assumptions: { labor: null, electricity: null, gas: null, qFactor } });
+  assert.equal(noOverhead.status, "INCOMPLETE"); assert.equal(noOverhead.totalUnitCost, null); assert.equal(noOverhead.foodUnitCost, 16.5);
+  const missing = calculate({ assumptions: { ...assumptions, qFactor }, ingredients: [{ ...ingredients[0], unitCost: null }, ingredients[1]] });
+  assert.equal(missing.foodUnitCost, null); assert.equal(missing.foodBatchCost, null); assert.equal(missing.qFactor?.batchCost, null);
+  assert.equal(missing.knownBatchCost, 58.25);
+});
+
+test("Q-Factor is stored only when used and rejects values that are not a sourced percentage", () => {
+  for (const qFactor of [{ percent: 5 }, { source: "x" }, { percent: -1, source: "x" }, { percent: 100.01, source: "x" }, { percent: "5", source: "x" },
+    { percent: NaN, source: "x" }, { percent: 5, source: " " }, { percent: 5, source: "x".repeat(501) }, { percent: 5, source: "x", rate: 1 }, [], 5]) {
+    assert.throws(() => costing.normalizeRecipeCostAssumptions({ qFactor }));
+  }
+  assert.deepEqual(costing.normalizeRecipeCostAssumptions({ qFactor: { percent: 2.5, source: " oil " } }),
+    { labor: null, electricity: null, gas: null, qFactor: { percent: 2.5, source: "oil" } });
+  // A web version from before Q-Factor rejects the key itself, so an unused one must not be written.
+  assert.ok(!("qFactor" in costing.normalizeRecipeCostAssumptions({ qFactor: null })));
+});
+
+test("food cost at the current price uses revenue before VAT and names what is missing", async () => {
+  const pricing = await import("../apps/web/lib/bms/restaurantPricePlanning.ts");
+  let row: any, price: number | null = 107; const calls: any[] = [];
+  const service = load("apps/web/lib/bms/recipeFoodCost.ts", name => {
+    if (name === "./restaurantPricePlanning") return pricing;
+    if (name === "./productPacks") return { getVariantBasePrice: async (...args: any[]) => { calls.push(args); return price; } };
+    if (name === "@/lib/db") return { query: async (sql: string, params: any[]) => { assert.match(sql, /r\.tenant_id = \$1 AND r\.id = \$2/); assert.deepEqual(params, ["tenant-a", recipeId]); return { rows: row ? [row] : [] }; } };
+    throw new Error(name);
+  });
+  const vat = { product_sku: "MENU", size: "PLATE", vat_category: "V", vat_registered: true, price_includes_vat: true, vat_rate: "7.00" };
+  const run = (patch: any = {}, foodUnitCost: number | null = 30) => { row = { ...vat, ...patch }; return service.getRecipeFoodCost("tenant-a", { recipeId, locationId: "branch-1", foodUnitCost }); };
+  assert.deepEqual(await run(), { status: "COMPLETE", sellingPrice: 107, netRevenue: 100, foodCostPercent: 30 });
+  assert.deepEqual(calls[0], ["tenant-a", "MENU", "PLATE", "branch-1"]);
+  assert.equal((await run({ price_includes_vat: false })).netRevenue, 107);
+  assert.equal((await run({ vat_registered: false, vat_category: "UNKNOWN" })).netRevenue, 107);
+  assert.equal((await run({ vat_category: "N" })).netRevenue, 107);
+  for (const patch of [{ vat_category: "UNKNOWN" }, { vat_category: null }, { vat_registered: null }]) assert.equal((await run(patch)).status, "VAT_UNKNOWN");
+  const noCost = await run({}, null); assert.equal(noCost.status, "COST_UNKNOWN"); assert.equal(noCost.foodCostPercent, null); assert.equal(noCost.netRevenue, 100);
+  for (const value of [0, null]) { price = value; const r = await run(); assert.equal(r.status, "PRICE_UNKNOWN"); assert.equal(r.foodCostPercent, null); }
+});

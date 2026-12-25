@@ -21,7 +21,7 @@ try {
     page.on("request", (request) => { if (request.url().includes("/api/")) requests.push(new URL(request.url()).pathname); });
     for (const width of [1440, 1100, 390, 320]) {
       await page.setViewportSize({ width, height: 950 });
-      for (const path of ["/learn", "/learn/getting-started", "/learn/retail", "/learn/board-game", "/learn/restaurant", "/learn/pharmacy", "/learn/building-materials", "/learn/inventory", "/learn/kiosk", "/learn/twenty-baht-shop", "/learn/factory-twine-straw", "/learn/guides/sign-in-account", "/learn/guides/retail-pos-sale", "/learn/guides/board-game-move-split", "/learn/guides/desktop-hardware", "/learn/guides/restaurant-service", "/learn/guides/restaurant-rehearsal", "/learn/guides/pharmacy-counter-sale", "/learn/guides/pharmacy-rehearsal", "/learn/guides/building-materials-quotations", "/learn/guides/building-materials-weighted", "/learn/guides/inventory-transfer-control", "/learn/guides/inventory-rehearsal", "/learn/guides/kiosk-rehearsal", "/learn/guides/board-game-deposits", "/learn/guides/board-game-rehearsal"]) {
+      for (const path of ["/learn", "/learn/getting-started", "/learn/retail", "/learn/board-game", "/learn/restaurant", "/learn/pharmacy", "/learn/building-materials", "/learn/inventory", "/learn/kiosk", "/learn/recipe-food-cost", "/learn/twenty-baht-shop", "/learn/factory-twine-straw", "/learn/guides/sign-in-account", "/learn/guides/retail-pos-sale", "/learn/guides/board-game-move-split", "/learn/guides/desktop-hardware", "/learn/guides/restaurant-service", "/learn/guides/restaurant-rehearsal", "/learn/guides/pharmacy-counter-sale", "/learn/guides/pharmacy-rehearsal", "/learn/guides/building-materials-quotations", "/learn/guides/building-materials-weighted", "/learn/guides/inventory-transfer-control", "/learn/guides/inventory-rehearsal", "/learn/guides/kiosk-rehearsal", "/learn/guides/board-game-deposits", "/learn/guides/board-game-rehearsal"]) {
         const response = await page.goto(`${baseURL}${path}`, { waitUntil: "domcontentloaded" });
         assert.equal(response.status(), 200, path);
         await page.locator("h1").waitFor();
@@ -38,7 +38,7 @@ try {
     }
     // Every business flow and the specialist inventory flow share the same focused full-screen
     // viewer. It must preserve the current cue, support zoom/navigation and restore trigger focus.
-    for (const track of ["retail", "board-game", "restaurant", "pharmacy", "building-materials", "inventory"]) {
+    for (const track of ["retail", "board-game", "restaurant", "pharmacy", "building-materials", "inventory", "recipe-food-cost"]) {
       await page.setViewportSize({ width: 1440, height: 950 });
       await page.goto(`${baseURL}/learn/${track}`, { waitUntil: "networkidle" });
       const fullscreenName = lang === "th" ? "ดู Flow เต็มจอ" : "View flow full screen";
@@ -250,6 +250,57 @@ try {
       assert.ok(size.scroll <= size.width + 1, `${articlePath}: mobile overflow`);
     }
     console.log(`Verified ${kioskPaths.length} Kiosk articles in ${lang}`);
+    await page.goto(`${baseURL}/learn/recipe-food-cost`);
+    const recipeFlow = page.locator('section[aria-labelledby="recipe-overview-title"]');
+    assert.equal(await recipeFlow.locator('[data-track="recipe-food-cost"] li').count(), 12);
+    await recipeFlow.locator('[data-track="recipe-food-cost"] li').nth(7).getByRole("button").click();
+    assert.match(await recipeFlow.locator('[class*="inventoryPlaybackHeading"]').innerText(), /8\s*\/\s*12/);
+    assert.match(await recipeFlow.locator('[class*="inventoryPlayback"] p').innerText(), /39\.22/);
+    assert.equal(await recipeFlow.locator('[data-track="recipe-food-cost"] li[data-flow-active="true"]').count(), 1);
+    assert.equal(await recipeFlow.locator('[data-track="recipe-food-cost"] [class*="inventoryFlowAiBadge"]').count(), 2);
+    const recipeTabs = await recipeFlow.locator("nav a").evaluateAll((links) => links.map((link) => link.getAttribute("href")));
+    assert.deepEqual(recipeTabs, ["#recipe-flow", "#recipe-customer-ai", "#recipe-owner-ai", "#recipe-example", "#recipe-screens"]);
+    for (const target of recipeTabs) assert.equal(await page.locator(target).count(), 1, `${target}: missing section`);
+    await recipeFlow.locator('[data-track="recipe-food-cost"] li').nth(11).getByRole("button").click();
+    assert.equal(await page.locator("#recipe-customer-ai").getAttribute("data-active"), "true");
+    const recording = page.locator("audio[data-recipe-recorded-narration]");
+    assert.equal(await recording.count(), lang === "th" ? 1 : 0, "Only the Thai page has recordings");
+    if (lang === "th") {
+      // From the last step, Play starts again at step 1; each finished clip must move the Flow by one step.
+      const playButton = recipeFlow.locator('button[aria-pressed]').first();
+      await playButton.click();
+      const audible = () => { const audio = document.querySelector("audio[data-recipe-recorded-narration]"); return !audio.paused && audio.currentTime > 0.2 && audio.duration > 2; };
+      await page.waitForFunction(audible);
+      const first = await recording.getAttribute("src");
+      assert.match(first, /^\/audio\/learning-recipe-food-cost\/th\/[a-f0-9]{24}\.mp3$/);
+      await recording.evaluate((audio) => { audio.currentTime = audio.duration - 0.3; });
+      await page.waitForFunction((before) => { const src = document.querySelector("audio[data-recipe-recorded-narration]").getAttribute("src"); return src && src !== before; }, first);
+      await page.waitForFunction(audible);
+      assert.match(await recipeFlow.locator('[class*="inventoryPlaybackHeading"]').innerText(), /2\s*\/\s*12/);
+      await playButton.click();
+      assert.equal(await recording.evaluate((audio) => audio.paused), true);
+      assert.equal(await playButton.getAttribute("aria-pressed"), "false");
+    }
+    assert.equal(await page.locator("main table").count(), 2);
+    assert.equal(await page.locator("main a[download]").count(), 0, "No unverified recipe handbook download");
+    const screens = page.locator('#recipe-screens img');
+    assert.equal(await screens.count(), 4);
+    for (const image of await screens.all()) {
+      await image.scrollIntoViewIfNeeded();
+      await page.waitForFunction((element) => element.complete && element.naturalWidth > 0, await image.elementHandle());
+      assert.match(await image.getAttribute("src"), new RegExp(`/guides/recipe-food-cost/${lang}-`));
+    }
+    const recipePaths = await page.locator('section[aria-labelledby="recipe-food-cost-lessons-title"] a[href*="track=recipe-food-cost"]').evaluateAll((links) =>
+      [...new Set(links.map((link) => link.getAttribute("href")))]);
+    assert.equal(recipePaths.length, 10, "Recipe cost path must have ten lessons");
+    for (const articlePath of recipePaths) {
+      const response = await page.goto(`${baseURL}${articlePath}`);
+      assert.equal(response.status(), 200, articlePath);
+      assert.ok(await page.locator("article ol li").count() >= 4, `${articlePath}: missing steps`);
+      const size = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, width: innerWidth }));
+      assert.ok(size.scroll <= size.width + 1, `${articlePath}: overflow`);
+    }
+    console.log(`Verified ${recipePaths.length} recipe cost articles in ${lang}`);
     assert.ok(requests.every((path) => path === "/api/auth/me"), `Unexpected public API calls: ${requests.join(",")}`);
     await page.goto(`${baseURL}/learn`);
     await page.getByRole("searchbox").fill("แยกกลุ่ม");
@@ -350,7 +401,7 @@ try {
   await noJsMobileContext.close();
   const headerDestinations = [
     "/", "/learn", "/learn/getting-started", "/learn/retail", "/learn/board-game",
-    "/learn/restaurant", "/learn/pharmacy", "/learn/building-materials", "/learn/inventory", "/learn/kiosk",
+    "/learn/restaurant", "/learn/pharmacy", "/learn/building-materials", "/learn/inventory", "/learn/kiosk", "/learn/recipe-food-cost",
     "/learn/twenty-baht-shop", "/learn/factory-twine-straw", "/learn/guides/pos-devices",
     "/learn/guides/line-ai-booking", "/learn/guides/outages-support", "/learn/guides/launch-checklist",
   ];

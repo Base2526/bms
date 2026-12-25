@@ -4943,7 +4943,8 @@ export const typeDefs = /* GraphQL */ `
     qty: Int!
   }
 
-  type BmsRecipeComponent { sku: String!, size: String!, qty: Int! }
+  "qty is what leaves stock, before trimming. yieldPercent (directItems only) is the usable share after trimming; it does not change stock or cost."
+  type BmsRecipeComponent { sku: String!, size: String!, qty: Int!, yieldPercent: Float }
   type BmsOperatingCostReview {
     version: Int!
     sourceFingerprint: String!
@@ -5064,12 +5065,13 @@ export const typeDefs = /* GraphQL */ `
   }
   type BmsCostAllocationPreview { status: String!, errorCode: String, expectedVersion: Int, snapshot: BmsCostAllocationSnapshot }
   type BmsCostAllocationSaveResult { status: String!, errorCode: String, version: Int, replayed: Boolean }
-  input BmsRecipeComponentInput { sku: String!, size: String!, qty: Int! }
+  "Omitting yieldPercent keeps the saved value; null clears it."
+  input BmsRecipeComponentInput { sku: String!, size: String!, qty: Int!, yieldPercent: Float }
   type BmsRecipeReference { recipeId: ID!, qty: Int!, productSku: String!, size: String!, version: Int!, outputQty: Int! }
   input BmsRecipeReferenceInput { recipeId: ID!, qty: Int! }
   input BmsRestaurantPriceScenarioInput {
     label: String!, price: Float!, vatMode: String!, vatPercent: Float!, gpPercent: Float!, gpBasis: String!
-    extraUnitCost: Float!, expectedDailyUnits: Int, targetMarginPercent: Float
+    extraUnitCost: Float!, expectedDailyUnits: Int, targetMarginPercent: Float, targetFoodCostPercent: Float
   }
   input BmsRestaurantMenuItemInput { recipeId: ID!, scenario: BmsRestaurantPriceScenarioInput! }
   input BmsRestaurantBundlePartInput { recipeId: ID!, qty: Int! }
@@ -5171,6 +5173,8 @@ export const typeDefs = /* GraphQL */ `
     variableUnitCost: Float, contribution: Float, contributionMarginPercent: Float, breakEvenUnits: Float
     breakEvenCustomerSales: Float, targetDailyUnits: Float, projectedDailyProfit: Float
     targetPrice: Float, targetPriceStatus: String!
+    "Food cost = ingredients + Q-Factor, over revenue before VAT. Calculated in the price plan only; null in menu plans."
+    foodUnitCost: Float, foodCostPercent: Float, targetFoodCostPrice: Float, targetFoodCostStatus: String
   }
   type BmsRestaurantPricePlan {
     status: String!, errorCode: String, estimate: BmsRecipeCostEstimate, scenarios: [BmsRestaurantPriceScenario!]!
@@ -5205,9 +5209,19 @@ export const typeDefs = /* GraphQL */ `
   type BmsRestaurantLaunchSaveResult { status: String!, errorCode: String, planId: ID, scenarioId: ID, version: Int, replayed: Boolean! }
   type BmsRecipeCostRate { quantity: Float!, rate: Float!, source: String! }
   input BmsRecipeCostRateInput { quantity: Float!, rate: Float!, source: String! }
-  type BmsRecipeCostAssumptions { labor: BmsRecipeCostRate, electricity: BmsRecipeCostRate, gas: BmsRecipeCostRate }
-  input BmsRecipeCostAssumptionsInput { labor: BmsRecipeCostRateInput, electricity: BmsRecipeCostRateInput, gas: BmsRecipeCostRateInput }
-  type BmsRecipeIngredientCost { sku: String!, size: String!, qty: Int!, unitCost: Float, batchCost: Float, source: String! }
+  "Allowance for small items nobody weighs, as a percentage of ingredient cost."
+  type BmsRecipeQFactor { percent: Float!, source: String! }
+  input BmsRecipeQFactorInput { percent: Float!, source: String! }
+  type BmsRecipeCostAssumptions { labor: BmsRecipeCostRate, electricity: BmsRecipeCostRate, gas: BmsRecipeCostRate, qFactor: BmsRecipeQFactor }
+  "Omitting qFactor keeps the saved value; null clears it."
+  input BmsRecipeCostAssumptionsInput { labor: BmsRecipeCostRateInput, electricity: BmsRecipeCostRateInput, gas: BmsRecipeCostRateInput, qFactor: BmsRecipeQFactorInput }
+  type BmsRecipeIngredientCost {
+    sku: String!, size: String!, qty: Int!, unitCost: Float, batchCost: Float, source: String!
+    yieldPercent: Float, usableQty: Float, usableUnitCost: Float
+  }
+  type BmsRecipeQFactorCost { percent: Float!, source: String!, batchCost: Float }
+  "Food cost at today's normal selling price. status: COMPLETE, COST_UNKNOWN, PRICE_UNKNOWN or VAT_UNKNOWN."
+  type BmsRecipeFoodCost { status: String!, sellingPrice: Float, netRevenue: Float, foodCostPercent: Float }
   type BmsRecipeOverheadCost { category: String!, quantity: Float, rate: Float, source: String, batchCost: Float }
   type BmsRecipeCostEstimate {
     costBasis: String, locationId: ID
@@ -5225,6 +5239,10 @@ export const typeDefs = /* GraphQL */ `
     knownBatchCost: Float!
     totalBatchCost: Float
     totalUnitCost: Float
+    qFactor: BmsRecipeQFactorCost
+    foodBatchCost: Float
+    foodUnitCost: Float
+    foodCost: BmsRecipeFoodCost
   }
   type BmsProductRecipe {
     id: ID!

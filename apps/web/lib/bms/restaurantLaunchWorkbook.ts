@@ -159,7 +159,9 @@ export function buildRestaurantLaunchWorkbook(args: { input: unknown; planTitle?
         label("ต้นทุนผันแปร/หน่วย", "Variable cost / unit"), label("กำไรส่วนเกิน/หน่วย", "Contribution / unit"),
         label("Margin %", "Margin %"), label("จุดคุ้มทุน (หน่วย/วัน)", "Break-even units/day"),
         label("ยอดขายถึงจุดคุ้มทุน", "Break-even customer sales"), label("หน่วยถึงเป้ากำไร/วัน", "Units for target profit/day"),
-        label("กำไรประมาณ/วัน", "Estimated profit/day"), label("ราคาถึงเป้า margin", "Target-margin price"), label("สถานะ", "Status")],
+        label("กำไรประมาณ/วัน", "Estimated profit/day"), label("ราคาถึงเป้า margin", "Target-margin price"), label("สถานะ", "Status"),
+        label("ต้นทุนอาหาร/หน่วย (รวม Q-Factor)", "Food cost / unit (with Q-Factor)"), label("Food cost %", "Food cost %"),
+        label("เป้า Food cost %", "Target food cost %"), label("ราคาถึงเป้า Food cost", "Target-food-cost price")],
       ...args.menuResult.result.scenarios.map((row: any, index: number) => {
         const scenario = plan.scenarios?.[index] ?? {};
         return [safeCell(row.label), moneyCell(scenario.price, label("ยังไม่ทราบ", "Unknown")), scenario.vatMode ?? "UNKNOWN",
@@ -171,11 +173,13 @@ export function buildRestaurantLaunchWorkbook(args: { input: unknown; planTitle?
           moneyCell(row.variableUnitCost, label("ยังไม่ทราบ", "Unknown")), moneyCell(row.contribution, label("ยังไม่ทราบ", "Unknown")),
           row.contributionMarginPercent ?? label("ยังไม่ทราบ", "Unknown"), row.breakEvenUnits ?? label("ยังไม่ทราบ", "Unknown"),
           moneyCell(row.breakEvenCustomerSales, label("ยังไม่ทราบ", "Unknown")), row.targetDailyUnits ?? label("ยังไม่ทราบ", "Unknown"),
-          moneyCell(row.projectedDailyProfit, label("ยังไม่ทราบ", "Unknown")), moneyCell(row.targetPrice, label("ยังไม่ทราบ", "Unknown")), safeCell(row.status)];
+          moneyCell(row.projectedDailyProfit, label("ยังไม่ทราบ", "Unknown")), moneyCell(row.targetPrice, label("ยังไม่ทราบ", "Unknown")), safeCell(row.status),
+          moneyCell(row.foodUnitCost, label("ยังไม่ทราบ", "Unknown")), row.foodCostPercent ?? label("ยังไม่ทราบ", "Unknown"),
+          scenario.targetFoodCostPercent ?? label("ไม่ได้ระบุ", "Not set"), moneyCell(row.targetFoodCostPrice, label("ยังไม่ทราบ", "Unknown"))];
       }),
     ];
     const menuSheet = XLSX.utils.aoa_to_sheet(rows);
-    menuSheet["!cols"] = [{ wch: 24 }, ...Array.from({ length: 21 }, () => ({ wch: 22 }))];
+    menuSheet["!cols"] = [{ wch: 24 }, ...Array.from({ length: 25 }, () => ({ wch: 22 }))];
     XLSX.utils.book_append_sheet(wb, menuSheet, en ? "BMS menu results" : "ผลเมนูจาก BMS");
   }
   (wb as any).Workbook = { ...(wb as any).Workbook, CalcPr: { calcId: "191029", fullCalcOnLoad: true, forceFullCalc: true } };

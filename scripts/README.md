@@ -247,6 +247,11 @@ text before committing the complete `kioskThaiAudio.json`, WAV files and
 as device speech and makes no Google request at runtime. The learning-center
 contract checks all 11 manifest entries, transcript text, published WAV hashes
 and provenance before recorded narration can be claimed. Never commit the key.
+
+The recipe food cost guide has 12 Thai clips recorded on the AI Studio speech page, so no API key is
+needed. Save them as `1.wav` to `12.wav` (24 kHz mono, in Flow order), listen to each one, then run
+`npx tsx ../../scripts/import-recipe-food-cost-thai-audio.mts <folder>` from `apps/web`. It needs ffmpeg,
+checks every source before replacing the pack, and writes the MP3 files, manifest and provenance.
 - `node scripts/restaurant-public-browser-smoke.mjs`: local web at `BMS_SMOKE_URL` (default port
   3107); TH/EN at 1440/390 px, every diagram, zoom/pan, deep links/history, text transcript,
   light/dark themes, session-aware CTA, homepage/footer links and page overflow. Uses intercepted
