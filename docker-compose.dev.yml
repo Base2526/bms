@@ -98,6 +98,15 @@ services:
       BMS_KIOSK_APPROVED_SIGNER_THUMBPRINTS: ${BMS_KIOSK_APPROVED_SIGNER_THUMBPRINTS:-}
       RETAIL_LOCAL_UBUNTU_DOWNLOAD_URL: ${RETAIL_LOCAL_UBUNTU_DOWNLOAD_URL:-}
       RETAIL_LOCAL_MACOS_DOWNLOAD_URL: ${RETAIL_LOCAL_MACOS_DOWNLOAD_URL:-}
+      RETAIL_LOCAL_MACOS_ARM64_DOWNLOAD_URL: ${RETAIL_LOCAL_MACOS_ARM64_DOWNLOAD_URL:-}
+      RETAIL_LOCAL_MACOS_X64_DOWNLOAD_URL: ${RETAIL_LOCAL_MACOS_X64_DOWNLOAD_URL:-}
+      # Failure alerts go to this Slack webhook; empty means nobody is told.
+      SLACK_WEBHOOK_URL: ${SLACK_WEBHOOK_URL:-}
+      BMS_FAILURE_ALERT_COOLDOWN_MINUTES: ${BMS_FAILURE_ALERT_COOLDOWN_MINUTES:-}
+      # Outside barcode lookup; empty keeps to the shop's own products and approved master data.
+      BMS_BARCODE_LOOKUP_API_KEY: ${BMS_BARCODE_LOOKUP_API_KEY:-}
+      # Address shown on public pages and used for support emails; empty shows the support form instead.
+      NEXT_PUBLIC_SUPPORT_TO_EMAIL: ${NEXT_PUBLIC_SUPPORT_TO_EMAIL:-}
       # ความลับที่โค้ดต้องใช้ตอน runtime — ต้องอยู่ใน environment: ไม่ใช่แค่ใน .env
       # (compose ส่งเข้า container เฉพาะตัวที่ระบุที่นี่ · --env-file ไม่ inject ให้)
       # ไม่ตั้ง = production throw ตั้งใจ ดู lib/auth/token.ts และ lib/bms/crypto.ts
