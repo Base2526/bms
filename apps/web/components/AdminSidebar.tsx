@@ -124,7 +124,7 @@ const Q_PHARMACY_PENDING_CONFIRMATION_COUNT = gql`
     bmsPharmacyAssessments(status: "PENDING_CONFIRMATION", limit: 50) { id }
   }
 `;
-const Q_AI_PROVIDER_HEALTH_COUNT = gql`query { bmsAiProviderHealthCount }`;
+const Q_PLATFORM_STATUS = gql`query { bmsAiProviderHealthCount bmsServerRelease }`;
 const Q_AI_USAGE = gql`
   query {
     bmsAiConfig { has_key }
@@ -428,10 +428,12 @@ export default function AdminSidebar({ retailLocal = false }: { retailLocal?: bo
 
   // shared AI provider (Anthropic/DeepSeek/Qwen) configured แต่เชื่อมต่อไม่ได้จริง —
   // platform-wide ไม่ผูก tenant จึงเช็คเฉพาะ platform admin (คนอื่น query นี้ก็ FORBIDDEN อยู่แล้ว)
-  const { data: aiProviderHealthData } = useQuery(Q_AI_PROVIDER_HEALTH_COUNT, {
+  // bmsServerRelease มากับ query เดียวกัน เลขท้ายเมนูจึงเปลี่ยนเองหลัง deploy
+  const { data: platformStatus } = useQuery(Q_PLATFORM_STATUS, {
     skip: !isPlatformAdmin, fetchPolicy: 'cache-first', pollInterval: 120000,
   });
-  const aiProviderHealthCount: number = aiProviderHealthData?.bmsAiProviderHealthCount ?? 0;
+  const aiProviderHealthCount: number = platformStatus?.bmsAiProviderHealthCount ?? 0;
+  const serverRelease: string | null = platformStatus?.bmsServerRelease ?? null;
 
   // Local mutations refresh immediately via Apollo; polling covers webhook/worker use.
   const { data: aiData, refetch: refetchAiUsage } = useQuery(Q_AI_USAGE, {
@@ -948,6 +950,20 @@ export default function AdminSidebar({ retailLocal = false }: { retailLocal?: bo
               </div>
             )}
           </div>
+        )}
+        {/* ตอนย่อไม่มีที่พอให้อ่านเลข commit — เปิดดูได้จากเมนูสุขภาพระบบ */}
+        {!mini && serverRelease && (
+          <Link
+            className="bms-sider-quiet"
+            href="/admin/system-health"
+            data-admin-server-release
+            style={{
+              display: 'flex', alignItems: 'center', gap: 6, minHeight: 28, margin: '0 10px 8px', padding: '0 8px',
+              borderRadius: 8, fontSize: 11, color: 'var(--text-secondary)',
+            }}
+          >
+            {t('admin.server_release')} <code>{serverRelease.slice(0, 9)}</code>
+          </Link>
         )}
         {mini && !aiOverLimit ? quotaMeter : null}
       </div>

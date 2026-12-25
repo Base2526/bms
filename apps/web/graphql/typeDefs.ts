@@ -1799,6 +1799,7 @@ export const typeDefs = /* GraphQL */ `
 
     # ===== BMS platform admin (ข้ามร้าน) =====
     bmsIsPlatformAdmin: Boolean!          # ใช้ gate เมนู/หน้า
+    bmsServerRelease: String              # commit ของเว็บที่รันอยู่ (platform admin เท่านั้น; null = build ไม่รู้ commit)
     bmsTenants: [BmsTenantRow!]!          # รายการทุกร้าน (platform admin เท่านั้น)
     bmsSocialAuthSettings: [BmsSocialAuthSetting!]!
     bmsActingTenant: BmsActingTenant      # ร้านที่กำลัง drill-down อยู่ (null = ไม่ได้เข้าดู)

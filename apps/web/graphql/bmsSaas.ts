@@ -11,6 +11,7 @@ import { getPackageMetrics } from "@/lib/bms/packageMetrics";
 import { signupShop, signupShopWithSocial, verifyPendingShopSignup } from "@/lib/bms/signup";
 import { audit } from "@/lib/bms/audit";
 import { recordSecurityEvent, recordSecurityEventBestEffort } from "@/lib/bms/securityEvents";
+import { knownServerRelease } from "@/lib/bms/serverVersions";
 import { isPlatformAdmin, requirePlatformAdmin, listTenants, setTenantActive, deleteTenant } from "@/lib/bms/platform";
 import { cookies } from "next/headers";
 import { signActTenant, ACT_TENANT_COOKIE } from "@/lib/auth/token";
@@ -111,6 +112,10 @@ export const bmsSaasResolvers = {
     // ===== Platform admin (เจ้าของแพลตฟอร์ม — ข้ามร้าน) =====
     async bmsIsPlatformAdmin(_p: unknown, _a: unknown, ctx: any) {
       return isPlatformAdmin(ctx);
+    },
+    async bmsServerRelease(_p: unknown, _a: unknown, ctx: any) {
+      await requirePlatformAdmin(ctx);
+      return knownServerRelease();
     },
     async bmsTenants(_p: unknown, _a: unknown, ctx: any) {
       await requirePlatformAdmin(ctx);

@@ -16,6 +16,7 @@ import {
   getFailureIncidentsOverview,
   getRealtimeOutboxHealth,
 } from "@/lib/bms/systemHealth";
+import { getServerVersions } from "@/lib/bms/serverVersions";
 import { listAiProviderHealth } from "@/lib/bms/aiProviderHealth";
 import { listLatestJobRunPerJob } from "@/lib/bms/jobRuns";
 import { listOperationSchedules } from "@/lib/bms/operationsSchedule";
@@ -38,8 +39,9 @@ export default async function SystemHealthPage(
   const requested = Number(searchParams?.window);
   const windowMinutes = ALLOWED_WINDOWS.includes(requested) ? requested : 60;
 
-  const [db, redis, realtimeOutbox, aiProviders, jobRuns, jobDefs, channelHealth, failureIncidents, requestMetrics] =
+  const [versions, db, redis, realtimeOutbox, aiProviders, jobRuns, jobDefs, channelHealth, failureIncidents, requestMetrics] =
     await Promise.all([
+      getServerVersions(),
       getDbHealth(),
       getRedisHealth(),
       getRealtimeOutboxHealth(),
@@ -58,6 +60,7 @@ export default async function SystemHealthPage(
     <GuideLinks slugs={["logs-diagnostics-guide"]} />
     <SystemHealthClient
       generatedAt={new Date().toISOString()}
+      versions={versions}
       db={db}
       redis={redis}
       realtimeOutbox={realtimeOutbox}

@@ -12085,6 +12085,7 @@ type Query {
   bmsSalesEvidence(input: BmsSalesEvidenceInput!): BmsSalesEvidence!
   bmsSalesSummary(from: String, locationId: ID, to: String): BmsSalesSummary!
   bmsSalesTaxReport(input: BmsSalesTaxReportInput!): BmsSalesTaxReportSummary!
+  bmsServerRelease: String
   bmsShipment(id: ID!): BmsShipment
   bmsShipmentLabel(id: ID!): BmsShipmentLabel
   bmsShipmentTrackingEvents(limit: Int = 100, shipmentId: ID!): [BmsShipmentTrackingEvent!]!
