@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage } from "node:http";
 
 import { makeExecutableSchema } from "@graphql-tools/schema";
@@ -13,7 +14,10 @@ import {
   realtimeRedisPing,
   refreshRealtimeConnectionLease,
   releaseRealtimeConnectionLease,
+  removeRealtimeServiceRelease,
+  reportRealtimeServiceRelease,
 } from "../../../packages/realtime/src/pubsub.js";
+import { serviceReleaseMember, SERVICE_RELEASE_HEARTBEAT_MS } from "../../../packages/realtime/src/serviceRelease.js";
 import { verifyRealtimeTicket, type RealtimeTicketClaims } from "../../../packages/realtime/src/wsTicket.js";
 import { normalizeRelease } from "./release.js";
 import { typeDefs, resolvers } from "./shared.js";
@@ -84,6 +88,9 @@ const metrics = {
 };
 let draining = false;
 const RELEASE = normalizeRelease(process.env.BMS_SOURCE_COMMIT);
+const RELEASE_MEMBER = serviceReleaseMember({ release: RELEASE, startedAt: new Date().toISOString() }, randomUUID());
+// Shown on /admin/system-health. A missed report only makes that card say less, so it never disturbs a socket.
+const reportRelease = () => { void reportRealtimeServiceRelease("ws", RELEASE_MEMBER).catch(() => undefined); };
 
 function securityLog(event: string, data: Record<string, string | number | boolean | undefined> = {}) {
   console.log(JSON.stringify({ level: "info", component: "ws", release: RELEASE, event, ...data }));
@@ -336,12 +343,15 @@ const maintenanceTimer = setInterval(() => {
   }
 }, PING_INTERVAL_MS);
 maintenanceTimer.unref();
+const releaseTimer = setInterval(reportRelease, SERVICE_RELEASE_HEARTBEAT_MS);
+releaseTimer.unref();
 
 async function shutdown(signal: string) {
   if (draining) return;
   draining = true;
   securityLog("server.draining", { signal });
   clearInterval(maintenanceTimer);
+  clearInterval(releaseTimer);
   httpServer.close();
   for (const socket of wss.clients) socket.close(1012, "service restart");
   const forceTimer = setTimeout(() => {
@@ -349,6 +359,7 @@ async function shutdown(signal: string) {
   }, 10_000);
   forceTimer.unref();
   await disposer.dispose();
+  await removeRealtimeServiceRelease("ws", RELEASE_MEMBER).catch(() => undefined);
   await closeRealtimeRedis();
   clearTimeout(forceTimer);
 }
@@ -358,4 +369,5 @@ process.once("SIGINT", () => { void shutdown("SIGINT"); });
 
 httpServer.listen(PORT, "0.0.0.0", () => {
   securityLog("server.listening", { port: PORT, path: PATH });
+  reportRelease();
 });

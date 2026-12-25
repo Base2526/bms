@@ -15065,6 +15065,7 @@ export type SchemaQuery = {
   bmsSalesEvidence: SchemaBmsSalesEvidence;
   bmsSalesSummary: SchemaBmsSalesSummary;
   bmsSalesTaxReport: SchemaBmsSalesTaxReportSummary;
+  bmsServerRelease: Maybe<Scalars['String']['output']>;
   bmsShipment: Maybe<SchemaBmsShipment>;
   bmsShipmentLabel: Maybe<SchemaBmsShipmentLabel>;
   bmsShipmentTrackingEvents: Array<SchemaBmsShipmentTrackingEvent>;

@@ -30,4 +30,6 @@ ENV BMS_SOURCE_COMMIT=$BMS_SOURCE_COMMIT
 
 EXPOSE 8080
 
-CMD ["npm", "run", "start"]
+# Node itself must be the first process. Under "npm run start" the stop signal never reached ws.ts, so
+# clients were cut off instead of being told to reconnect.
+CMD ["node", "--import", "tsx", "src/ws.ts"]

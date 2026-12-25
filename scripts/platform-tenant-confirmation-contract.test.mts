@@ -20,6 +20,7 @@ test("platform tenant suspension and plan change require explicit confirmation b
     "@/lib/bms/featureAccess": {}, "@/lib/bms/entitlements": {},
     "@/lib/bms/packageMetrics": {}, "@/lib/bms/signup": {}, "@/lib/bms/audit": {},
     "@/lib/bms/securityEvents": {},
+    "@/lib/bms/serverVersions": { knownServerRelease: () => "aaaaaaaaaaaa" },
     "@/lib/bms/platform": {
       requirePlatformAdmin: async () => { if (!platformAuthorized) throw new Error("FORBIDDEN"); },
       setTenantActive: async () => { calls.push("active"); return true; },
@@ -39,7 +40,9 @@ test("platform tenant suspension and plan change require explicit confirmation b
   assert.equal(await api.Mutation.bmsSetTenantActive(null, { tenantId: "tenant-a", active: false, confirm: true }, {}), true);
   assert.equal(await api.Mutation.bmsSetTenantPlan(null, { tenantId: "tenant-a", planCode: "PRO", confirm: true }, {}), true);
   assert.deepEqual(calls, ["active", "plan"]);
+  assert.equal(await api.Query.bmsServerRelease(null, {}, {}), "aaaaaaaaaaaa");
   platformAuthorized = false;
+  await assert.rejects(api.Query.bmsServerRelease(null, {}, {}), /FORBIDDEN/);
   await assert.rejects(api.Mutation.bmsSetTenantActive(null, { tenantId: "tenant-a", active: true, confirm: true }, {}), /FORBIDDEN/);
   await assert.rejects(api.Mutation.bmsSetTenantPlan(null, { tenantId: "tenant-a", planCode: "FREE", confirm: true }, {}), /FORBIDDEN/);
   assert.deepEqual(calls, ["active", "plan"], "A confirmed but unauthorized request cannot reach either service");

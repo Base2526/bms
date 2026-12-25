@@ -14,6 +14,7 @@ import type {
   ChannelHealthOverview,
   FailureIncidentsOverview,
 } from "@/lib/bms/systemHealth";
+import type { ServerVersions, VersionState } from "@/lib/bms/serverVersions";
 import type { AiProviderHealth } from "@/lib/bms/aiProviderHealth";
 import type { JobRunRow } from "@/lib/bms/jobRuns";
 import type { RequestMetricsSummary } from "@/lib/bms/requestMetrics";
@@ -55,10 +56,19 @@ const JOB_STATUS_COLOR: Record<string, string> = {
   running: "blue",
 };
 
+const VERSION_COLOR: Record<VersionState, string> = { MATCH: "green", MISMATCH: "red", WS_SILENT: "gold", UNKNOWN: "default" };
+const VERSION_TEXT = {
+  MATCH: "admin_ui.server_versions_match",
+  MISMATCH: "admin_ui.server_versions_differ",
+  WS_SILENT: "admin_ui.server_versions_ws_silent",
+  UNKNOWN: "admin_ui.server_versions_unknown",
+} as const;
+
 const TIER_COLOR: Record<string, string> = { A: "red", B: "orange" };
 
 type Props = {
   generatedAt: string;
+  versions: ServerVersions;
   db: DbHealth;
   redis: RedisHealth;
   realtimeOutbox: RealtimeOutboxHealth;
@@ -76,6 +86,7 @@ type Props = {
 
 export default function SystemHealthClient({
   generatedAt,
+  versions,
   db,
   redis,
   realtimeOutbox,
@@ -100,12 +111,16 @@ export default function SystemHealthClient({
     setTimeout(() => setRefreshing(false), 600);
   };
 
+  const releaseName = (release: string) => release === "unknown" ? uiText("admin_ui.server_release_unknown") : release.slice(0, 9);
+  const wsRunning = versions.ws.ok ? versions.ws.running : [];
+
   const stuckJobRuns = (jobRuns ?? []).filter(
     (r) => r.status === "running" && Date.now() - new Date(r.startedAt).getTime() > 30 * 60_000
   );
   const erroredJobRuns = (jobRuns ?? []).filter((r) => r.status === "error");
 
   const overallAlerts: { type: "error" | "warning"; text: string }[] = [];
+  if (versions.state === "MISMATCH") overallAlerts.push({ type: "warning", text: uiText("admin_ui.server_versions_differ") });
   if (!db.ok) overallAlerts.push({ type: "error", text: `Database: ${db.error}` });
   else if (db.total > db.maxConnections * 0.8)
     overallAlerts.push({
@@ -138,14 +153,14 @@ export default function SystemHealthClient({
 
   return (
     <div style={{ padding: 24, maxWidth: 1280 }}>
-      <Space align="center" style={{ marginBottom: 16, justifyContent: "space-between", width: "100%" }}>
+      <Space wrap align="center" style={{ marginBottom: 16, justifyContent: "space-between", width: "100%" }}>
         <div>
           <Title level={3} style={{ marginBottom: 0 }}>
             {uiText("admin_ui.en_system_health_bd51a")}</Title>
           <Text type="secondary">
             {uiText("admin_ui.db_redis_ai_provider_channel_cron_status_across_3e0ec")}</Text>
         </div>
-        <Space>
+        <Space wrap>
           <Text type="secondary" style={{ fontSize: 12 }}>
             {uiText("admin_ui.last_updated_188d8")} {new Date(generatedAt).toLocaleString(uiText.locale)}
           </Text>
@@ -164,6 +179,29 @@ export default function SystemHealthClient({
       {overallAlerts.length === 0 && (
         <Alert closable type="success" message={uiText("admin_ui.all_currently_available_checks_are_healthy_fad30")} showIcon style={{ marginBottom: 16 }} />
       )}
+
+      <Card
+        size="small"
+        style={{ marginBottom: 16 }}
+        title={uiText("admin_ui.server_versions_title")}
+        extra={<Tag color={VERSION_COLOR[versions.state]} style={{ marginInlineEnd: 0 }}>{uiText(VERSION_TEXT[versions.state])}</Tag>}
+      >
+        <Row gutter={[16, 12]}>
+          {[{ key: "web", name: uiText("admin_ui.server_release_web"), ...versions.web },
+            ...wsRunning.map((row, index) => ({ key: `ws-${index}`, name: uiText("admin_ui.server_release_ws"), ...row }))].map((row) => (
+            <Col xs={24} sm={12} md={8} key={row.key}>
+              <Text type="secondary" style={{ display: "block" }}>{row.name}</Text>
+              <Text strong copyable={row.release === "unknown" ? false : { text: row.release }}>{releaseName(row.release)}</Text>
+              <Text type="secondary" style={{ display: "block", fontSize: 12 }}>
+                {uiText("admin_ui.server_release_started", { v0: new Date(row.startedAt).toLocaleString(uiText.locale) })}</Text>
+            </Col>
+          ))}
+        </Row>
+        {versions.compareUrl && (
+          <a href={versions.compareUrl} target="_blank" rel="noopener noreferrer" style={{ display: "inline-block", marginTop: 12 }}>
+            {uiText("admin_ui.server_release_compare")}</a>
+        )}
+      </Card>
 
       <Row gutter={16} style={{ marginBottom: 16 }}>
         <Col span={12}>
