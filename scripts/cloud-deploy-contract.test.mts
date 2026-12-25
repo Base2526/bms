@@ -78,14 +78,36 @@ test("every result gets one dated line, and success only after the new release a
   assert.match(body("record"), /TZ=ICT-7 date '\+%d\/%m\/%Y %H:%M'/);
   assert.match(body("record"), />>"\$STATE\/history\.log" && .* \|\| echo/);
   assert.equal(remote.match(/>>"\$STATE\/history\.log"/g)?.length, 1, "written in one place");
+  assert.doesNotMatch(remote, /[^>]>"\$STATE\/history\.log"|(?:\brm|truncate|sed -i).*history\.log/, "never shortened");
+  // A prepared release that nobody switched to leaves a line too.
+  inOrder(body("prepare_now"), "\n  backup\n", 'finish "PREPARED-$SHORT"', "record เตรียมแล้ว");
+});
+
+test("typed text in the history cannot become a command, a second field or a second line", () => {
+  // Names and reasons cross the SSH command line only as base64, and both halves check that.
+  assert.match(local, /bash -s -- [^\n]*\$\{FROM:-unknown\} \$WHO64 \$NOTE64\}"/);
+  assert.match(local, /^encoded\(\) .*base64/m);
+  assert.ok(body("main").includes('[[ "$WHO64$NOTE64" =~ ^[A-Za-z0-9+/=-]+$ ]] || die'));
+  assert.match(body("plain"), /base64 -d .*tr -d '\\000-\\037\\177\|' \| tr -s ' '/);
+  // The key comes from sshd, not from the machine that connects.
+  assert.match(body("key_of_connection"), /SSH_CONNECTION[\s\S]*journalctl/);
+  assert.doesNotMatch(local, /user\.email/);
+});
+
+test("the copy of the history on this machine only grows, and works without the server", () => {
+  const copy = /^keep_history\(\) \{.*\n([\s\S]*?)^\}/m.exec(local)?.[1] ?? "";
+  inOrder(copy, "seen[line]", '>>"$HISTORY_COPY"', "|| echo");
+  assert.doesNotMatch(local, /[^>]>"\$HISTORY_COPY"/);
+  assert.match(local, /^HISTORY_COPY=\$HOME\//m);
+  inOrder(local, '[ "$MODE" = history ]', "remote history", "else echo", "show_history full", "exit 0", "job rollback");
 });
 
 test("a dropped connection stops neither the backup nor the switch, and never starts them twice", () => {
-  inOrder(body("start"), "flock -n 9 || die", "(update_code) 9>&-", 'setsid nohup bash deploy/cloud/remote.sh "$ACTION-now"', '"$JOB" "$FROM" >', "exec 9>&-");
+  inOrder(body("start"), "flock -n 9 || die", "(update_code) 9>&-", 'setsid nohup bash deploy/cloud/remote.sh "$ACTION-now"', '"$JOB" "$FROM" "$WHO64" "$NOTE64" >', "exec 9>&-");
   assert.ok(body("main").includes('prepare|switch|rollback) [ -f "$STATE/$JOB.log" ] || start; follow ;;'));
   // Only ssh's own failure (255) is asked again, always with the same job name.
   const job = /^job\(\) \{.*\n([\s\S]*?)^\}/m.exec(local)?.[1] ?? "";
-  inOrder(job, 'id="$1-', "for try in", '"$id" || code=$?', '[ "$code" = 255 ] || return "$code"');
+  inOrder(job, 'id="$1-', "for try in", '"$id" | tee "$log" || code=$?', '[ "$code" = 255 ] || return "$code"');
   assert.doesNotMatch(local, /^\s*remote (?:prepare|switch|rollback)/m);
 });
 
@@ -110,7 +132,10 @@ test("a repeated, pointless or once failed deployment is named before anything i
 
 test("nothing is sent before the checks pass, and the switch needs a typed yes", () => {
   inOrder(local, "remote status", "READINESS_DONE", "MISSING=", "--migrations-done", '[ -z "$BLOCKED" ] || stop', "compose build", 'upload "$ARCHIVE"', "job prepare", "confirm ", "job switch");
-  assert.match(local, /\[ "\$answer" = yes \]/);
+  // Anything but a plain yes is asked again; no answer, "no" and five wrong answers all stop.
+  const confirm = /^confirm\(\) \{.*\n([\s\S]*?)^\}/m.exec(local)?.[1] ?? "";
+  inOrder(confirm, "for try in 1 2 3 4 5", 'read -r answer || return 1', "in yes) return 0 ;; no) return 1 ;; esac", "done", "return 1");
+  assert.equal(confirm.match(/return 0/g)?.length, 1);
   // An archive that carried ":latest" would move the tag the live server starts from.
   assert.match(local, /docker save "myapp-web:\$SHORT" "myapp-ws:\$SHORT" \|/);
 });
@@ -141,8 +166,8 @@ test("Windows and Mac each have a complete guide, and its examples quote the rea
   const windows = read("docs/manual/cloud-deploy-windows.md");
   const mac = read("docs/manual/cloud-deploy-mac.md");
   const shared = read("docs/architecture/cloud-deploy.md");
-  for (const option of ["", " -Check", " -Rollback", " -MigrationsDone"]) assert.match(windows, new RegExp(`deploy\\.ps1${option}$`, "m"));
-  for (const option of ["", " --check", " --rollback", " --migrations-done"]) assert.match(mac, new RegExp(`deploy\\.sh${option}$`, "m"));
+  for (const option of ["", " -Check", " -Rollback", " -History", " -MigrationsDone"]) assert.match(windows, new RegExp(`deploy\\.ps1${option}$`, "m"));
+  for (const option of ["", " --check", " --rollback", " --history", " --migrations-done"]) assert.match(mac, new RegExp(`deploy\\.sh${option}$`, "m"));
   assert.doesNotMatch(windows, /deploy\.sh|```bash/);
   assert.doesNotMatch(mac, /deploy\.ps1|```powershell/);
   // Every Thai phrase shown as script output, or listed as an error message, must still be in the scripts.
