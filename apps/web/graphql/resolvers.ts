@@ -44,6 +44,7 @@ import { createNotification } from '@/lib/notifications/service';
 
 import { getLatestEmailTemplate, renderEmailTemplate } from "@/lib/emailTemplates";
 import { sendEmail } from "@/lib/mailer";
+import { supportEmail } from "@/lib/supportEmail";
 
 import {
   deactivateDevicePushToken,
@@ -6936,10 +6937,18 @@ const rawResolvers = {
         <pre style="white-space:pre-wrap">${escapeHtml(String(input.message || ""))}</pre>
       `;
 
+      const to = supportEmail();
+      if (!to) {
+        // The ticket is stored and waits in the platform's ticket list; only the email is missing.
+        await addLog("warn", "support", "Support ticket stored without an email: NEXT_PUBLIC_SUPPORT_TO_EMAIL is not set", {
+          action: "support.email_not_configured", ticketId,
+        });
+        return { ok: true, message: "Received. We will reply soon.", ticketId };
+      }
       try {
         await sendEmail(
           {
-            to: process.env.SUPPORT_TO_EMAIL ?? "support@yourdomain.com",
+            to,
             subject,
             html,
             text: `${input.message}\n\nFrom: ${input.name} <${input.email}>`,

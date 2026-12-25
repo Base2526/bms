@@ -2,7 +2,9 @@
 
 import { Typography, Divider } from "antd";
 import { useI18n } from "@/lib/i18nContext";
+import { localizedPublicPath } from "@/lib/publicSeo";
 import { resolveBilingual } from "@/lib/static-page-i18n";
+import { supportEmail } from "@/lib/supportEmail";
 
 const { Title, Paragraph, Link } = Typography;
 
@@ -13,7 +15,7 @@ type PdpaContent = {
   contactTitle: string;
   contactBody: string;
   contactEmailLabel: string;
-  contactEmailValue: string;
+  contactSupportLabel: string;
   footerNote: string;
 };
 
@@ -53,7 +55,7 @@ const PDPA: { en: PdpaContent; th: PdpaContent } = {
     contactBody:
       "If you have questions about PDPA or would like to exercise your rights, please contact us:",
     contactEmailLabel: "Email:",
-    contactEmailValue: "support@yourdomain.com",
+    contactSupportLabel: "Contact support",
     footerNote:
       "We may request verification to protect account ownership and prevent misuse of PDPA requests.",
   },
@@ -92,7 +94,7 @@ const PDPA: { en: PdpaContent; th: PdpaContent } = {
     contactBody:
       "หากมีคำถามเกี่ยวกับ PDPA หรือประสงค์ใช้สิทธิของเจ้าของข้อมูล สามารถติดต่อได้ที่:",
     contactEmailLabel: "อีเมล:",
-    contactEmailValue: "support@yourdomain.com",
+    contactSupportLabel: "ติดต่อทีมช่วยเหลือ",
     footerNote:
       "เพื่อความปลอดภัย เราอาจขอข้อมูลเพิ่มเติมเพื่อยืนยันตัวตน/ความเป็นเจ้าของบัญชี และป้องกันการนำสิทธิไปใช้ในทางที่ไม่เหมาะสม",
   },
@@ -101,6 +103,7 @@ const PDPA: { en: PdpaContent; th: PdpaContent } = {
 export default function PdpaPage() {
   const { t, lang } = useI18n();
   const content = resolveBilingual(PDPA, lang);
+  const email = supportEmail();
 
   return (
     <div style={{ width: "100%", minHeight: 520, padding: 16 }}>
@@ -122,8 +125,9 @@ export default function PdpaPage() {
         <Title level={4}>{content.contactTitle}</Title>
         <Paragraph>{content.contactBody}</Paragraph>
         <Paragraph>
-          <strong>{content.contactEmailLabel}</strong>{" "}
-          <Link href={`mailto:${content.contactEmailValue}`}>{content.contactEmailValue}</Link>
+          {email
+            ? <><strong>{content.contactEmailLabel}</strong> <Link href={`mailto:${email}`}>{email}</Link></>
+            : <Link href={localizedPublicPath("/support", lang)}>{content.contactSupportLabel}</Link>}
         </Paragraph>
 
         <Paragraph type="secondary">{content.footerNote}</Paragraph>

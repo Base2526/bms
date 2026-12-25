@@ -4,11 +4,12 @@ import { Divider, Typography } from "antd";
 import type React from "react";
 import { useI18n } from "@/lib/i18nContext";
 import { localizedPublicPath } from "@/lib/publicSeo";
+import { supportEmail } from "@/lib/supportEmail";
 
 const { Title, Paragraph, Link } = Typography;
 
 const CONFIGURED_SUPPORT_URL = process.env.NEXT_PUBLIC_SUPPORT_URL?.trim();
-const SUPPORT_EMAIL = process.env.NEXT_PUBLIC_SUPPORT_TO_EMAIL || "whosscam.io@gmail.com";
+const SUPPORT_EMAIL = supportEmail();
 
 type DataDeletionSection = {
   title: string;
@@ -35,9 +36,9 @@ const englishSections = (supportUrl: string): DataDeletionSection[] => [
         </li>
         <li>Include your store name, account email or phone number, and a short description of the data you want deleted.</li>
         <li>If you are requesting deletion for customer records, include enough order, receipt, or contact details for us to identify the correct store record without exposing extra personal data.</li>
-        <li>
+        {SUPPORT_EMAIL && <li>
           You may also email <Link href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</Link> with the same information.
-        </li>
+        </li>}
       </ol>
     ),
   },
@@ -91,9 +92,9 @@ const thaiSections = (supportUrl: string): DataDeletionSection[] => [
         </li>
         <li>ระบุชื่อร้าน อีเมลหรือเบอร์โทรของบัญชี และอธิบายสั้น ๆ ว่าต้องการให้ลบข้อมูลใด</li>
         <li>หากเป็นคำขอลบข้อมูลลูกค้า กรุณาระบุข้อมูลอ้างอิงเท่าที่จำเป็น เช่น เลขออเดอร์ ใบเสร็จ หรือช่องทางติดต่อ เพื่อให้เราระบุรายการที่ถูกต้องโดยไม่เปิดเผยข้อมูลเกินจำเป็น</li>
-        <li>
+        {SUPPORT_EMAIL && <li>
           หรือส่งอีเมลไปที่ <Link href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</Link> พร้อมข้อมูลเดียวกัน
-        </li>
+        </li>}
       </ol>
     ),
   },

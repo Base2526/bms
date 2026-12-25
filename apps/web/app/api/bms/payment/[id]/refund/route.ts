@@ -1,7 +1,7 @@
 // POST /api/bms/payment/:id/refund — signed admin + payment.refund
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
-import { refundPayment } from "@/lib/bms/payments";
+import { OpenDepositRefundError, refundPayment } from "@/lib/bms/payments";
 import { authorizeAdminRoute } from "@/lib/bms/adminRouteAuth";
 import { canAccessRecordBranch } from "@/lib/bms/recordBranch";
 import { withRouteErrorLog } from "@/lib/log/routeError";
@@ -17,7 +17,15 @@ async function handlePOST(_req: NextRequest, { params }: { params: Promise<{ id:
   if (!(await canAccessRecordBranch(auth.tenantId, String(auth.adminId), { paymentId: id }))) {
     return NextResponse.json({ error: "forbidden" }, { status: 403 });
   }
-  const ok = await refundPayment(auth.tenantId, id, String(auth.adminId));
+  let ok: boolean;
+  try {
+    ok = await refundPayment(auth.tenantId, id, String(auth.adminId));
+  } catch (error) {
+    if (error instanceof OpenDepositRefundError) {
+      return NextResponse.json({ status: "DEPOSIT_OPEN", id, error: error.message }, { status: 409 });
+    }
+    throw error;
+  }
   if (!ok) return NextResponse.json({ status: "INVALID_TRANSITION", id }, { status: 409 });
   return NextResponse.json({ ok: true, id });
 }

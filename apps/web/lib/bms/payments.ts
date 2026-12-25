@@ -85,6 +85,14 @@ async function hasOpenDepositInTx(client: Awaited<ReturnType<typeof getClient>>,
 }
 export const DEPOSIT_OPEN_MESSAGE = "บิลนี้วางมัดจำไว้แล้ว ให้รับยอดคงเหลือที่หน้ามัดจำของ POS";
 
+/** Refunding one payment under an open deposit leaves a bill the register can neither collect nor close correctly. */
+export class OpenDepositRefundError extends Error {
+  constructor() {
+    super("บิลนี้มีมัดจำที่ยังเปิดอยู่ ให้ปิดมัดจำที่หน้ามัดจำของ POS ก่อนคืนเงิน");
+    this.name = "OpenDepositRefundError";
+  }
+}
+
 async function auditPaymentTransitionInTx(
   client: Awaited<ReturnType<typeof getClient>>,
   tenantId: string,
@@ -594,6 +602,17 @@ async function setStatus(
   const client = await getClient();
   try {
     await beginTenantTx(client, tenantId);
+    if (to === "REFUNDED") {
+      // Deposit before payment, the order the register uses to collect or close a deposit. A payment
+      // never changes its order, so finding the deposit through it needs no lock.
+      const deposit = await client.query<{ status: string }>(
+        `SELECT status FROM bms_pos_deposits
+          WHERE tenant_id = $1 AND order_id = (SELECT order_id FROM bms_payments WHERE tenant_id = $1 AND id = $2)
+          ORDER BY id FOR UPDATE`,
+        [tenantId, paymentId],
+      );
+      if (deposit.rows.some((row) => row.status === "OPEN")) throw new OpenDepositRefundError();
+    }
     const locked = await client.query<{
       status: string; payable_type: string; order_id: string | null; board_game_reservation_id: string | null;
       board_game_member_pass_id: string | null; source_payment_id: string | null;
@@ -621,6 +640,11 @@ async function setStatus(
       return false;
     }
     if (to === "REFUNDED") {
+      // Closing a deposit pays its cash back from the drawer and records that here.
+      if (Number(payment.refunded_amount) > 0 && Number(payment.refunded_amount) >= Number(payment.amount)) {
+        await client.query("ROLLBACK");
+        return false;
+      }
       if (payment.order_id) {
         await assertNoActiveSalesTaxDocumentInTx(client, tenantId, payment.order_id);
       }

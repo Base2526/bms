@@ -1528,6 +1528,7 @@ workflow เดียวกันรัน `go test` ของ `apps/retail-loca
 | `customer-merge-browser-smoke.mjs` | กล่องตรวจก่อนรวมลูกค้า ที่ `/admin/customers` และ `/admin/assistant` |
 | `customer-purchase-browser-smoke.mjs` · `dashboard-actions-browser-smoke.mjs` | รายละเอียดการซื้อในหน้า `/admin/customers` · ปุ่ม Action Center บนแดชบอร์ด (รวมกรณีไม่มีสิทธิ์จัดการ) |
 | `cross-sku-promotion-browser-smoke.mjs` | โปรซื้อ A แถม B ข้าม SKU (`10.41`) |
+| `board-game-booked-table-browser-smoke.mjs` | เปิด ย้าย และรวมโต๊ะที่มีการจองที่ `/admin/board-game`: ถามยืนยันก่อน · ยกเลิกแล้วไม่ส่ง · ยืนยันแล้วส่งซ้ำด้วยคีย์ใหม่ |
 | `board-game-library-browser-smoke.mjs` · `board-game-offer-checkout-browser-smoke.mjs` | คลังเกมที่ `/admin/board-game` · โปรค่าเวลาตอนเก็บเงิน (กรณีได้โปร/ไม่เข้าเงื่อนไข/บิลเก่า) |
 | `desktop-*-browser-smoke.mjs` (6 ไฟล์) | หน้าขายของเดสก์ท็อป: สรุปตะกร้า · ธีม · สถานะรีเฟรช · เลือกตัวเลือกจากการสแกน · สมาชิก/แต้ม · การอัปเดต — รันบนเบราว์เซอร์ของเครื่องที่ทดสอบ ไม่ใช่แอป Electron จริง (`desktop-checkout-summary` เขียนไว้ตรง ๆ ว่าเป็นการจำลอง renderer/IPC **ไม่ใช่การรับรองบน OS จริง**) |
 | `installer-reports-browser-smoke.mjs` | ดู § 9 — ใช้กับ dev server แยกของ installer reports เท่านั้น |

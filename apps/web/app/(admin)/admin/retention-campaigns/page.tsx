@@ -108,7 +108,9 @@ export default function RetentionCampaignsPage() {
           targetMembershipTierIds: values.targetMembershipTierIds?.length ? values.targetMembershipTierIds : null,
           linkedPromotionIds: values.linkedPromotionIds ?? [],
           scheduledStartAt: toUtc(values.scheduledStartAt), scheduledEndAt: toUtc(values.scheduledEndAt) } });
-        if (result.data?.bmsCreateRetentionCampaignDraft?.status === "DRAFT") setDraftKey(crypto.randomUUID());
+        const status = result.data?.bmsCreateRetentionCampaignDraft?.status;
+        // These answers use the key up. Keeping it would refuse every later save until the page is reloaded.
+        if (["DRAFT", "IDEMPOTENCY_CONFLICT", "CANCELLED"].includes(status)) setDraftKey(crypto.randomUUID());
         return result;
         }, "bmsCreateRetentionCampaignDraft");
       }}>

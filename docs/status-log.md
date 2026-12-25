@@ -1769,3 +1769,11 @@ Dockerfiles; `tsx` stays in the web image for provisioning. Details: [cloud-depl
 names the person, the SSH key fingerprint, the backup file, new migrations, the switch time and a rollback reason. `-History`/`--history`
 shows every line and keeps a copy on the deploying machine. A typed `yes` with stray keys in front of it is asked again instead of
 ending the round. Details: [cloud-deploy.md](architecture/cloud-deploy.md#ประวัติ-deploy).
+
+**Six urgent fixes (2026-12-25; branch `claude/recheck-fixes-20261225`, no migration, not deployed).** Details and what is still to do:
+[fourth-pass ledger](architecture/full-system-recheck-2026-12-25.md).
+- Support mail goes only to `NEXT_PUBLIC_SUPPORT_TO_EMAIL`; without it the ticket is kept and nothing is sent.
+- The compose files pass `SLACK_WEBHOOK_URL` and four other settings that `web` reads; a test keeps the two in step.
+- A payment cannot be refunded while its deposit is open, and deposit cash returned from the drawer cannot be refunded again.
+- The back office asks before it uses a booked board-game table, as the register does.
+- A shop problem no longer removes customers from campaigns for the month.

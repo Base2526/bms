@@ -7,10 +7,12 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { getClient, query } from "../apps/web/lib/db.ts";
+import { refreshActions } from "../apps/web/lib/bms/actionCenter.ts";
 import { addToDeposit, closeDeposit, getDepositByOrder, listDepositCandidateOrders, takeDeposit } from "../apps/web/lib/bms/deposits.ts";
 import { cancelOrderInTx, createOrder, releaseExpiredOrders } from "../apps/web/lib/bms/orders.ts";
-import { confirmPayment, refundPayment, submitPayment, submitPaymentOnce } from "../apps/web/lib/bms/payments.ts";
+import { confirmPayment, listPayments, refundPayment, submitPayment, submitPaymentOnce } from "../apps/web/lib/bms/payments.ts";
 import { closePosShift, drawerExpectedInTx, openPosShift, settleDepositSale } from "../apps/web/lib/bms/pos.ts";
+import { getManagementReport } from "../apps/web/lib/bms/reports.ts";
 import { openRestaurantCheckInTx } from "../apps/web/lib/bms/restaurantPos.ts";
 import { beginTenantTx } from "../apps/web/lib/bms/tenant.ts";
 import { withCostingFixture } from "./testing/restaurantCostingFixture.mts";
@@ -211,11 +213,97 @@ test("cash the back office already refunded does not leave the drawer again", as
   const s = await setup(f);
   const orderId = await order(f, "FAKE-D");
   await s.take(orderId); await s.add(orderId);
-  const first = (await one(`SELECT id FROM bms_payments WHERE tenant_id = $1 AND order_id = $2 AND amount = 300`, [f.tenant, orderId])).id;
-  assert.equal(await refundPayment(f.tenant, first, f.actor), true);
+  // Refused since 2026-12-25; a shop may still hold rows that an older build refunded this way.
+  await query(`UPDATE bms_payments SET status = 'REFUNDED', refunded_amount = amount, refunded_at = now()
+    WHERE tenant_id = $1 AND order_id = $2 AND amount = 300`, [f.tenant, orderId]);
   const closed: any = await closeDeposit({ tenantId: f.tenant, orderId, outcome: "CANCELLED", reason: "FAKE", actorUserId: f.actor,
     locationId: f.location, register: { deviceId: s.device, shiftId: s.shift } });
   assert.deepEqual([closed.status, closed.cashOutRecorded, closed.refundableCash], ["CANCELLED", 100, 0]);
+}));
+
+const depositPayments = async (f: Fixture, orderId: string) => (await query<any>(`SELECT id, method, status, amount::float AS amount,
+    refunded_amount::float AS refunded FROM bms_payments WHERE tenant_id = $1 AND order_id = $2 ORDER BY created_at, id`, [f.tenant, orderId])).rows;
+
+test("the back office cannot refund a deposit that is still open, and the bill can still be collected", async () => withCostingFixture(async (f) => {
+  const s = await setup(f);
+  const orderId = await order(f, "FAKE-D");
+  await s.take(orderId); await s.add(orderId, { method: "QR" });
+  for (const row of await depositPayments(f, orderId))
+    await assert.rejects(refundPayment(f.tenant, row.id, f.actor), /มัดจำ.*POS/, row.method);
+  assert.deepEqual((await depositPayments(f, orderId)).map((row) => [row.status, row.refunded]), [["CONFIRMED", 0], ["CONFIRMED", 0]]);
+  const sold: any = await s.settle(orderId, s.shift, 600);
+  assert.equal(sold.status, "SOLD", JSON.stringify(sold));
+}));
+
+test("a refund pressed while the deposit is being collected waits for it and never deadlocks", async () => withCostingFixture(async (f) => {
+  const s = await setup(f);
+  const orderId = await order(f, "FAKE-D");
+  await s.take(orderId);
+  const [payment] = await depositPayments(f, orderId);
+  // Hold the order so the settlement stops with the deposit locked, then let the refund queue behind it.
+  const gate = await getClient();
+  try {
+    await beginTenantTx(gate, f.tenant);
+    await gate.query(`SELECT 1 FROM bms_orders WHERE id = $1 FOR UPDATE`, [orderId]);
+    const settled = s.settle(orderId, s.shift, 700); settled.catch(() => undefined);
+    await waiting(1);
+    const refunded = refundPayment(f.tenant, payment.id, f.actor).then(() => "", (error: any) => `${error.code ?? ""} ${error.message}`);
+    await waiting(2);
+    await gate.query("COMMIT");
+    const sold: any = await settled;
+    assert.equal(sold.status, "SOLD", JSON.stringify(sold));
+    assert.doesNotMatch(await refunded, /40P01|deadlock/);
+  } finally { gate.release(); }
+}));
+
+test("deposit cash paid back from the drawer cannot be refunded again, a transfer still can, and reports agree", async () => withCostingFixture(async (f) => {
+  const s = await setup(f);
+  const orderId = await order(f, "FAKE-D");
+  await s.take(orderId); await s.add(orderId, { method: "QR" });
+  const close = () => closeDeposit({ tenantId: f.tenant, orderId, outcome: "CANCELLED", reason: "FAKE", actorUserId: f.actor,
+    locationId: f.location, register: { deviceId: s.device, shiftId: s.shift } });
+  const answer = await close();
+  const [cash, transfer] = await depositPayments(f, orderId);
+  assert.deepEqual([cash.method, cash.status, cash.refunded], ["CASH", "CONFIRMED", 300]);
+  assert.deepEqual([transfer.method, transfer.refunded], ["QR", 0]);
+  assert.equal(await refundPayment(f.tenant, cash.id, f.actor), false, "this cash already left the drawer");
+  assert.equal(await refundPayment(f.tenant, transfer.id, f.actor), true, "nobody has returned the transfer yet");
+  assert.equal(await refundPayment(f.tenant, transfer.id, f.actor), false);
+  assert.deepEqual(await close(), answer, "a repeat answers the same");
+  assert.equal(await drawer(f, s.shift), 0);
+  const shown = (await listPayments(f.tenant, { orderId })).find((row: any) => row.id === cash.id) as any;
+  assert.equal(Number(shown.completed_refund_amount), 300, "the payment page hides its refund button for this row");
+  assert.equal((await getManagementReport(f.tenant)).payments.refundedAmount, 400);
+}));
+
+test("deposit cash returned outside the drawer is refunded in the back office once", async () => withCostingFixture(async (f) => {
+  const s = await setup(f);
+  const orderId = await order(f, "FAKE-D");
+  await s.take(orderId);
+  await closeDeposit({ tenantId: f.tenant, orderId, outcome: "CANCELLED", reason: "FAKE", actorUserId: f.actor, locationId: f.location,
+    register: { deviceId: s.device, shiftId: s.shift }, cashRefundFrom: "OTHER" });
+  const [cash] = await depositPayments(f, orderId);
+  assert.equal(cash.refunded, 0);
+  assert.equal(await refundPayment(f.tenant, cash.id, f.actor), true);
+  assert.equal(await refundPayment(f.tenant, cash.id, f.actor), false);
+}));
+
+test("an open deposit is not reported as a payment conflict, a real conflict still is", async () => withCostingFixture(async (f) => {
+  const s = await setup(f);
+  const flagged = async () => {
+    await refreshActions(f.tenant);
+    return (await query<any>(`SELECT (evidence->>'count')::int AS n FROM bms_actions WHERE tenant_id = $1 AND action_key LIKE '%:payment:order-conflict'
+      AND status IN ('NEW','ACCEPTED')`, [f.tenant])).rows.map((row) => row.n);
+  };
+  try {
+    await s.take(await order(f, "FAKE-D"));
+    assert.deepEqual(await flagged(), []);
+    const broken = await order(f, "FAKE-D");
+    await query(`INSERT INTO bms_payments (tenant_id, order_id, method, amount, status, confirmed_at) VALUES ($1, $2, 'QR', 1000, 'CONFIRMED', now())`, [f.tenant, broken]);
+    assert.deepEqual(await flagged(), [1]);
+  } finally {
+    for (const table of ["bms_action_events", "bms_action_source_items", "bms_actions"]) await query(`DELETE FROM ${table} WHERE tenant_id = $1`, [f.tenant]);
+  }
 }));
 
 test("a deposit is not returned from a drawer that is short or a shift that closed", async () => withCostingFixture(async (f) => {

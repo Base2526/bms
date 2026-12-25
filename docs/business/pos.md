@@ -705,8 +705,11 @@ Consequences that fall out of it, all intended:
   can say the cash does not come from this drawer (`cashRefundFrom: OTHER`); then nothing is recorded. The answer
   carries `cashOutRecorded` (already recorded) and `refundableCash` (still to be returned another way).
 - The close is refused, and nothing changes, when the drawer should not hold enough cash or its shift has closed.
-  Cash the back office already refunded is not paid out again. Whoever holds `pos.deposit.cancel` is recorded as
+  Cash the back office already refunded is not paid out again, and cash paid out here is recorded on its payment
+  (`refunded_amount`, status still `CONFIRMED`), so the back office cannot refund it again. Whoever holds `pos.deposit.cancel` is recorded as
   the approver, the same rule as a return; a cash out typed by hand still needs a second person.
+- The back office cannot refund a payment while its deposit is open (`DEPOSIT_OPEN`): close the deposit at the register
+  first. After a cancellation, money that did not leave the drawer is refunded in the back office as before.
 - Table bills and board-game bills take no deposit, and an order with an open deposit takes no full slip:
   the balance is collected at the register. A deposit whose order was already cancelled can be closed.
 - Taking or adding a deposit needs the shift to be open at that moment. A repeat of a request that was
