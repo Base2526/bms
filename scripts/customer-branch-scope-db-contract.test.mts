@@ -6,9 +6,11 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { query } from "../apps/web/lib/db.ts";
+import { bmsFollowupsResolvers } from "../apps/web/graphql/bmsFollowups.ts";
 import { getCustomer360, getCustomerInsights, getCustomerTimeline } from "../apps/web/lib/bms/customer360.ts";
 import { customerOrderDetail, customerOrderHistory, customerOrders, getCustomer, listCustomers } from "../apps/web/lib/bms/customers.ts";
 import { getTimeline } from "../apps/web/lib/bms/inbox.ts";
+import { ALL_TOOLS } from "../apps/web/lib/bms/tools/catalog.ts";
 import { withCostingFixture } from "./testing/restaurantCostingFixture.mts";
 
 const ids = (rows: any[]) => rows.map((row) => row.id).sort();
@@ -58,6 +60,51 @@ test("customer pages follow the staff member's branches", async () => withCostin
     assert.equal(cached.rowCount, 0, "one branch's numbers never become the summary everybody reads");
   } finally {
     for (const table of ["bms_customer_ai_summary", "bms_conversations"]) await query(`DELETE FROM ${table} WHERE tenant_id = $1`, [f.tenant]);
+  }
+}));
+
+test("the follow-up queue and the chat summary show only what the reader may see", async () => withCostingFixture(async (f) => {
+  const one = async (sql: string, args: unknown[]) => (await query<any>(sql, args)).rows[0];
+  const customer = (await one(`INSERT INTO bms_customers (tenant_id, name) VALUES ($1, 'FAKE customer') RETURNING id`, [f.tenant])).id;
+  const order = (location: string, amount: number) => query(`INSERT INTO bms_orders (tenant_id, location_id, channel, status, total_amount, customer_id)
+    VALUES ($1, $2, 'web', 'PAID', $3, $4)`, [f.tenant, location, amount, customer]);
+  await order(f.locations[0], 100); for (let i = 0; i < 3; i += 1) await order(f.locations[1], 5000);
+  const rule = (await one(`INSERT INTO bms_followup_rules (tenant_id, intent, delay_minutes, message_goal) VALUES ($1, 'ASK_PRICE', 60, 'CLOSE_SALE') RETURNING id`, [f.tenant])).id;
+  const chat = async (ref: string, owner: string, linked: string | null) => {
+    const id = (await one(`INSERT INTO bms_conversations (tenant_id, channel, customer_id, customer_ref, assigned_to_user_id)
+      VALUES ($1, 'line', $2, $3, $4) RETURNING id`, [f.tenant, linked, ref, owner])).id as string;
+    await query(`INSERT INTO bms_messages (tenant_id, conversation_id, direction, body, sender) VALUES ($1, $2, 'IN', $3, 'customer')`, [f.tenant, id, `FAKE text ${ref}`]);
+    await query(`INSERT INTO bms_followup_jobs (tenant_id, conversation_id, rule_id, next_run_at) VALUES ($1, $2, $3, now())`, [f.tenant, id, rule]);
+    return id;
+  };
+  const mine = await chat("mine", f.actor, customer), theirs = await chat("theirs", f.approver, null);
+  const queue = async (role?: string) => (await (bmsFollowupsResolvers.Query as any).bmsFollowupQueue(null, {}, f.ctx(role))) as any[];
+  const summary = (id: string, role: string) => ALL_TOOLS.find((tool) => tool.name === "summarize_conversation")!
+    .execute({ conversationId: id }, { tenantId: f.tenant, surface: "staff", actor: f.actor, ctx: f.ctx(role) } as any) as Promise<any>;
+  try {
+    await query(`INSERT INTO bms_role_permissions (tenant_id, role_id, permission) SELECT $1, id, 'followup.view' FROM roles WHERE name = 'Sales' ON CONFLICT DO NOTHING`, [f.tenant]);
+    assert.deepEqual((await queue()).map((row) => row.conversationId).sort(), [mine, theirs].sort());
+    const whole = (await queue()).find((row) => row.conversationId === mine);
+    assert.deepEqual([whole.customerLifetimeValue, whole.totalOrders], [15100, 4]);
+    assert.ok(whole.scoreReasons.includes("เป็นลูกค้ามูลค่าสูง"));
+    assert.deepEqual((await queue("Sales")).map((row) => row.conversationId), [mine], "Sales sees only its own chats");
+
+    assert.match(JSON.stringify(await summary(mine, "Sales")), /FAKE text mine/);
+    const refused = await summary(theirs, "Sales");
+    assert.equal(refused.ok, false);
+    assert.ok(!JSON.stringify(refused).includes("FAKE text"));
+    assert.match(JSON.stringify(await summary(theirs, "Manager")), /FAKE text theirs/);
+
+    await query(`INSERT INTO bms_user_allowed_locations (tenant_id, user_id, location_id) VALUES ($1, $2, $3)`, [f.tenant, f.actor, f.location]);
+    const seen = (await queue()).find((row) => row.conversationId === mine);
+    assert.deepEqual([seen.customerLifetimeValue, seen.totalOrders], [100, 1]);
+    assert.ok(seen.score < whole.score);
+    await query(`DELETE FROM bms_orders WHERE tenant_id = $1 AND location_id = $2`, [f.tenant, f.location]);
+    const elsewhere = (await queue()).find((row) => row.conversationId === mine);
+    assert.deepEqual([elsewhere.customerLifetimeValue ?? 0, elsewhere.totalOrders], [0, 0]);
+    assert.deepEqual(elsewhere.scoreReasons, [], "neither spending elsewhere nor a first sale is claimed");
+  } finally {
+    for (const table of ["bms_followup_jobs", "bms_followup_rules", "bms_messages", "bms_conversations"]) await query(`DELETE FROM ${table} WHERE tenant_id = $1`, [f.tenant]);
   }
 }));
 

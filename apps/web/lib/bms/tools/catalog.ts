@@ -4002,9 +4002,10 @@ const summarizeConversationTool: BmsTool = {
   inputSchema: { type: "object", properties: { conversationId: { type: "string" } }, required: ["conversationId"] },
   execute: async (args, ec): Promise<ToolResult> => {
     const id = reqString(args, "conversationId");
-    const conv = await getConversation(ec.tenantId, id);
+    const { restrictedUserId } = staffInboxMutationOptions(ec);
+    const conv = await getConversation(ec.tenantId, id, restrictedUserId);
     if (!conv) return { ok: false, error: "ไม่พบแชท" };
-    const msgs = await listMessages(ec.tenantId, id, 40);
+    const msgs = await listMessages(ec.tenantId, id, 40, restrictedUserId);
     return { ok: true, data: { conversation: conv, messages: msgs } };
   },
 };

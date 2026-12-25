@@ -21,7 +21,9 @@ type Boot = {
   mappings: { locations: any[]; menus: any[]; availableLocations: any[]; catalog: any[] };
   operations: { orders: any[]; events: any[]; commands: any[]; controls: any[] };
   finance: { settlements: any[]; lines: any[]; adjustments: any[]; disputes: any[];
-    integrations: any[]; availableLocations: any[]; orders: any[]; evidence: any[] };
+    integrations: any[]; availableLocations: any[]; orders: any[]; evidence: any[];
+    /** False for staff limited to branches: one statement covers every branch. */
+    canImportStatement?: boolean };
 };
 type Analytics = {
   from: string; to: string; locationId: string | null; granularity: "DAY" | "WEEK" | "MONTH"; settlementScope: string;
@@ -474,7 +476,7 @@ export default function DeliveryPlatformsPage() {
   const finance = !canViewFinance ? <Alert closable type="warning" showIcon message={L("ไม่มีสิทธิ์ delivery.settlement.view", "Missing delivery.settlement.view permission")} /> : <Space direction="vertical" size="large" style={{ width:"100%" }}>
     <Alert closable type="info" showIcon message={L("Settlement ไม่แก้ payment หรือยอดขายย้อนหลัง", "Settlement never rewrites payment or historical sales")}
       description={L("การนำเข้า manual จะจับคู่ provider order, สร้างรายการ missing/mismatch และ adjustment แยกเป็น ledger ใหม่", "Manual import matches provider orders, records missing/mismatch lines, and keeps adjustments in an append-only ledger.")} />
-    <Card title={L("Settlement", "Settlements")} extra={canManageFinance && <Button type="primary" icon={<PlusOutlined />} onClick={() => { settlementForm.resetFields(); settlementForm.setFieldsValue({ currency:"THB", discountAmount:0, commissionAmount:0, linesJson:'[\n  {"providerOrderId":"","grossAmount":0,"feeAmount":0,"refundAmount":0,"adjustmentAmount":0,"actualNetAmount":0}\n]' }); setSettlementOpen(true); }}>{L("นำเข้า manual", "Manual import")}</Button>}>
+    <Card title={L("Settlement", "Settlements")} extra={canManageFinance && boot.finance.canImportStatement && <Button type="primary" icon={<PlusOutlined />} onClick={() => { settlementForm.resetFields(); settlementForm.setFieldsValue({ currency:"THB", discountAmount:0, commissionAmount:0, linesJson:'[\n  {"providerOrderId":"","grossAmount":0,"feeAmount":0,"refundAmount":0,"adjustmentAmount":0,"actualNetAmount":0}\n]' }); setSettlementOpen(true); }}>{L("นำเข้า manual", "Manual import")}</Button>}>
       <Table rowKey="id" dataSource={boot.finance.settlements} expandable={{ expandedRowRender:(r) => <Table size="small" pagination={false} rowKey="id" dataSource={boot.finance.lines.filter((l)=>l.settlement_id===r.id)} columns={[
         { title:L("Provider order", "Provider order"), dataIndex:"provider_order_id" }, { title:L("ยอดจริง", "Actual net"), dataIndex:"actual_net_amount" },
         { title:L("ผลกระทบยอด", "Reconciliation"), dataIndex:"reconciliation_status", render:(v)=><Tag color={statusColor(v)}>{v}</Tag> },
