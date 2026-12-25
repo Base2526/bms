@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { query } from "../apps/web/lib/db.ts";
+import { bmsMobileOperationsResolvers } from "../apps/web/graphql/bmsMobileOperations.ts";
 import { bmsOrdersResolvers } from "../apps/web/graphql/bmsOrders.ts";
 import { bmsPaymentsResolvers } from "../apps/web/graphql/bmsPayments.ts";
 import { bmsPosResolvers } from "../apps/web/graphql/bmsPos.ts";
@@ -158,7 +159,7 @@ test("the commission report counts only bills of the given branches", async () =
   await f.sale("FAKE-B", 1, f.location); await f.sale("FAKE-B", 2, f.locations[1]);
   await upsertCommissionRule({ tenantId: f.tenant, scope: "DEFAULT", ref: null, percent: 10, effectiveFrom: `${f.month}-01`, note: null, createdBy: f.actor });
   const today = (await one(`SELECT (now() AT TIME ZONE 'Asia/Bangkok')::date::text AS d`)).d;
-  const total = async (allowed?: string[] | null) => {
+  const total = async (allowed: string[] | null) => {
     const report = await getCommissionReport(f.tenant, today, today, allowed);
     return [report.rows.map((row) => [row.billCount, row.grossSales]), report.totalCommission];
   };
@@ -166,6 +167,11 @@ test("the commission report counts only bills of the given branches", async () =
     assert.deepEqual(await total(null), [[[2, 321]], 32.1], "no branch limit");
     assert.deepEqual(await total([f.location]), [[[1, 107]], 10.7]);
     assert.deepEqual(await total([]), [[], 0], "no branch, no figures");
+    const graphql = async () => (await (bmsMobileOperationsResolvers.Query as any)
+      .bmsCommissionReport(null, { from: today, to: today }, f.ctx())).report.totalCommission;
+    assert.equal(await graphql(), 32.1);
+    await limitToFirstBranch(f);
+    assert.equal(await graphql(), 10.7, "GraphQL follows the same branches as REST");
   } finally { await query(`DELETE FROM bms_commission_rules WHERE tenant_id = $1`, [f.tenant]); }
 }));
 

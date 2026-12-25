@@ -16,8 +16,12 @@ import {
 import { query } from "@/lib/db";
 import { inboxReadScopeSql } from "@/lib/bms/inbox";
 import { requireAuth } from "@/lib/auth";
+import { allowedBranches } from "./branchGuard";
 import { getRetentionAnalytics, listRetentionCases, refreshRetentionCases, transitionRetentionCase } from "@/lib/bms/retention";
 import { FeatureAccessError } from "@/lib/bms/featurePolicy";
+
+/** Sales read a chat only as its owner or helper. */
+const chatReader = (ctx: any) => ctx?.admin?.role === "Sales" ? String(ctx.admin.id) : null;
 
 export const bmsFollowupsResolvers = {
   Query: {
@@ -29,14 +33,15 @@ export const bmsFollowupsResolvers = {
     async bmsRetentionAnalytics(_p:unknown,_a:unknown,ctx:any){await requirePermission(ctx,"retention.view");return getRetentionAnalytics(getTenantId(ctx));},
     async bmsFollowupQueue(_p: unknown, args: { limit?: number }, ctx: any) {
       await requirePermission(ctx, "followup.view");
-      return listFollowupQueue(getTenantId(ctx), args.limit ?? 50);
+      return listFollowupQueue(getTenantId(ctx), args.limit ?? 50,
+        { restrictedUserId: chatReader(ctx), allowedLocationIds: await allowedBranches(ctx) });
     },
     async bmsFollowupHistory(_p: unknown, args: { conversationId?: string; limit?: number }, ctx: any) {
       await requirePermission(ctx, "followup.view");
       const limit = Math.min(Math.max(args.limit ?? 50, 1), 200);
       const tenantId = getTenantId(ctx);
-      // Message text of a chat: Sales read it only as owner or helper, with or without a conversation id.
-      const restrictedUserId = ctx?.admin?.role === "Sales" ? String(ctx.admin.id) : null;
+      // Message text of a chat, so the same limit applies with or without a conversation id.
+      const restrictedUserId = chatReader(ctx);
       const rows = await query(
         `SELECT h.* FROM bms_followup_history h
           WHERE h.tenant_id = $1 AND ($2::uuid IS NULL OR h.conversation_id = $2::uuid)

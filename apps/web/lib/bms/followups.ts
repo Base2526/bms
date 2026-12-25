@@ -22,7 +22,7 @@ import { meteredUsage } from "./aiMetering";
 // =============================================================
 
 import { getClient, query } from "@/lib/db";
-import { OUTBOUND_PUSH_CHANNELS, channelSupportsPush, getConversation, listMessages, sendFollowupMessage } from "./inbox";
+import { OUTBOUND_PUSH_CHANNELS, channelSupportsPush, getConversation, inboxReadScopeSql, listMessages, sendFollowupMessage } from "./inbox";
 import { getCustomer360 } from "./customer360";
 import { getStoreProfile } from "./storeProfile";
 import { resolveAiCredentials, type AiCredentials } from "./ai";
@@ -622,6 +622,8 @@ function computeQueueScore(args: {
   lastResult: string | null;
   customerLifetimeValue: number | null;
   totalOrders: number;
+  /** False for staff limited to branches: the customer may have bought at a branch they cannot see. */
+  firstSaleKnown: boolean;
   businessHoursOnly: boolean;
 }): { score: number; reasons: string[] } {
   let score = 40;
@@ -655,7 +657,7 @@ function computeQueueScore(args: {
     reasons.push("มีประวัติซื้อพอสมควร");
   }
 
-  if (args.totalOrders === 0) {
+  if (args.totalOrders === 0 && args.firstSaleKnown) {
     score += 5;
     reasons.push("เป็นโอกาสปิดการขายแรก");
   } else if (args.totalOrders >= 3) {
@@ -1014,7 +1016,12 @@ async function processDueJob(job: DueFollowupJob, summary: RunSummary): Promise<
   }
 }
 
-export async function listFollowupQueue(tenantId: string, limit = 50): Promise<FollowupQueueEntry[]> {
+export async function listFollowupQueue(
+  tenantId: string,
+  limit: number,
+  /** `restrictedUserId`: Sales read only chats they own or help with. Orders count by branch; null = every branch. */
+  scope: { restrictedUserId: string | null; allowedLocationIds: string[] | null },
+): Promise<FollowupQueueEntry[]> {
   const lim = Math.min(Math.max(Number(limit || 50), 1), 200);
   const res = await query<{
     id: string;
@@ -1055,12 +1062,13 @@ export async function listFollowupQueue(tenantId: string, limit = 50): Promise<F
                 COALESCE(SUM(total_amount), 0)::numeric AS lifetime_value
            FROM bms_orders
           WHERE tenant_id = $1 AND customer_id IS NOT NULL
+            AND ($4::uuid[] IS NULL OR location_id = ANY($4::uuid[]))
           GROUP BY customer_id
        ) stats ON stats.customer_id = c.customer_id
-      WHERE j.tenant_id = $1
+      WHERE j.tenant_id = $1 AND ${inboxReadScopeSql(3)}
       ORDER BY j.updated_at DESC
       LIMIT $2`,
-    [tenantId, lim]
+    [tenantId, lim, scope.restrictedUserId, scope.allowedLocationIds]
   );
 
   return res.rows.map((row) => {
@@ -1073,6 +1081,7 @@ export async function listFollowupQueue(tenantId: string, limit = 50): Promise<F
       lastResult: row.last_result ?? null,
       customerLifetimeValue: row.customer_lifetime_value != null ? Number(row.customer_lifetime_value) : null,
       totalOrders: Number(row.total_orders ?? 0),
+      firstSaleKnown: scope.allowedLocationIds === null,
       businessHoursOnly: Boolean(row.business_hours_only),
     });
 
