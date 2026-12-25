@@ -193,6 +193,8 @@ block() { BLOCKED=yes; echo "✗ $*"; }
 [ "$(value DOCKER_FREE_MB)" -ge 6144 ] || block "พื้นที่ Docker เหลือน้อยกว่า 6 GB ลบ image rollback เก่าที่ไม่ใช้แล้ว"
 
 LOCAL_ARGS=$(compose config web 2>/dev/null | grep -E '^ {8}NEXT_PUBLIC_[A-Z0-9_]+:' | tr -d '\r') || stop "อ่าน .env.prod ไม่ได้"
+# What the browser bundle of a build must carry. A digest, so no value is ever printed or stored.
+PUBLIC=$(printf '%s\n' "$LOCAL_ARGS" | LC_ALL=C sort | sha256 | cut -c1-16)
 while IFS= read -r line; do
   name=${line%%:*}; name=${name// /}
   theirs=$(sed -n "s/^ARG $name //p" <<<"$STATUS")
@@ -255,18 +257,25 @@ NOTE="เริ่ม $(TZ=ICT-7 date '+%d/%m %H:%M') · ไม่มี migrati
 NOTE64=$(encoded "$NOTE")
 
 ARCHIVE_SHA=loaded
-if [ "$(value HAS_IMAGES)" = yes ]; then
+if [ "$(value HAS_IMAGES)" = yes ] && [ "$(value IMAGE_PUBLIC)" = "$PUBLIC" ]; then
   say "3/6 ข้าม build: เซิร์ฟเวอร์มี image $SHORT แล้ว"
 else
   # A Mac with an M chip builds arm64 unless told otherwise, and the server cannot run that.
   export DOCKER_DEFAULT_PLATFORM=linux/amd64
-  built() { docker image inspect "$1" --format '{{.Architecture}} {{index .Config.Labels "org.opencontainers.image.revision"}}' 2>/dev/null || true; }
+  built() { # service tag
+    local format='{{.Architecture}} {{index .Config.Labels "org.opencontainers.image.revision"}}'
+    [ "$1" != web ] || format="$format {{index .Config.Labels \"bms.public-config\"}}"
+    docker image inspect "myapp-$1:$2" --format "$format" 2>/dev/null || true
+  }
+  wanted() { if [ "$1" = web ]; then echo "amd64 $COMMIT $PUBLIC"; else echo "amd64 $COMMIT"; fi; }
   say "3/6 build บนเครื่องนี้"
   [ "$(docker info --format '{{.MemTotal}}')" -ge 7500000000 ] || stop "Docker ต้องมีแรมอย่างน้อย 7.5 GB"
   for service in ws web; do # one at a time: the web build alone needs more than 5 GB
-    if [ "$(built "myapp-$service:$SHORT")" = "amd64 $COMMIT" ]; then echo "$service มีอยู่แล้ว"; continue; fi
-    BMS_SOURCE_COMMIT=$COMMIT compose build "$service" || stop "build $service ไม่ผ่าน"
-    [ "$(built "myapp-$service:latest")" = "amd64 $COMMIT" ] || stop "image $service ไม่ตรงกับ $SHORT หรือไม่ใช่ amd64"
+    HERE=$(built "$service" "$SHORT")
+    if [ "$HERE" = "$(wanted "$service")" ]; then echo "$service มีอยู่แล้ว"; continue; fi
+    case "$HERE" in "amd64 $COMMIT "*) echo "build ใหม่: $service รุ่นนี้เคย build ด้วยค่า NEXT_PUBLIC_* ชุดอื่น" ;; esac
+    BMS_SOURCE_COMMIT=$COMMIT BMS_PUBLIC_CONFIG_DIGEST=$PUBLIC compose build "$service" || stop "build $service ไม่ผ่าน"
+    [ "$(built "$service" latest)" = "$(wanted "$service")" ] || stop "image $service ไม่ตรงกับ $SHORT หรือไม่ใช่ amd64"
     docker tag "myapp-$service:latest" "myapp-$service:$SHORT"
   done
   say "4/6 ส่งไปเซิร์ฟเวอร์"

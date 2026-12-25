@@ -1,6 +1,8 @@
 // deploy/cloud: the order of the safety steps, and the commands that must never reach the server.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
 import test from "node:test";
 
 const read = (file: string) => readFileSync(new URL(`../${file}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
@@ -55,7 +57,7 @@ test("a Mac can deploy: no GNU-only command, and never an image for another proc
   assert.doesNotMatch(local.replace(/^sha256\(\).*$/m, ""), /sha256sum/);
   // bash 3.2 can read a Thai letter right after $name as part of the name.
   assert.doesNotMatch(local, /\$\w+[^\x00-\x7f]/);
-  inOrder(local, "export DOCKER_DEFAULT_PLATFORM=linux/amd64", "compose build", '"amd64 $COMMIT"', "docker save");
+  inOrder(local, "export DOCKER_DEFAULT_PLATFORM=linux/amd64", 'echo "amd64 $COMMIT $PUBLIC"', 'echo "amd64 $COMMIT"', "compose build", '[ "$(built "$service" latest)" = "$(wanted "$service")" ]', "docker save");
   inOrder(body("prepare_now"), "docker load", "arch_of", "$STATE/prepared");
 });
 
@@ -128,6 +130,57 @@ test("a repeated, pointless or once failed deployment is named before anything i
       }
     }
   }
+});
+
+/** Git's own bash on Windows: a plain "bash" there can start WSL. */
+function findBash(): string | null {
+  if (process.platform !== "win32") return "bash";
+  const root = path.resolve(execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim(), "../../..");
+  return [path.join(root, "bin/bash.exe"), path.join(root, "usr/bin/bash.exe")].find((file) => existsSync(file)) ?? null;
+}
+
+test("an image built with other NEXT_PUBLIC values is built again, here and on the server", { skip: !findBash() }, () => {
+  const steps = /^  built\(\) \{[\s\S]*?^  done$/m.exec(local)?.[0];
+  assert.ok(steps, "the build step was not found");
+  // A stand-in Docker: IMG_web and IMG_ws hold "processor commit digest" of the image tagged with this commit.
+  const run = (web: string, ws: string) => {
+    const result = spawnSync(findBash()!, ["-c", `set -euo pipefail
+COMMIT=c0ffee SHORT=c0ffee PUBLIC=new IMG_web='${web}' IMG_ws='${ws}' NEW_web= NEW_ws=
+say() { :; }; stop() { echo "STOP $*"; exit 1; }
+docker() {
+  case "$1" in info) echo 8000000000; return ;; tag) return ;; esac
+  local name=\${3#myapp-}; local var="IMG_\${name%%:*}"; [ "\${name#*:}" != latest ] || var="NEW_\${name%%:*}"
+  set -- "$5" \${!var}; [ $# -gt 1 ] || return 1
+  case "$1" in *public-config*) echo "$2 $3 \${4:-}" ;; *) echo "$2 $3" ;; esac
+}
+compose() { echo "BUILD $2"; eval "NEW_$2='amd64 $BMS_SOURCE_COMMIT $BMS_PUBLIC_CONFIG_DIGEST'"; }
+${steps}`], { encoding: "utf8" });
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    return result.stdout.match(/^BUILD .*$/gm) ?? [];
+  };
+  assert.deepEqual(run("", ""), ["BUILD ws", "BUILD web"]);
+  assert.deepEqual(run("amd64 c0ffee new", "amd64 c0ffee"), [], "nothing changed: the round continues with the same images");
+  assert.deepEqual(run("amd64 c0ffee old", "amd64 c0ffee"), ["BUILD web"]);
+  assert.deepEqual(run("amd64 c0ffee", "amd64 c0ffee"), ["BUILD web"], "an image from before the label");
+  assert.deepEqual(run("amd64 older new", "arm64 c0ffee"), ["BUILD ws", "BUILD web"]);
+
+  // The server skips the upload only for the same digest, and checks it again after loading.
+  assert.match(local, /if \[ "\$\(value HAS_IMAGES\)" = yes \] && \[ "\$\(value IMAGE_PUBLIC\)" = "\$PUBLIC" \]; then/);
+  assert.match(body("status"), /echo "IMAGE_PUBLIC=\$\(public_of "myapp-web:\$SHORT"\)"/);
+  inOrder(body("prepare_now"), "docker load", '[ "$(public_of "myapp-web:$SHORT")" = "$(public_args | sha256sum | cut -c1-16)" ]', "|| die", "\n  backup\n");
+  // Both halves digest the same lines in the same order, and neither prints one.
+  const lines = "grep -E '^ {8}NEXT_PUBLIC_[A-Z0-9_]+:'";
+  assert.ok(local.includes(`compose config web 2>/dev/null | ${lines}`) && remote.includes(`compose config web </dev/null | ${lines} | LC_ALL=C sort`));
+  assert.match(local, /^PUBLIC=\$\(printf '%s\\n' "\$LOCAL_ARGS" \| LC_ALL=C sort \| sha256 \| cut -c1-16\)$/m);
+  const uses = (text: string, name: string) => text.split("\n").filter((line) => line.includes(name)).length;
+  assert.equal(uses(local, "$LOCAL_ARGS"), 3, "digest, per-name check and the site address: a new use may print a value");
+  assert.equal(uses(remote, "public_args"), 3, "definition, per-name digest and the image check");
+  assert.match(body("status"), /public_args \| while IFS= read -r line; do\n\s+name=\$\{line%%:\*\}; echo "ARG \$\{name\/\/ \/\} \$\(printf '%s' "\$line" \| sha256sum \| cut -c1-16\)"\n\s+done/);
+  // The label reaches the image, and only the web image embeds these values.
+  assert.match(read("docker-compose.prod.yml"), /^ {8}BMS_PUBLIC_CONFIG_DIGEST: \$\{BMS_PUBLIC_CONFIG_DIGEST:-unknown\}$/m);
+  const runner = read("apps/web/Dockerfile").split(/^FROM .* AS runner$/m)[1];
+  assert.match(runner, /^ARG BMS_PUBLIC_CONFIG_DIGEST=unknown\nLABEL bms\.public-config=\$BMS_PUBLIC_CONFIG_DIGEST$/m);
+  assert.doesNotMatch(read("apps/ws/Dockerfile"), /NEXT_PUBLIC/);
 });
 
 test("nothing is sent before the checks pass, and the switch needs a typed yes", () => {
