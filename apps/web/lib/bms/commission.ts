@@ -146,7 +146,7 @@ export type CommissionReport = {
 export async function getCommissionReport(
   tenantId: string, from: string, to: string,
   /** Branches the reader may see; null = the whole shop. Bills count by the branch that sold them. */
-  allowedLocationIds: string[] | null = null
+  allowedLocationIds: string[] | null
 ): Promise<CommissionReport> {
   const rules = await query<{ n: string }>(
     `SELECT COUNT(*)::text AS n FROM bms_commission_rules WHERE tenant_id = $1`, [tenantId]

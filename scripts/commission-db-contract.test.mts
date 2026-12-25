@@ -72,7 +72,7 @@ let shiftId = "";
 let firstOrderId = "";
 
 const key = (n: string) => `${TAG}-${n}-${process.pid}`;
-const report = () => getCommissionReport(tenantId, TODAY, TODAY);
+const report = () => getCommissionReport(tenantId, TODAY, TODAY, null);
 const mine = async () => (await report()).rows.find((r) => r.staffId === cashierId);
 
 test("setup: two products at ฿1,000, a register, an open shift", async () => {

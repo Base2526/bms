@@ -56,7 +56,7 @@ test("delivery finance of another branch is neither listed nor changed", async (
     lines: orders.map((providerOrderId) => ({ providerOrderId, grossAmount: 100, actualNetAmount: 100 })),
   });
   await statement("both", [mine.providerOrder, theirs.providerOrder], null);
-  await statement("mine", [mine.providerOrder], only);
+  await statement("mine", [mine.providerOrder], null);
   const dispute = (deliveryOrderId: string | null, allowedLocationIds: string[] | null) =>
     createDeliveryDispute({ ...common, allowedLocationIds, deliveryOrderId, reason: "FAKE", claimedAmount: 10 });
   const adjust = (target: object, allowedLocationIds: string[] | null) => recordDeliveryAdjustment({
@@ -71,7 +71,7 @@ test("delivery finance of another branch is neither listed nor changed", async (
 
   const seen = await listDeliveryFinance(f.tenant, 100, only);
   const [mineOnly, shared] = ["mine", "both"].map((reference) => seen.settlements.find((row: any) => row.statement_reference === reference));
-  assert.deepEqual([mineOnly.partial, Number(mineOnly.actual_net_amount), mineOnly.status], [false, 100, "MATCHED"]);
+  assert.deepEqual([mineOnly.partial, Number(mineOnly.actual_net_amount)], [false, 100]);
   assert.deepEqual([shared.partial, Number(shared.actual_net_amount), Number(shared.gross_amount), Number(shared.expected_net_amount)], [true, 100, 100, 100],
     "a statement shared with another branch shows this branch's share");
   assert.deepEqual([shared.status, shared.commission_amount, shared.discount_amount], [null, null, null], "what belongs to the whole statement is left out");
@@ -92,7 +92,9 @@ test("delivery finance of another branch is neither listed nor changed", async (
     ||'/'||(SELECT string_agg(status, ',' ORDER BY id) FROM bms_delivery_disputes WHERE tenant_id=$1)||'/'||(SELECT count(*) FROM bms_delivery_dispute_evidence WHERE tenant_id=$1) AS n`, [f.tenant]);
   const before = (await rows()).n;
   await assert.rejects(statement("theirs", [mine.providerOrder, theirs.providerOrder], only), forbidden);
-  await assert.rejects(statement("unknown", ["FAKE-not-ours"], only), forbidden, "an unmatched line may belong to any branch");
+  // A statement covers every branch: importing one branch's share would use up its reference and report the rest as missing.
+  await assert.rejects(statement("only-mine", [mine.providerOrder], only), forbidden);
+  assert.deepEqual([seen.canImportStatement, all.canImportStatement], [false, true]);
   for (const target of [{ deliveryOrderId: theirs.order }, { settlementLineId: theirLine }, {}]) await assert.rejects(adjust(target, only), forbidden);
   await assert.rejects(dispute(theirs.order, only), forbidden);
   await assert.rejects(dispute(null, only), forbidden);

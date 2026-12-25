@@ -2,9 +2,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
+import { REALTIME_EVENT_RULES } from "../packages/realtime/src/events.ts";
 import { makeRealtimeEventFixture } from "../packages/realtime/src/fixtures.ts";
+import { NAMED_REALTIME_SUBSCRIPTIONS } from "../packages/realtime/src/namedSubscriptions.ts";
 import { canReceiveRealtimeEvent } from "../packages/realtime/src/subscriptionAuth.ts";
 import type { RealtimeTicketClaims } from "../packages/realtime/src/wsTicket.ts";
+import { loadWithStubs } from "./testing/webhookHarness.mts";
 
 const coreResolvers = readFileSync(
   new URL("../packages/graphql-core/src/resolvers.ts", import.meta.url),
@@ -108,6 +111,30 @@ test("a device event reaches only that register, and only a POS ticket", () => {
     false,
     "ticket ที่ไม่ใช่ POS ต้องไม่สวมเป็นเครื่อง",
   );
+});
+
+test("a register's ticket receives every event of the subscriptions the mobile app opens", async () => {
+  let ticket: RealtimeTicketClaims | undefined;
+  const auth = loadWithStubs("apps/web/lib/bms/realtimeAuth.ts", {
+    "server-only": {}, "@/lib/db": {}, "@/lib/auth/adminIdentity": {}, "@/lib/auth/token": { jwtSecret: () => "FAKE" },
+    "@/lib/redisSession": {}, "./permissions": {},
+    "./pos": { authenticatePosDevice: async () => ({ id: DEVICE, tenantId: TENANT_A, locationId: BRANCH_1, active: true }) },
+    "../../../../packages/realtime/src/wsTicket": { REALTIME_TICKET_AUDIENCE: "bms-realtime", REALTIME_TICKET_VERSION: 1,
+      signRealtimeTicket: async (value: RealtimeTicketClaims) => { ticket = value; return "FAKE"; } },
+  });
+  await auth.mintPosRealtimeTicket("FAKE-device-token");
+  const operations = readFileSync(new URL("../apps/mobile/src/graphql/operations.graphql", import.meta.url), "utf8");
+  const fields = [...operations.matchAll(/^subscription \w+[^{]*\{\s*(\w+)/gm)].map((match) => match[1]);
+  assert.ok(fields.length >= 16, "the mobile subscriptions were not found");
+  const event = (type: any, locationId: string) => makeRealtimeEventFixture(type, { tenantId: TENANT_A, locationId, deviceId: DEVICE });
+  for (const field of fields) {
+    assert.ok(NAMED_REALTIME_SUBSCRIPTIONS[field], `${field} is not a named subscription`);
+    for (const type of NAMED_REALTIME_SUBSCRIPTIONS[field]) {
+      if (!["location", "device"].includes(REALTIME_EVENT_RULES[type].audience)) continue;
+      assert.equal(canReceiveRealtimeEvent(event(type, BRANCH_1), ticket!, ENV_ALL_ON), true, `${field}: ${type}`);
+      assert.equal(canReceiveRealtimeEvent(event(type, BRANCH_2), ticket!, ENV_ALL_ON), false, `${field}: ${type} of another branch`);
+    }
+  }
 });
 
 test("a missing permission or a disabled domain fails closed", () => {

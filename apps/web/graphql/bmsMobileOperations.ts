@@ -514,7 +514,8 @@ export const bmsMobileOperationsResolvers = {
       if (!isDate(args.from) || !isDate(args.to) || args.from > args.to) {
         throw mobileGraphqlError("ช่วงวันที่ไม่ถูกต้อง", "BAD_USER_INPUT");
       }
-      return { report: await getCommissionReport(getTenantId(ctx), args.from, args.to) };
+      const tenantId = getTenantId(ctx);
+      return { report: await getCommissionReport(tenantId, args.from, args.to, await allowedLocationIdsForUser(tenantId, actorId(ctx))) };
     },
 
     // The mobile summaries lack a branch argument. Reuse the report center's default

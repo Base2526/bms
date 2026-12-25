@@ -150,6 +150,7 @@ export async function mintPosRealtimeTicket(
       "inventory.transfer",
       "inventory.count",
       "restaurant.floor.manage",
+      "board_game.session.manage",
       "pos.shift.report",
     ],
     allLocations: false,

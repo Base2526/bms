@@ -81,6 +81,8 @@ services:
         # Commit written into every server log row: BMS_SOURCE_COMMIT=$(git rev-parse HEAD).
         # Build-time only. Setting it under environment: could name a commit this image is not.
         BMS_SOURCE_COMMIT: ${BMS_SOURCE_COMMIT:-unknown}
+        # Set by deploy/cloud/deploy.sh; a build by hand leaves it "unknown" and is never reused by a deploy.
+        BMS_PUBLIC_CONFIG_DIGEST: ${BMS_PUBLIC_CONFIG_DIGEST:-unknown}
         NEXT_PUBLIC_BASE_URL: ${NEXT_PUBLIC_BASE_URL}
         NEXT_PUBLIC_GRAPHQL_HTTP: ${NEXT_PUBLIC_GRAPHQL_HTTP}
         NEXT_PUBLIC_GRAPHQL_WS: ${NEXT_PUBLIC_GRAPHQL_WS}

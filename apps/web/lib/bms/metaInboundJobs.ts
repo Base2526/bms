@@ -387,49 +387,72 @@ export async function processMetaInboundJob(job: MetaInboundJob): Promise<void> 
 /**
  * Process bounded work. A tenant hint gives a just-arrived webhook low latency; the cron worker
  * omits it and recovers every tenant's expired leases/failed jobs.
+ *
+ * Each round takes one job per shop, the longest waiting shop first, so a shop with a long backlog
+ * only uses what the others leave. A shop whose claim or bookkeeping fails is left for the next run:
+ * its job keeps its lease and is recovered from there. That is why more shops are read than the quota allows.
  */
 export async function runMetaInboundBatch(
   limit = 25,
   tenantHint?: string,
 ): Promise<{ processed: number; failed: number; deadLettered: number }> {
   // This cron already covers every shop each minute, so it also hands interrupted LINE turns to a person.
-  if (!tenantHint) await flagStuckInboundTurns();
+  if (!tenantHint) await flagStuckInboundTurns().catch((error) => logBatchError(null, error));
   limit = Number.isFinite(limit) ? Math.max(1, Math.min(Math.trunc(limit), 100)) : 25;
   const tenantRows = tenantHint
     ? [{ tenant_id: tenantHint }]
     : (await query<{ tenant_id: string }>(
-      `SELECT DISTINCT tenant_id FROM bms_channel_inbound_jobs
+      `SELECT tenant_id FROM bms_channel_inbound_jobs
         WHERE available_at<=now()
           AND (status IN ('PENDING','FAILED') OR (status='PROCESSING' AND lease_until<now()))
-        ORDER BY tenant_id LIMIT $1`,
-      [Math.max(1, Math.min(limit, 100))],
+        GROUP BY tenant_id ORDER BY MIN(available_at),tenant_id LIMIT 500`,
     )).rows;
 
   let processed = 0;
   let failed = 0;
   let deadLettered = 0;
-  for (const tenant of tenantRows) {
-    while (processed + failed + deadLettered < limit) {
-      const job = await claimForTenant(tenant.tenant_id);
-      if (!job) break;
+  let shopError: unknown;
+  const handled = () => processed + failed + deadLettered;
+
+  /** Runs one job of the shop. False when nothing is waiting there. */
+  const runOne = async (tenantId: string): Promise<boolean> => {
+    const job = await claimForTenant(tenantId);
+    if (!job) return false;
+    try {
+      await processMetaInboundJob(job);
+      await completeJob(job);
+      processed += 1;
+    } catch (error) {
+      if ((error instanceof Error && error.message === "META_INBOUND_LEASE_LOST") || await failJob(job, error)) {
+        failed += 1;
+        return true;
+      }
+      deadLettered += 1;
+      await reportBmsFailure({ tenantId: job.tenantId, code: "channel.reply_failed",
+        surface: "customer", channel: job.channel, error: "META_INBOUND_REQUIRES_REVIEW" });
+    }
+    return true;
+  };
+
+  let shops = tenantRows.map((row) => row.tenant_id);
+  while (shops.length && handled() < limit) {
+    const waiting: string[] = [];
+    for (const tenantId of shops) {
+      if (handled() >= limit) break;
       try {
-        await processMetaInboundJob(job);
-        await completeJob(job);
-        processed += 1;
+        if (await runOne(tenantId)) waiting.push(tenantId);
       } catch (error) {
-        if (error instanceof Error && error.message === "META_INBOUND_LEASE_LOST") {
-          failed += 1;
-          continue;
-        }
-        if (await failJob(job, error)) {
-          failed += 1;
-          continue;
-        }
-        await reportBmsFailure({ tenantId: job.tenantId, code: "channel.reply_failed",
-          surface: "customer", channel: job.channel, error: "META_INBOUND_REQUIRES_REVIEW" });
-        deadLettered += 1;
+        shopError ??= error;
+        logBatchError(tenantId, error);
       }
     }
+    shops = waiting;
   }
+  // Nothing worked at all, for example without a database: the scheduled job must show as failed.
+  if (shopError && !handled()) throw shopError;
   return { processed, failed, deadLettered };
+}
+
+function logBatchError(tenantId: string | null, error: unknown): void {
+  console.error("[BMS] Meta inbound batch failed:", { tenantId, error: error instanceof Error ? error.message : "unknown error" });
 }

@@ -74,7 +74,7 @@ out `-contract.test.mts`.
 | --- | --- | --- |
 | QR order against a table move | A real deadlock (`40P01`). Both now lock the bill first: `restaurant-pos-db` | VERIFIED |
 | Expiry job against a sale to the same member | A real lock-order conflict; stock is now locked first: `deposit-recheck-db` | VERIFIED |
-| `getCommissionReport` has no branch filter | Real for branch-limited staff; filtered: `record-branch-scope-db` | VERIFIED |
+| `getCommissionReport` has no branch filter | Real for branch-limited staff; filtered: `record-branch-scope-db`. Corrected on 2026-12-25: only the REST report was filtered then, GraphQL `bmsCommissionReport` was not until item 2.2 of the [fourth pass](full-system-recheck-2026-12-25.md) | VERIFIED |
 | Customer pages show orders of every branch | Now limited to the assigned branches, see the owner decisions: `customer-branch-scope-db` | VERIFIED |
 
 ## 6. Parts nobody had reviewed

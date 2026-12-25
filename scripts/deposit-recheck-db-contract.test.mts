@@ -177,6 +177,37 @@ test("an open deposit whose order was already cancelled can still be closed, onc
   assert.equal((await one(`SELECT status FROM bms_orders WHERE id = $1`, [other])).status, "PENDING");
 }));
 
+for (const status of ["PAID", "SHIPPED"]) test(`closing a deposit left open on a ${status} order keeps the order and returns only the deposit`, async () => withCostingFixture(async (f) => {
+  const s = await setup(f);
+  const orderId = await order(f, "FAKE-D");
+  assert.equal((await s.take(orderId)).status, "TAKEN");
+  // Refused since 10.183; older builds confirmed a full payment over an open deposit.
+  await query(`INSERT INTO bms_payments (tenant_id, order_id, method, amount, status, confirmed_at) VALUES ($1, $2, 'CASH', 1000, 'CONFIRMED', now())`, [f.tenant, orderId]);
+  await query(`UPDATE bms_orders SET status = $3, paid_at = now() WHERE tenant_id = $1 AND id = $2`, [f.tenant, orderId, status]);
+  const held = await reserved(f, "FAKE-D");
+  const close = () => closeDeposit({ tenantId: f.tenant, orderId, outcome: "CANCELLED", reason: "FAKE", actorUserId: f.actor,
+    locationId: f.location, register: { deviceId: s.device, shiftId: s.shift } });
+  const expected = { status: "CANCELLED", refundable: 300, refundableCash: 0, cashOutRecorded: 300 };
+  assert.deepEqual(await close(), expected);
+  assert.deepEqual(await close(), expected, "a repeat answers the same");
+  assert.equal((await getDepositByOrder(f.tenant, orderId))?.status, "CANCELLED");
+  assert.equal((await one(`SELECT status FROM bms_orders WHERE id = $1`, [orderId])).status, status);
+  assert.equal(await reserved(f, "FAKE-D"), held, "goods the customer paid for stay reserved");
+  assert.deepEqual((await query<any>(`SELECT amount::float AS amount, refunded_amount::float AS refunded FROM bms_payments WHERE order_id = $1 ORDER BY amount`, [orderId])).rows,
+    [{ amount: 300, refunded: 300 }, { amount: 1000, refunded: 0 }]);
+  assert.equal(Number((await one(`SELECT count(*) AS n FROM bms_order_status_emails WHERE order_id = $1 AND status_key = 'cancelled'`, [orderId])).n), 0);
+}));
+
+test("a deposit from before payments had a key is still returned in full", async () => withCostingFixture(async (f) => {
+  const s = await setup(f);
+  const orderId = await order(f, "FAKE-D");
+  assert.equal((await s.take(orderId)).status, "TAKEN");
+  await query(`UPDATE bms_payments SET idempotency_key = NULL WHERE order_id = $1`, [orderId]);
+  assert.deepEqual(await closeDeposit({ tenantId: f.tenant, orderId, outcome: "CANCELLED", reason: "FAKE", actorUserId: f.actor,
+    locationId: f.location, register: { deviceId: s.device, shiftId: s.shift } }), { status: "CANCELLED", refundable: 300, refundableCash: 0, cashOutRecorded: 300 });
+  assert.equal(Number((await one(`SELECT refunded_amount AS n FROM bms_payments WHERE order_id = $1`, [orderId])).n), 300);
+}));
+
 test("closing a deposit says how much of it was cash", async () => withCostingFixture(async (f) => {
   const s = await setup(f);
   const orderId = await order(f, "FAKE-D");
