@@ -74,7 +74,10 @@ test("only a platform admin can read the commit", () => {
   const sidebar = code("apps/web/components/AdminSidebar.tsx");
   assert.match(sidebar, /const Q_PLATFORM_STATUS = gql`query \{ bmsAiProviderHealthCount bmsServerRelease \}`/);
   assert.match(sidebar, /useQuery\(Q_PLATFORM_STATUS, \{\n\s+skip: !isPlatformAdmin/);
-  assert.match(sidebar, /\{!mini && serverRelease && \(\s*<Link[^>]*href="\/admin\/system-health"/);
+  assert.match(sidebar, /\.\.\.\(isPlatformAdmin \? \[\{\s*key: 'about'/);
+  assert.match(sidebar, /const aboutDialog = isPlatformAdmin && \(\s*<Modal/);
+  assert.match(sidebar, /const buildId = serverRelease\?\.slice\(0, 9\)/);
+  assert.match(sidebar, /copyTextToClipboard\(buildId\)/);
   // Props of a layout reach every signed-in user's page source.
   for (const file of ["apps/web/app/(admin)/admin/layout.tsx", "apps/web/app/layout.tsx"]) assert.doesNotMatch(code(file), /serverRelease|serverVersions|BMS_SOURCE_COMMIT/i, file);
 });
