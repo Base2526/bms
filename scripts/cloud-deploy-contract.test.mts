@@ -183,6 +183,20 @@ ${steps}`], { encoding: "utf8" });
   assert.doesNotMatch(read("apps/ws/Dockerfile"), /NEXT_PUBLIC/);
 });
 
+test("a stopped Docker is not reported as too little memory", { skip: !findBash() }, () => {
+  const check = /^  DOCKER_MEMORY=.*\n.*DOCKER_MEMORY.*$/m.exec(local)?.[0];
+  assert.ok(check, "the Docker check was not found");
+  // Docker prints 0 and fails when the daemon does not answer.
+  const run = (memory: string, exit: number) => spawnSync(findBash()!, ["-c", `set -euo pipefail
+stop() { echo "STOP $*"; exit 1; }
+docker() { echo ${memory}; return ${exit}; }
+${check}
+echo READY`], { encoding: "utf8" }).stdout;
+  assert.match(run("0", 1), /^STOP ต่อ Docker บนเครื่องนี้ไม่ได้/);
+  assert.match(run("4000000000", 0), /^STOP Docker ต้องมีแรมอย่างน้อย 7\.5 GB/);
+  assert.equal(run("8000000000", 0), "READY\n");
+});
+
 test("nothing is sent before the checks pass, and the switch needs a typed yes", () => {
   inOrder(local, "remote status", "READINESS_DONE", "MISSING=", "--migrations-done", '[ -z "$BLOCKED" ] || stop', "compose build", 'upload "$ARCHIVE"', "job prepare", "confirm ", "job switch");
   // Anything but a plain yes is asked again; no answer, "no" and five wrong answers all stop.

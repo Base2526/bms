@@ -269,7 +269,9 @@ else
   }
   wanted() { if [ "$1" = web ]; then echo "amd64 $COMMIT $PUBLIC"; else echo "amd64 $COMMIT"; fi; }
   say "3/6 build บนเครื่องนี้"
-  [ "$(docker info --format '{{.MemTotal}}')" -ge 7500000000 ] || stop "Docker ต้องมีแรมอย่างน้อย 7.5 GB"
+  # A stopped Docker reports no memory either, so ask whether it answers first.
+  DOCKER_MEMORY=$(docker info --format '{{.MemTotal}}') || stop "ต่อ Docker บนเครื่องนี้ไม่ได้ เปิด Docker Desktop รอจนพร้อม แล้วเรียกคำสั่งเดิมซ้ำ"
+  [ "$DOCKER_MEMORY" -ge 7500000000 ] || stop "Docker ต้องมีแรมอย่างน้อย 7.5 GB"
   for service in ws web; do # one at a time: the web build alone needs more than 5 GB
     HERE=$(built "$service" "$SHORT")
     if [ "$HERE" = "$(wanted "$service")" ]; then echo "$service มีอยู่แล้ว"; continue; fi
