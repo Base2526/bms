@@ -36,11 +36,16 @@ db/*.sql
 db/*.dump
 !db/init.sql
 *.dump
+/*.sql
+
+# Private keys and machine-local notes stay on the workstation.
+*-key.pem
+CLAUDE.local.md
+docs/local-notes-archive.md
 
 # local tool cache / build artifacts
-.tokensave/*.db
-.tokensave/*.db-shm
-.tokensave/*.db-wal
+.tokensave/
+Claude outputs/
 *.tsbuildinfo
 
 .pnpm-store/
