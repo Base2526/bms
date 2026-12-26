@@ -495,3 +495,8 @@ a.card:hover{border-color:var(--learn-accent);box-shadow:0 5px 18px rgba(var(--a
 .taxActionLinks{display:flex;flex-wrap:wrap;gap:7px}
 .taxActionLinks>a{padding:7px 9px;border:1px solid var(--app-border);border-radius:7px;background:var(--app-surface);font-size:11px;font-weight:650}
 @media(max-width:700px){.taxOverview{padding:16px}.taxOverview>h2{font-size:21px}.taxReportCards,.taxAudienceGrid{grid-template-columns:minmax(0,1fr)}.taxReportCard{min-height:0}.taxFirstStep{padding:13px}.taxFlow{padding:13px}}
+/* A sticky column taller than the window needs its own scroll, or its last links stay out of reach until the page ends. */
+@media(min-width:851px){
+  .sidebar,.articleAside{max-height:calc(100vh - 48px);max-height:calc(100dvh - 48px);overflow-y:auto;scrollbar-width:thin}
+  .shell :is(.sidebar,.articleAside) a:focus-visible{outline-offset:-3px}
+}
