@@ -939,6 +939,10 @@ against a restored disposable local database before deploying.
 `npm run regression:inventory` ตรวจทุกไฟล์เทส/สโมคใน `scripts/`, `apps/` และ `packages/`
 แล้วเทียบรายชื่อ `web-pure`/`web-db` กับตัวรันจริง ถ้าไฟล์ใหม่ไม่ถูกจัดกลุ่มจะล้มทันที
 ผล JSON สร้างด้วย `node scripts/check-regression-inventory.mjs --output .test-output/regression-inventory.json`.
+
+`node scripts/recheck-coverage.mjs <file.tsv>` สร้างรายการจุดที่ต้องตรวจทั้งระบบจากโค้ด (route, GraphQL, หน้าจอ, service, AI tool, ตาราง ฯลฯ) และเก็บคำตอบเดิมไว้ ·
+เพิ่ม `--check` แล้ว exit 1 ถ้ายังมีแถวที่ไม่มีผล กรณี หรือหลักฐาน · อ่านไฟล์อย่างเดียว วิธีกรอกอยู่ใน
+[prompt recheck](../docs/business/full-system-recheck-prompt-2026-12-26-th.md)
 กลุ่ม `browser-isolated`, `desktop-manual`, `special-manual`, `mutation-manual` และ
 `live-model-manual` ยังต้องรันในสภาพแวดล้อมเฉพาะ;
 การถูกนับใน inventory **ไม่ได้แปลว่ารันผ่าน**
