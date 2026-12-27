@@ -3,7 +3,7 @@
 import { useUiText } from "@/lib/useUiText";
 import Link from 'next/link';
 import { aiCreditCapacity } from '@/lib/aiUsageClient';
-import { Layout, Menu, Avatar, Button, Dropdown, message, Tooltip, Drawer, Badge, Skeleton, Segmented } from 'antd';
+import { Layout, Menu, Avatar, Button, Dropdown, message, Tooltip, Drawer, Badge, Skeleton, Segmented, Modal, Space, Typography } from 'antd';
 import type { MenuProps } from 'antd';
 import {
   SearchOutlined,
@@ -73,6 +73,8 @@ import {
   ProfileOutlined,
   ControlOutlined,
   MoreOutlined,
+  InfoCircleOutlined,
+  CopyOutlined,
   GlobalOutlined,
   DownloadOutlined,
   CloudUploadOutlined,
@@ -101,6 +103,7 @@ import {
   type AdminWorkspace,
 } from '@/lib/bms/adminNavigation';
 import AdminCommandPalette from '@/components/work-assistant/AdminCommandPalette';
+import { copyTextToClipboard } from '@/lib/pos/clipboard';
 
 const Q_SIDEBAR_BOOTSTRAP = gql`
   query {
@@ -349,6 +352,7 @@ export default function AdminSidebar({ retailLocal = false }: { retailLocal?: bo
   // แล้วเปิดเมนูเดิมใน Drawer จากแถบบนแทน
   const isMobile = useIsMobile();
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [aboutOpen, setAboutOpen] = useState(false);
   // กดเมนูแล้วต้องปิดเอง — Drawer ไม่รู้เรื่อง client-side navigation ของ Next
   useEffect(() => { setDrawerOpen(false); }, [pathname]);
   // เดิมเป็น Q_PLATFORM_ADMIN แยกก้อน + Q_STORE_PROFILE แยกก้อนด้านล่าง — รวมเป็น query
@@ -428,12 +432,13 @@ export default function AdminSidebar({ retailLocal = false }: { retailLocal?: bo
 
   // shared AI provider (Anthropic/DeepSeek/Qwen) configured แต่เชื่อมต่อไม่ได้จริง —
   // platform-wide ไม่ผูก tenant จึงเช็คเฉพาะ platform admin (คนอื่น query นี้ก็ FORBIDDEN อยู่แล้ว)
-  // bmsServerRelease มากับ query เดียวกัน เลขท้ายเมนูจึงเปลี่ยนเองหลัง deploy
-  const { data: platformStatus } = useQuery(Q_PLATFORM_STATUS, {
+  // The same query supplies the running build for the About dialog.
+  const { data: platformStatus, loading: platformStatusLoading } = useQuery(Q_PLATFORM_STATUS, {
     skip: !isPlatformAdmin, fetchPolicy: 'cache-first', pollInterval: 120000,
   });
   const aiProviderHealthCount: number = platformStatus?.bmsAiProviderHealthCount ?? 0;
   const serverRelease: string | null = platformStatus?.bmsServerRelease ?? null;
+  const buildId = serverRelease?.slice(0, 9);
 
   // Local mutations refresh immediately via Apollo; polling covers webhook/worker use.
   const { data: aiData, refetch: refetchAiUsage } = useQuery(Q_AI_USAGE, {
@@ -659,6 +664,12 @@ export default function AdminSidebar({ retailLocal = false }: { retailLocal?: bo
     router.refresh();
   };
   const accountMenuItems = (compact: boolean): MenuProps['items'] => [
+    ...(isPlatformAdmin ? [{
+      key: 'about',
+      icon: <InfoCircleOutlined aria-hidden />,
+      label: t('admin.about_bms'),
+      onClick: () => setAboutOpen(true),
+    }] : []),
     ...(compact
       ? [{
           key: 'assistant',
@@ -688,6 +699,34 @@ export default function AdminSidebar({ retailLocal = false }: { retailLocal?: bo
     { type: 'divider' },
     { key: 'logout', icon: <LogoutOutlined />, danger: true, label: t('admin.logout'), onClick: onLogout },
   ];
+
+  const aboutDialog = isPlatformAdmin && (
+    <Modal
+      open={aboutOpen}
+      title={t('admin.about_bms')}
+      onCancel={() => setAboutOpen(false)}
+      centered
+      footer={null}
+      width={400}
+    >
+      <Space wrap size={12} style={{ marginTop: 8 }}>
+        <Typography.Text type="secondary">{t('admin.build_id')}</Typography.Text>
+        {buildId ? (
+          <Typography.Text code>{buildId}</Typography.Text>
+        ) : (
+          <Typography.Text>{platformStatusLoading ? t('admin_ui.en_loading_b04ba') : t('admin.build_id_unavailable')}</Typography.Text>
+        )}
+        {buildId && (
+          <Button icon={<CopyOutlined aria-hidden />} onClick={async () => {
+            if (await copyTextToClipboard(buildId)) message.success(t('admin_ui.en_copied_8e3df'));
+            else message.error(t('admin_ui.en_copy_failed_bd5ac'));
+          }}>
+            {t('admin_ui.en_copy_af74f')}
+          </Button>
+        )}
+      </Space>
+    </Modal>
+  );
 
   const sidebarBody = (mini: boolean, inDrawer = false) => (
       /* wrapper flex ของตัวเอง — .ant-layout-sider-children ที่ antd แทรกให้ไม่ใช่ flex container
@@ -951,20 +990,6 @@ export default function AdminSidebar({ retailLocal = false }: { retailLocal?: bo
             )}
           </div>
         )}
-        {/* ตอนย่อไม่มีที่พอให้อ่านเลข commit — เปิดดูได้จากเมนูสุขภาพระบบ */}
-        {!mini && serverRelease && (
-          <Link
-            className="bms-sider-quiet"
-            href="/admin/system-health"
-            data-admin-server-release
-            style={{
-              display: 'flex', alignItems: 'center', gap: 6, minHeight: 28, margin: '0 10px 8px', padding: '0 8px',
-              borderRadius: 8, fontSize: 11, color: 'var(--text-secondary)',
-            }}
-          >
-            {t('admin.server_release')} <code>{serverRelease.slice(0, 9)}</code>
-          </Link>
-        )}
         {mini && !aiOverLimit ? quotaMeter : null}
       </div>
       </div>
@@ -1021,6 +1046,7 @@ export default function AdminSidebar({ retailLocal = false }: { retailLocal?: bo
         >
           {sidebarBody(false, true)}
         </Drawer>
+        {aboutDialog}
         <AdminCommandPalette
           open={paletteOpen}
           onClose={() => setPaletteOpen(false)}
@@ -1054,6 +1080,7 @@ export default function AdminSidebar({ retailLocal = false }: { retailLocal?: bo
       >
         {sidebarBody(collapsed)}
       </Sider>
+      {aboutDialog}
       <AdminCommandPalette
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}
