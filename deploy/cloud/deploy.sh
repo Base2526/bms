@@ -390,7 +390,12 @@ fi
 say "5/8 เตรียม runtime config"
 BUNDLE_ARCHIVE=.test-output/deploy/bms-runtime-$SHORT.tar.gz
 rm -f "$BUNDLE_ARCHIVE"
-tar -czf "$BUNDLE_ARCHIVE" docker-compose.yml docker-compose.prod.yml db/init.sql \
+# macOS tar can add AppleDouble entries and extended attributes to plain release files.
+runtime_tar=(tar)
+if [ "$(uname -s)" = Darwin ]; then
+  runtime_tar=(/usr/bin/tar --no-xattrs --no-acls --no-fflags)
+fi
+COPYFILE_DISABLE=1 "${runtime_tar[@]}" -czf "$BUNDLE_ARCHIVE" docker-compose.yml docker-compose.prod.yml db/init.sql \
   || stop "แพ็ก runtime config ไม่สำเร็จ"
 BUNDLE_SHA=$(sha256 "$BUNDLE_ARCHIVE" | cut -c1-64)
 upload "$BUNDLE_ARCHIVE" "bms-bundle-$SHORT-${BUNDLE_SHA:0:12}.tar.gz" \

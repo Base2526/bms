@@ -1,9 +1,11 @@
 // deploy/cloud: the order of the safety steps, and the commands that must never reach the server.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { gunzipSync } from "node:zlib";
 
 const read = (file: string) => readFileSync(new URL(`../${file}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const code = (file: string) => read(file).replace(/^\s*#.*$/gm, "");
@@ -234,6 +236,40 @@ test("a dropped upload continues, and both halves name the archive by its checks
   assert.ok(remote.includes('"$HOME/bms-$SHORT-${ARCHIVE_SHA:0:12}.tar.gz"'));
   assert.ok(local.includes('"bms-bundle-$SHORT-${BUNDLE_SHA:0:12}.tar.gz"'));
   assert.ok(remote.includes('"$HOME/bms-bundle-$SHORT-${RUNTIME_SHA:0:12}.tar.gz"'));
+});
+
+test("the cloud runtime bundle contains only the three release files", { skip: !findBash() }, (t) => {
+  const packaging = /^BUNDLE_ARCHIVE=.*bms-runtime-.*\n[\s\S]*?(?=^BUNDLE_SHA=)/m.exec(local)?.[0];
+  assert.ok(packaging, "the runtime packaging step was not found");
+
+  const files = ["db/init.sql", "docker-compose.prod.yml", "docker-compose.yml"];
+  const cwd = mkdtempSync(path.join(tmpdir(), "bms-runtime-bundle-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  mkdirSync(path.join(cwd, ".test-output", "deploy"), { recursive: true });
+  mkdirSync(path.join(cwd, "db"));
+  for (const file of files) {
+    writeFileSync(path.join(cwd, file), `${file}\n`);
+    if (process.platform === "darwin") {
+      execFileSync("xattr", ["-w", "com.example.bms-runtime", "fixture", file], { cwd });
+    }
+  }
+
+  const result = spawnSync(findBash()!, ["-c", `set -euo pipefail
+unset COPYFILE_DISABLE
+SHORT=c0ffee123
+stop() { echo "$*" >&2; exit 1; }
+${packaging}`], { cwd, encoding: "utf8" });
+  assert.equal(result.status, 0, result.error?.message ?? result.stderr);
+
+  const archive = ".test-output/deploy/bms-runtime-c0ffee123.tar.gz";
+  // macOS tar can hide AppleDouble entries in its listing, but the Linux server sees them.
+  const rawTar = gunzipSync(readFileSync(path.join(cwd, archive))).toString("latin1");
+  assert.doesNotMatch(rawTar, /\._(?:docker-compose|init)|(?:LIBARCHIVE|SCHILY)\.xattr\./);
+  const tar = (args: string[]) => execFileSync(findBash()!, ["-c", 'tar "$@"', "tar", ...args], { cwd });
+  assert.deepEqual(tar(["-tzf", archive]).toString().trim().split(/\r?\n/).sort(), files);
+  for (const file of files) {
+    assert.equal(tar(["-xOzf", archive, file]).toString(), `${file}\n`);
+  }
 });
 
 test("every SSH connection waits its turn, so the network does not take a deployment for a scan", () => {
