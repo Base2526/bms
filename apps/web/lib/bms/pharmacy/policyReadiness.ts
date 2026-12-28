@@ -212,8 +212,9 @@ export async function setPharmacyCounterSettings(
     );
     await client.query(
       `INSERT INTO bms_audit_log (tenant_id, actor, action, target, meta)
-       VALUES ($1, $2, 'pharmacy.counter_settings_set', $1::text, $3::jsonb)`,
-      [tenantId, actor || "system", JSON.stringify({
+       VALUES ($1, $2, 'pharmacy.counter_settings_set', $3, $4::jsonb)`,
+      // tenant_id เป็น uuid แต่ target เป็น text — ใช้ $1 ตัวเดียวทั้งสองที่ PostgreSQL จะปฏิเสธทั้งคำสั่ง
+      [tenantId, actor || "system", tenantId, JSON.stringify({
         counterAuthorization: updated.rows[0]?.counter ?? null,
         blockShiftOnUnreviewed: updated.rows[0]?.blocks ?? null,
       })]

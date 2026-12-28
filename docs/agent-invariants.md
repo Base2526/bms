@@ -312,7 +312,9 @@ approved text. Approval remains per tenant, not a platform-wide publication deci
   `branch_code = '00000'`, `is_head_office = TRUE` (`signup.ts`, `testShop.ts`,
   `localProvisioning.ts`). `upsertLocation()` refuses `00000` for a new branch and always writes
   `is_head_office = FALSE`, so a shop created without one cannot hold stock and can never print
-  "สำนักงานใหญ่" on a tax invoice. Shops that signed up before this rule are not repaired by it.
+  "สำนักงานใหญ่" on a tax invoice. The same three paths set `currency = 'THB'`, because buffet issue,
+  stock valuation and net profit refuse a shop without one; the owner can change it in Settings.
+  Shops that signed up before these rules are not repaired by them.
 - Admin identity refresh applies the current account gates to existing sessions. A switch to
   `users.pos_only` increments `admin_session_version` in the same tenant transaction and rejects
   already-open admin sessions; unverified, Subscriber, and inactive-tenant accounts are also denied.

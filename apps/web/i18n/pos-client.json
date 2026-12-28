@@ -3885,5 +3885,11 @@
   "บิลยอด ฿{v0} ยังไม่ทราบผล ห้ามเก็บเงินซ้ำจนกว่าจะตรวจเสร็จ": "The result of the ฿{v0} bill is still unknown. Do not take payment again until it is checked.",
   "หน้าจอขายขัดข้อง": "The sales screen stopped working",
   "เปิดหน้าจอใหม่": "Open the screen again",
-  "หากกำลังรับเงิน ห้ามรับเงินซ้ำ ตรวจบิลล่าสุดในประวัติการขายก่อนสร้างบิลใหม่": "If you were taking payment, do not take it again. Check the latest bill in the sales history before creating a new one."
+  "หากกำลังรับเงิน ห้ามรับเงินซ้ำ ตรวจบิลล่าสุดในประวัติการขายก่อนสร้างบิลใหม่": "If you were taking payment, do not take it again. Check the latest bill in the sales history before creating a new one.",
+  "บิลนี้มีค่าเล่นบอร์ดเกม พักไม่ได้ — รับชำระหรือล้างบิลก่อน": "This bill includes board game play time and cannot be parked — take payment or clear the bill first",
+  "พักบิลไม่สำเร็จ — ดูรายการบิลที่พักไว้ก่อนกดอีกครั้ง": "Could not park the bill — check the parked bills before trying again",
+  "ชื่อที่ใช้เรียกบิลกลับ": "Name to find this bill again",
+  "เช่น ชื่อลูกค้า หรือสีเสื้อ": "e.g. customer name or shirt colour",
+  "ยังไม่ใช่การขาย ไม่จองสต็อก และบิลที่พักไว้จะหายไปเมื่อปิดกะ": "This is not a sale yet and holds no stock. Parked bills are cleared when the shift closes",
+  "พักบิลนี้": "Park this bill"
 }

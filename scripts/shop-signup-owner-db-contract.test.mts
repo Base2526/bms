@@ -54,6 +54,10 @@ test("a verified shop signup creates an Administrator owner and auditable tenant
     );
     assert.equal(audit.rows[0].n, 1);
 
+    // Buffet issue, stock valuation and net profit all refuse a shop without a currency.
+    assert.deepEqual((await query(`SELECT currency, currency_code FROM bms_store_profile WHERE tenant_id = $1`, [tenantId])).rows,
+      [{ currency: "THB", currency_code: "THB" }]);
+
     // Without a branch the shop cannot hold stock, and the branch form refuses 00000 on purpose,
     // so signup is the only place a self-serve shop can get its head office.
     const branches = await query<{

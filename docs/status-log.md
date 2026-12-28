@@ -1810,3 +1810,8 @@ Rules: [inventory.md](business/inventory.md). Before rolling the web back past t
 - 38 clip scripts, the storyboard and the demo-shop sheet are in `docs/business/video-*`.
 - A shop created by `/shop-signup` (email or social) now gets its head office `MAIN`/`00000` in the signup transaction. Before,
   it had no branch, could not enter stock, and any branch it added printed as "สาขา 00001". Existing shops are unchanged.
+- `/pos` can park a bill again: the button and F2 set a flag that no dialog ever read. The new dialog asks for a name, sends the
+  bill once even on a double press, and refuses a bill that includes board-game play time. F2 now works on the sell tab only.
+- New shops (signup, platform test shop, Retail Local) start with currency THB. Existing shops are unchanged.
+- The two pharmacist switches on `/admin/pos-readiness` save again; their audit insert used one parameter as both uuid and text.
+- The retention list puts accepted customers first, so they no longer fall outside its 100-row limit.

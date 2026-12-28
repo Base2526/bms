@@ -120,8 +120,8 @@ export async function provisionRetailLocal(
       [tenantId, DEFAULT_TENANT_ID]
     );
     await client.query(
-      `INSERT INTO bms_store_profile(tenant_id, business_type, business_archetype)
-       VALUES ($1, $2, $3)`,
+      `INSERT INTO bms_store_profile(tenant_id, business_type, business_archetype, currency)
+       VALUES ($1, $2, $3, 'THB')`,
       [tenantId, archetypeToBusinessType(businessArchetype), businessArchetype]
     );
     const location = await client.query<{ id: string }>(

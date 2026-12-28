@@ -150,11 +150,13 @@ async function createShopOwnerInTx(
     [tenantId, userResult.rows[0].id, userResult.rows[0].id, JSON.stringify({ role: "Administrator" })]
   );
   await client.query(
-    `INSERT INTO bms_store_profile (tenant_id, business_type, business_archetype)
-     VALUES ($1, $2, $3)
+    // ไม่มีสกุลเงิน = เบิกบุฟเฟต์/ต้นทุนสต็อก/กำไรสุทธิปฏิเสธทั้งหมด; แพลตฟอร์มคิดเงินเป็นบาท เจ้าของแก้ได้ที่หน้าตั้งค่า
+    `INSERT INTO bms_store_profile (tenant_id, business_type, business_archetype, currency)
+     VALUES ($1, $2, $3, 'THB')
      ON CONFLICT (tenant_id) DO UPDATE SET
        business_type = COALESCE(bms_store_profile.business_type, EXCLUDED.business_type),
        business_archetype = COALESCE(bms_store_profile.business_archetype, EXCLUDED.business_archetype),
+       currency = COALESCE(bms_store_profile.currency, EXCLUDED.currency),
        updated_at = now()`,
     [tenantId, businessType, businessArchetype]
   );

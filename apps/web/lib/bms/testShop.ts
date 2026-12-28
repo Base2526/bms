@@ -87,8 +87,8 @@ async function provisionShopWithIdentity(opts: ProvisionShopOpts = {}): Promise<
     await requireCapacityForUpsert(tenantId, "branches", DEFAULT_LOCATION_CODE, client);
     await enforceUserQuota(tenantId, client);
     await client.query(
-      `INSERT INTO bms_store_profile (tenant_id, business_type, business_archetype)
-       VALUES ($1, $2, $3)`,
+      `INSERT INTO bms_store_profile (tenant_id, business_type, business_archetype, currency)
+       VALUES ($1, $2, $3, 'THB')`,
       [tenantId, businessType, businessArchetype]
     );
     await client.query(
