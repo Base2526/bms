@@ -1808,3 +1808,5 @@ Rules: [inventory.md](business/inventory.md). Before rolling the web back past t
 - The scheduler runs only the jobs named in `BMS_SCHEDULER_JOBS`; production refuses to start without it. `deploy.sh --scheduler`
   ships its image without starting it. The first-start plan, impact table and backlog SQL are ready; **the scheduler is still off**.
 - 38 clip scripts, the storyboard and the demo-shop sheet are in `docs/business/video-*`.
+- A shop created by `/shop-signup` (email or social) now gets its head office `MAIN`/`00000` in the signup transaction. Before,
+  it had no branch, could not enter stock, and any branch it added printed as "สาขา 00001". Existing shops are unchanged.

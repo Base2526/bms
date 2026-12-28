@@ -14,6 +14,7 @@ import { validateEmail, validateNewPassword } from "@/lib/auth/identity";
 import { verifySocialIdentity } from "@/lib/auth/social";
 import { archetypeToBusinessType, isValidShopArchetype, normalizeShopArchetype } from "./shopArchetypes";
 import { isRetailLocalDeployment } from "./deploymentMode";
+import { DEFAULT_LOCATION_CODE } from "./locations";
 import { assertSocialAuthAvailable } from "./socialAuthSettings";
 import { recordPackageSignup } from "./packageMetrics";
 
@@ -156,6 +157,13 @@ async function createShopOwnerInTx(
        business_archetype = COALESCE(bms_store_profile.business_archetype, EXCLUDED.business_archetype),
        updated_at = now()`,
     [tenantId, businessType, businessArchetype]
+  );
+  // ร้านต้องมีสำนักงานใหญ่ตั้งแต่แรก: ไม่มีสาขา = ใส่สต็อก/จับคู่ POS ไม่ได้ และหน้าเพิ่มสาขา
+  // สร้าง 00000 เองไม่ได้โดยตั้งใจ (upsertLocation) — ใช้ชื่อแบบเดียวกับ testShop/localProvisioning
+  await client.query(
+    `INSERT INTO bms_locations (tenant_id, code, name, branch_code, is_head_office)
+     VALUES ($1, $2, $3, '00000', TRUE)`,
+    [tenantId, DEFAULT_LOCATION_CODE, `${input.shopName} สาขาหลัก`]
   );
 
   return { tenantId, slug, user: userResult.rows[0] };

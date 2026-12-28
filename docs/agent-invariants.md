@@ -308,6 +308,11 @@ approved text. Approval remains per tenant, not a platform-wide publication deci
   transaction-local timeouts; the Retail Local runner recognizes only its exact
   pre-timeout checksums for already-applied installations. Clear a failed transaction
   before retrying either file.
+- Every path that creates a shop also creates its head office in the same transaction: `MAIN`,
+  `branch_code = '00000'`, `is_head_office = TRUE` (`signup.ts`, `testShop.ts`,
+  `localProvisioning.ts`). `upsertLocation()` refuses `00000` for a new branch and always writes
+  `is_head_office = FALSE`, so a shop created without one cannot hold stock and can never print
+  "สำนักงานใหญ่" on a tax invoice. Shops that signed up before this rule are not repaired by it.
 - Admin identity refresh applies the current account gates to existing sessions. A switch to
   `users.pos_only` increments `admin_session_version` in the same tenant transaction and rejects
   already-open admin sessions; unverified, Subscriber, and inactive-tenant accounts are also denied.
