@@ -1800,3 +1800,11 @@ The staff assistant has a guide for it (`inventory.recipe-food-cost`), pinned by
 narration (Google AI Studio) and a worked example that a test recalculates.
 Rules: [inventory.md](business/inventory.md). Before rolling the web back past this change, read the Q-Factor note in
 [database.md](architecture/database.md).
+
+**Video readiness (2026-12-28; branch `claude/video-readiness-20261228`, no migration, not deployed).**
+- Scheduled reports are no longer advertised while nothing sends them: `BMS_REPORT_SCHEDULE_AVAILABLE` (default off) controls the
+  homepage, package PDF, presales assistant, Billing and Settings. Plan rights and saved schedules are unchanged.
+- Browser `/pos` can print a test page that is not a sale, and the pairing dialog explains pairing by code and copies it.
+- The scheduler runs only the jobs named in `BMS_SCHEDULER_JOBS`; production refuses to start without it. `deploy.sh --scheduler`
+  ships its image without starting it. The first-start plan, impact table and backlog SQL are ready; **the scheduler is still off**.
+- 38 clip scripts, the storyboard and the demo-shop sheet are in `docs/business/video-*`.

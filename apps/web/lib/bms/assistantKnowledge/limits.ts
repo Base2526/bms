@@ -373,7 +373,7 @@ export const SYSTEM_LIMITS: readonly SystemLimitGroup[] = [
     title: both("ขอบเขตที่ยังไม่รองรับ — อย่าสัญญากับลูกค้าหรือทีมงาน", "Not supported yet — don't promise this to a customer or teammate"),
     items: lists(
       [
-        "ตารางเวลาส่งสรุปยอดขายอัตโนมัติ ต้องตั้งก่อนไม่งั้นไม่มีอะไรถูกส่ง",
+        "ระบบส่งสรุปยอดขายให้เองตามเวลา — บันทึกตารางเวลาไว้ได้ แต่จะยังไม่มีอะไรถูกส่งจนกว่าผู้ดูแลแพลตฟอร์มเปิดงานนี้ ระหว่างนี้สร้างรายงานเองที่หน้ารายงาน",
         "Webhook/ซิงก์อัตโนมัติจากขนส่ง — ต้องกดซิงก์เองจากหน้าจัดส่ง · ยกเลิกพัสดุกับขนส่งต้องติดต่อขนส่งโดยตรง",
         "ส่งข้อความออกจริงบน Web/TikTok/Shopee/Lazada — ตอบผ่านแพลตฟอร์มนั้นโดยตรง; LINE ใช้ OA Manager, ขายผ่าน Seller Center",
         "แจ้งเตือนแต้มใกล้หมดอายุ/เลื่อนระดับอัตโนมัติ — ใช้รายชื่อในหน้าแต้มสะสมแล้วติดต่อเอง",
@@ -385,7 +385,7 @@ export const SYSTEM_LIMITS: readonly SystemLimitGroup[] = [
         "DAMAGED movement · บาร์โค้ดเครื่องชั่งเข้าเส้นทางขาย · โปรข้ามสินค้า (ซื้อ A แถม B) · AI ย้ายสต็อกข้ามสาขา · ชุดทดสอบอัตโนมัติที่ทำงานอยู่ — ทั้งหมดยังไม่พร้อมใช้งานจริง",
       ],
       [
-        "The automatic sales-summary digest needs a schedule set first, or nothing gets sent.",
+        "Sales summaries sent automatically on a schedule — a schedule can be saved, but nothing is sent until the platform administrator opens this job. Create the report yourself on the Reports page meanwhile.",
         "Webhook/auto-sync from carriers — sync manually from the Shipping page · cancelling a shipment with a carrier means contacting them directly.",
         "Sending messages out live on Web/TikTok/Shopee/Lazada — reply on that platform directly; LINE uses OA Manager, marketplaces use their Seller Center.",
         "Automatic loyalty-expiry or tier-upgrade notifications — use the customer list on the Loyalty page and reach out yourself.",
@@ -591,14 +591,14 @@ export const SYSTEM_LIMITS: readonly SystemLimitGroup[] = [
         "รายได้ = ออเดอร์ PAID ขึ้นไปตาม paid_at · รายได้สุทธิ = รายได้ − ยอดคืนเงิน · การแยกตามช่องทางแสดงเฉพาะช่องทางที่มีออเดอร์จริง (ช่องทางหายไป = ยังไม่มีออเดอร์ ไม่ใช่ระบบพัง)",
         "Export INVENTORY เป็นภาพสต็อก ณ ขณะนี้เสมอ ไม่สนใจช่วงวันที่ที่เลือก · Export PROFIT ใช้ต้นทุน snapshot ตอนขาย รายการเก่าที่ backfill จะระบุว่า reconstructed และต้นทุนที่ขาดจะไม่ถูกตีเป็นศูนย์",
         "Digest ตั้งความถี่ DAILY/WEEKLY/MONTHLY ตามเวลาไทย ส่งได้ทางอีเมล, Slack (webhook URL เข้ารหัสเก็บ), LINE (ผ่าน OA ของร้านเอง) — เนื้อหาคือเฉพาะงวดที่เพิ่งจบไปแล้วเท่านั้น",
-        "ตั้งค่าสรุปยอดขายไว้แล้วแต่ไม่ได้รับอะไรเลย มักแปลว่ายังไม่ได้ตั้งตารางเวลาส่งจริง ไม่ใช่ระบบพัง — บันทึกได้โดยไม่มี error แต่ไม่มีอีเมลออก",
+        "ตั้งค่าสรุปยอดขายไว้แล้วแต่ไม่ได้รับอะไรเลย ดูข้อความบนการ์ดสรุปยอดขายก่อน ถ้าขึ้นว่ายังไม่เปิดให้ใช้ แปลว่างานส่งตามเวลาของระบบยังไม่เปิด — บันทึกได้โดยไม่มี error แต่ไม่มีอีเมลออก",
       ],
       [
         "A report's default window is the last 30 calendar days in Thai time — even a custom range is converted to Thai day boundaries",
         "Revenue = orders PAID or later, by paid_at · net revenue = revenue − refunds · the channel breakdown only shows channels with real orders (a missing channel means no orders yet, not a bug)",
         "The INVENTORY export is always a snapshot of right now — it ignores the selected date range · the PROFIT export uses sale-time cost snapshots, marks backfilled legacy lines as reconstructed, and never treats missing cost as zero",
         "The digest runs DAILY/WEEKLY/MONTHLY on Thai time, delivered by email, Slack (a webhook URL, stored encrypted), or LINE (through the shop's own OA account) — its content only ever covers the period that just closed",
-        "A configured digest that never arrives usually means its schedule was never actually set, not that anything broke — saving the setting succeeds with no error, but nothing gets sent",
+        "If a configured digest never arrives, read the notice on the sales summary card first. When it says the feature is not open yet, the system job that sends on schedule is off — saving succeeds with no error, but nothing gets sent",
       ]
     ),
     aliases: lists(["Digest ส่งเมื่อไร", "ตั้งสรุปยอดแล้วไม่ได้รับ", "รายได้นับจากอะไร"], ["digest schedule", "configured a digest but received nothing"]),

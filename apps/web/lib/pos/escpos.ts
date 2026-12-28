@@ -383,6 +383,27 @@ export function buildReceipt(payload: ReceiptPayload, opts: EscPosOptions = {}):
   return b.build();
 }
 
+export type PrinterTestPage = {
+  /** Clearly says this is not a receipt; always the first line. */
+  title: string;
+  lines: readonly string[];
+};
+
+/**
+ * กระดาษทดสอบ — ไม่มีเลขบิล ไม่มียอดเงิน ไม่มีบาร์โค้ด และ**ไม่สั่งเปิดลิ้นชัก**
+ * (การเปิดลิ้นชักต้องมีเหตุผล + PIN ที่แท็บกะเสมอ)
+ */
+export function buildPrinterTestPage(page: PrinterTestPage, opts: EscPosOptions = {}): Uint8Array {
+  const b = new EscPosBuilder(opts);
+  const columns = opts.columns ?? 42;
+  b.align(1).bold(true);
+  for (const line of wrappedLines(page.title, columns)) b.line(line);
+  b.bold(false).align(0).divider();
+  for (const text of page.lines) for (const line of wrappedLines(text, columns)) b.line(line);
+  b.divider();
+  return b.cut().build();
+}
+
 /** เปิดลิ้นชักอย่างเดียว — ใช้ตอนทอนเงินโดยไม่ได้ขาย หรือทดสอบสายลิ้นชัก */
 export function buildDrawerKick(opts: EscPosOptions = {}): Uint8Array {
   return new EscPosBuilder(opts).openDrawer().build();

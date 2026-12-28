@@ -904,7 +904,13 @@ export default function PosDevicesPage() {
             {!pairingCodeExpired && <>
               <Typography.Paragraph strong style={{ marginBottom: 4 }}>
                 {uiText("admin_ui.one_time_qr_code_label_m2a04")}</Typography.Paragraph>
-              <Input value={pairingCode.code} readOnly />
+              <Space.Compact style={{ width: "100%" }}>
+                <Input value={pairingCode.code} readOnly aria-label={uiText("admin_ui.one_time_qr_code_label_m2a04")} />
+                <Button type="primary" onClick={() => void copyPairingValue(pairingCode.code, uiText("admin_ui.copied_07bf1"))}>
+                  {uiText("admin_ui.one_time_qr_copy_code_m2a10")}</Button>
+              </Space.Compact>
+              <Typography.Paragraph style={{ marginTop: 8, marginBottom: 0 }}>
+                {uiText("admin_ui.one_time_qr_browser_help_m2a11", { v0: `${serverUrl}/pos` })}</Typography.Paragraph>
               <Typography.Paragraph type="secondary" style={{ marginTop: 8 }}>
                 {uiText("admin_ui.one_time_qr_server_m2a05", { v0: serverUrl })}</Typography.Paragraph>
             </>}

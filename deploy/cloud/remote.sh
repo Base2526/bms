@@ -5,8 +5,9 @@
 #   history           read-only: every line of history.log
 #   prepare           keep the running images, load the new ones, back up the database
 #   switch, rollback  recreate web and ws
+#   scheduler         load the scheduler image; starting it stays a manual, approved step
 #
-# The last three keep working on the server if the SSH connection drops. Sending the same action
+# The last four keep working on the server if the SSH connection drops. Sending the same action
 # with the same job name again never starts it twice; it only shows the log and the result.
 #
 # It never builds, never applies a migration, never touches Postgres/Redis containers, and never
@@ -157,6 +158,17 @@ prepare_now() {
   record เตรียมแล้ว "$SHORT  ยังไม่สลับ" "สำรอง bms-before-$SHORT-$STAMP.dump"
 }
 
+# Loads and names the image, nothing else: starting it runs jobs for every shop (docs/architecture/scheduler.md).
+# The upload removes itself after 30 minutes, like every upload that no deployment used.
+scheduler_now() {
+  sweep || true
+  echo "$ARCHIVE_SHA  $ARCHIVE" | sha256sum -c --quiet - || die "ไฟล์ image ที่ส่งมาไม่ถูกต้อง เรียกคำสั่งเดิมเพื่อส่งใหม่"
+  docker load -i "$ARCHIVE" >/dev/null || die "โหลด image ไม่สำเร็จ ตรวจพื้นที่ดิสก์ของ Docker"
+  [ "$(revision_of "bms-scheduler:$SHORT")" = "$COMMIT" ] || die "image scheduler ไม่ตรงกับ commit $SHORT"
+  docker tag "bms-scheduler:$SHORT" bms-scheduler:latest
+  finish "SCHEDULER-LOADED-$SHORT"
+}
+
 recreate() { # tag
   docker tag "myapp-web:$1" myapp-web:latest && docker tag "myapp-ws:$1" myapp-ws:latest \
     && compose up -d --no-build --no-deps web ws </dev/null
@@ -258,6 +270,7 @@ ended() { # exit code of the detached half
     echo "FAILED-${ACTION%-now}" >"$STATE/last-result" || true
     case "$ACTION" in
       prepare-now) record ล้มเหลว "$SHORT  ขั้นเตรียม (${STEP:-เริ่มงาน}) เว็บยังเป็นรุ่นเดิม" ;;
+      scheduler-now) echo "โหลด image ตัวตั้งเวลาไม่สำเร็จ เว็บไม่ถูกแตะ" ;;
       *) record ล้มเหลว "$SHORT  ขั้น ${ACTION%-now} ไม่สำเร็จ" ;;
     esac
   fi
@@ -274,10 +287,11 @@ main() {
   mkdir -p "$STATE"
   case "$ACTION" in *-now) trap 'ended $?' EXIT ;; esac
   case "$ACTION" in
-    prepare|switch|rollback) [ -f "$STATE/$JOB.log" ] || start; follow ;;
+    scheduler|prepare|switch|rollback) [ -f "$STATE/$JOB.log" ] || start; follow ;;
     prepare-now) prepare_now ;;
     switch-now) switch_now ;;
     rollback-now) rollback_now ;;
+    scheduler-now) scheduler_now ;;
     *) die "ไม่รู้จักคำสั่ง $ACTION" ;;
   esac
 }

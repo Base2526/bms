@@ -30,6 +30,7 @@ import KitchenPrinterSettings from "@/components/pos-desktop/KitchenPrinterSetti
 import { hasDesktopKitchenPrinterBridge } from "@/lib/pos/kitchenPrinterClient";
 import ReceiptPrinterSettings from "@/components/pos-desktop/ReceiptPrinterSettings";
 import ReceiptPrinterStatus from "@/components/pos-desktop/ReceiptPrinterStatus";
+import PrinterTestSheet from "@/components/pos/PrinterTestSheet";
 import DesktopUpdateMenu from "@/components/pos-desktop/DesktopUpdateMenu";
 import { useReceiptPrinter } from "@/components/pos-desktop/useReceiptPrinter";
 import { hasDesktopPrinterBridge, printDesktopReceipt } from "@/lib/pos/desktopPrinterClient";
@@ -61,7 +62,7 @@ import {
   type ScanContext,
   type ScanSource,
 } from "@/lib/pos/scanManager";
-import { buildDrawerKick, buildReceipt, type ReceiptLine, type ReceiptPayload } from "@/lib/pos/escpos";
+import { buildDrawerKick, buildPrinterTestPage, buildReceipt, type PrinterTestPage, type ReceiptLine, type ReceiptPayload } from "@/lib/pos/escpos";
 import ReceiptPaper from "@/components/pos/ReceiptPaper";
 import { PickupQueueSettings, PickupQueueStrip, readPickupQueueEnabled, writePickupQueueEnabled } from "@/components/pos/PickupQueuePanel";
 import { PickupQueueRetryButton } from "@/components/pos/PickupQueueManager";
@@ -5815,7 +5816,7 @@ export default function PosPage() {
    * print target ก่อนเปิด dialog ไม่เช่นนั้น stylesheet ของใบเสร็จจะซ่อนสรุปกะ
    * จนเหลือหน้าขาว หรือพิมพ์กระดาษสองชนิดทับกัน
    */
-  function printBrowserTarget(target: "receipt" | "shift", shiftRootId?: string) {
+  function printBrowserTarget(target: "receipt" | "shift" | "test", shiftRootId?: string) {
     document.querySelectorAll("[data-pos-shift-print-root]").forEach((node) => {
       node.removeAttribute("data-pos-shift-print-root");
     });
@@ -6000,6 +6001,31 @@ export default function PosPage() {
       await sendToPrinter(buildDrawerKick());
     } catch (e: any) {
       setNotice({ type: "error", text: posText("เปิดลิ้นชักไม่สำเร็จ: {v0}", { v0: String(e?.message ?? e) }) });
+    }
+  }
+
+  const printerTestPage: PrinterTestPage = {
+    title: posText("ใบทดสอบเครื่องพิมพ์ ไม่ใช่ใบเสร็จ"),
+    lines: [
+      posText("เครื่องขาย: {v0}", { v0: session?.device.code ?? "-" }),
+      posText("ภาษาไทย: กขค น้ำ ที่นี่ ผู้ใหญ่"),
+      "English: ABC abc 0123456789",
+      posText("ไม่มีการขาย ไม่ตัดสต็อก และไม่นับในยอดกะ"),
+    ],
+  };
+
+  /** พิมพ์ทดสอบโดยไม่แตะบิล สต็อก กะ หรือลิ้นชัก — บอกได้แค่ว่าส่งคำสั่งแล้ว กระดาษออกหรือไม่ต้องดูที่เครื่อง */
+  async function printTestPage() {
+    if (!isWebUsbSupported() || !printerReady) {
+      printBrowserTarget("test");
+      setNotice({ type: "ok", text: posText("เปิดหน้าต่างพิมพ์ใบทดสอบแล้ว เลือกเครื่องพิมพ์ แล้วดูว่ากระดาษออกครบและอ่านได้") });
+      return;
+    }
+    try {
+      await sendToPrinter(buildPrinterTestPage(printerTestPage));
+      setNotice({ type: "ok", text: posText("ส่งใบทดสอบไปที่เครื่องพิมพ์แล้ว ดูว่ากระดาษออกครบและอ่านได้") });
+    } catch (e: any) {
+      setNotice({ type: "error", text: posText("พิมพ์ใบทดสอบไม่สำเร็จ: {v0}", { v0: String(e?.message ?? e) }) });
     }
   }
 
@@ -9483,6 +9509,12 @@ export default function PosPage() {
                 !hasDesktopPrinterBridge() && <span style={{ fontSize: 13, color: "var(--posx-muted, #888)" }}>
                   {posText("เบราว์เซอร์นี้ไม่รองรับ WebUSB — จะพิมพ์ผ่านหน้าต่างพิมพ์ของเบราว์เซอร์แทน") + " "}</span>
               )}
+              {/* แอป Desktop มีปุ่มพิมพ์ทดสอบของตัวเองใน ReceiptPrinterSettings แล้ว */}
+              {!hasDesktopPrinterBridge() && (
+                <button onClick={() => void printTestPage()} style={{ padding: "8px 14px", fontSize: 13 }}>
+                  {posText("พิมพ์ทดสอบ")}</button>
+              )}
+              {!hasDesktopPrinterBridge() && <PrinterTestSheet page={printerTestPage} />}
               {/* เดิมตรงนี้เป็นปุ่มเปิดลิ้นชักเปล่า ๆ ซึ่งเปิดได้โดยไม่มีบันทึกอะไรเลย —
                   เป็นรูที่ทำให้การนับปิดตากับบันทึก no-sale ไร้ความหมาย
                   ย้ายไปแท็บกะ ซึ่งบังคับเหตุผล + PIN ก่อนเปิด (8.0) */}

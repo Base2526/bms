@@ -3707,6 +3707,8 @@ export const typeDefs = /* GraphQL */ `
   # ===== BMS SaaS: plans / billing / signup =====
   type BmsPlan {
     feature_keys: [String!]!
+    "Included in the plan but not delivered by this deployment yet; do not advertise these as working."
+    unavailable_feature_keys: [String!]
     code: String!  name: String!  price_monthly: Float! price_yearly: Float!
     max_products: Int!  max_channels: Int!  max_orders_month: Int!  max_users: Int!
     max_branches: Int! max_devices: Int!
@@ -3721,6 +3723,8 @@ export const typeDefs = /* GraphQL */ `
     minimumPlan: String!
     allowed: Boolean!
     source: String!
+    "False while this deployment does not deliver the feature yet. The entitlement itself is unchanged."
+    available: Boolean!
   }
   type BmsBilling {
     plan: BmsPlan!

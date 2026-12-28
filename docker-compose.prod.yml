@@ -2,6 +2,8 @@ services:
   scheduler:
     environment:
       BMS_SCHEDULER_BASE_URL: ${BMS_SCHEDULER_BASE_URL:-http://web:3000}
+      # Names from apps/web/scheduler/jobs.json, or "all". Nothing chosen = the scheduler refuses to start.
+      BMS_SCHEDULER_JOBS: ${BMS_SCHEDULER_JOBS:-none}
       BMS_CRON_SECRET: ${BMS_CRON_SECRET:-}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379}
 
@@ -197,6 +199,8 @@ services:
       # Server-only SendGrid configuration; never pass a credential as NEXT_PUBLIC_*.
       SENDGRID_API_KEY: ${SENDGRID_API_KEY:-}
       SENDGRID_FROM_EMAIL: ${SENDGRID_FROM_EMAIL:-}
+      # Advertise scheduled reports only after a cron owner really delivers them (docs/architecture/scheduler.md).
+      BMS_REPORT_SCHEDULE_AVAILABLE: ${BMS_REPORT_SCHEDULE_AVAILABLE:-false}
       PHARMACY_INTAKE_ENABLED: ${PHARMACY_INTAKE_ENABLED}
       BMS_CLINIC_PILOT_TENANTS: ${BMS_CLINIC_PILOT_TENANTS:-}
       PHARMACY_AI_ENABLED: ${PHARMACY_AI_ENABLED}

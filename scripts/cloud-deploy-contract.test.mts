@@ -207,6 +207,22 @@ test("nothing is sent before the checks pass, and the switch needs a typed yes",
   assert.match(local, /docker save "myapp-web:\$SHORT" "myapp-ws:\$SHORT" \|/);
 });
 
+test("the scheduler image is shipped only on request, for the running release, and is never started", () => {
+  const start = local.indexOf('if [ "$MODE" = scheduler ]; then');
+  const branch = local.slice(start, local.indexOf("\nfi\n", start));
+  assert.ok(start > local.indexOf('[ -z "$BLOCKED" ] || stop'), "after every server check");
+  inOrder(branch, '[ "$RUNNING" = "$COMMIT" ] && [ "$RUNNING_WS" = "$COMMIT" ] || stop', "--profile scheduler build scheduler", '= "amd64 $COMMIT" ]',
+    'docker save "bms-scheduler:$SHORT" |', 'upload "$ARCHIVE"', "job scheduler", "exit 0");
+  assert.doesNotMatch(branch, /job (?:prepare|switch)|compose [^\n]*\bup\b/);
+  // An ordinary deployment neither builds nor mentions it.
+  assert.doesNotMatch(local.slice(0, start) + local.slice(start + branch.length), /bms-scheduler|build scheduler/);
+  const loaded = body("scheduler_now");
+  inOrder(loaded, "sha256sum -c", "docker load", 'revision_of "bms-scheduler:$SHORT"', "docker tag");
+  assert.doesNotMatch(loaded, /compose|recreate|docker (?:run|start)/);
+  assert.match(read("apps/web/Dockerfile"), /AS scheduler\n[\s\S]*?LABEL org\.opencontainers\.image\.revision=\$BMS_SOURCE_COMMIT[\s\S]*?AS runner/);
+  assert.match(read("deploy/cloud/deploy.ps1"), /if \(\$Scheduler\) \{ \$options \+= '--scheduler' \}/);
+});
+
 test("a dropped upload continues, and both halves name the archive by its checksum", () => {
   assert.match(local, /'reput %s %s\\n' "\$1" "\$2" \| sftp /);
   // The meter's timer damaged uploads from Git for Windows, so sftp must not show progress itself.

@@ -5,6 +5,7 @@
 #   deploy.sh --check            read-only: compare this commit with the server and its database
 #   deploy.sh --migrations-done  confirm that the listed migrations were applied by hand
 #   deploy.sh --rollback         go back to the images that ran before the last switch
+#   deploy.sh --scheduler        build and send the scheduler image of the running release; never starts it
 #   deploy.sh --history          read-only: every deployment so far, also from the copy on this machine
 #
 # The server has too little memory to build, so images are built here. Nothing on the live site
@@ -17,6 +18,7 @@ for arg in "$@"; do case "$arg" in
   --check) MODE=check ;;
   --rollback) MODE=rollback ;;
   --history) MODE=history ;;
+  --scheduler) MODE=scheduler ;;
   --migrations-done) MIGRATIONS_DONE=yes ;;
   *) echo "ไม่รู้จักตัวเลือก $arg" >&2; exit 2 ;;
 esac; done
@@ -224,6 +226,28 @@ case "$SEEN" in
   ?*) TROUBLE=$SEEN ;;
 esac
 RUNNING_WS=$(value RUNNING_WS)
+if [ "$MODE" = scheduler ]; then
+  # Its job list must match the routes of the Web release that answers them.
+  [ "$RUNNING" = "$COMMIT" ] && [ "$RUNNING_WS" = "$COMMIT" ] || stop "ต้อง deploy $SHORT ให้เสร็จก่อน จึงส่ง image ตัวตั้งเวลาของรุ่นเดียวกันได้"
+  say "3/4 build ตัวตั้งเวลาบนเครื่องนี้"
+  export DOCKER_DEFAULT_PLATFORM=linux/amd64
+  docker info >/dev/null 2>&1 || stop "ต่อ Docker บนเครื่องนี้ไม่ได้ เปิด Docker Desktop รอจนพร้อม แล้วเรียกคำสั่งเดิมซ้ำ"
+  BMS_SOURCE_COMMIT=$COMMIT compose --profile scheduler build scheduler || stop "build scheduler ไม่ผ่าน"
+  [ "$(docker image inspect bms-scheduler:latest --format '{{.Architecture}} {{index .Config.Labels "org.opencontainers.image.revision"}}')" = "amd64 $COMMIT" ] \
+    || stop "image scheduler ไม่ตรงกับ $SHORT หรือไม่ใช่ amd64"
+  docker tag bms-scheduler:latest "bms-scheduler:$SHORT"
+  say "4/4 ส่งไปเซิร์ฟเวอร์ (ไม่เปิดใช้งาน)"
+  ARCHIVE=.test-output/deploy/bms-$SHORT.tar.gz; mkdir -p .test-output/deploy
+  rm -f .test-output/deploy/bms-*.tar.gz || true
+  trap 'rm -f "$ARCHIVE"' EXIT
+  docker save "bms-scheduler:$SHORT" | gzip -1 >"$ARCHIVE"
+  ARCHIVE_SHA=$(sha256 "$ARCHIVE" | cut -c1-64)
+  upload "$ARCHIVE" "bms-$SHORT-${ARCHIVE_SHA:0:12}.tar.gz" || stop "ส่งไฟล์ไม่สำเร็จ เรียกคำสั่งเดิมซ้ำได้ เซิร์ฟเวอร์จะลบไฟล์ที่ค้างเองใน 30 นาที"
+  job scheduler "$COMMIT" "$ARCHIVE_SHA" || stop "โหลด image ตัวตั้งเวลาไม่สำเร็จ เว็บไม่ถูกแตะ เรียกคำสั่งเดิมซ้ำได้"
+  say "image ตัวตั้งเวลา $SHORT อยู่บนเซิร์ฟเวอร์แล้ว แต่ยังไม่ทำงาน"
+  echo "ก่อนเปิดต้องนับของค้างและได้รับอนุมัติ ทำตาม docs/architecture/scheduler.md"
+  exit 0
+fi
 if [ "$RUNNING" = "$COMMIT" ] && [ "$RUNNING_WS" = "$COMMIT" ]; then
   say "ไม่ต้อง deploy ซ้ำ: production ใช้ $SHORT $SINCE"
   echo "ถ้าแก้ NEXT_PUBLIC_* ใน .env.prod ต้องมี commit ใหม่ใน develop ก่อน จึงจะ build ค่าใหม่เข้าไป"

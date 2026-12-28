@@ -2501,6 +2501,8 @@ export type SchemaBmsFactoryQcPolicyInput = {
 export type SchemaBmsFeatureAccess = {
   __typename?: 'BmsFeatureAccess';
   allowed: Scalars['Boolean']['output'];
+  /** False while this deployment does not deliver the feature yet. The entitlement itself is unchanged. */
+  available: Scalars['Boolean']['output'];
   feature: Scalars['String']['output'];
   minimumPlan: Scalars['String']['output'];
   source: Scalars['String']['output'];
@@ -4994,6 +4996,8 @@ export type SchemaBmsPlan = {
   name: Scalars['String']['output'];
   price_monthly: Scalars['Float']['output'];
   price_yearly: Scalars['Float']['output'];
+  /** Included in the plan but not delivered by this deployment yet; do not advertise these as working. */
+  unavailable_feature_keys: Maybe<Array<Scalars['String']['output']>>;
 };
 
 export type SchemaBmsPlanCatalog = {

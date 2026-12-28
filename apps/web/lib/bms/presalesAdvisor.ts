@@ -61,8 +61,18 @@ export function presalesContact(locale: PresalesLocale, channel?: string | null)
 }
 
 /** Evaluate only fresh catalogue facts. Unknown needs remain explicitly conditional. */
-export function composePresalesRecommendation(plans: readonly PublicPlan[], needs: PresalesNeeds, locale: PresalesLocale): string | null {
+export function composePresalesRecommendation(plans: readonly PublicPlan[], stated: PresalesNeeds, locale: PresalesLocale): string | null {
   const th = locale === "th";
+  // A feature this deployment does not deliver yet is never a reason to buy a plan.
+  const paused = stated.features.includes("REPORT_SCHEDULE") && plans.some(plan => plan.unavailable_feature_keys?.includes("REPORT_SCHEDULE"));
+  if (paused) {
+    const notice = th
+      ? "การส่งรายงานให้เองตามเวลายังไม่เปิดให้ใช้ค่ะ จึงยังไม่แนะนำแพ็กเกจเพราะข้อนี้ ตอนนี้พนักงานสร้างและส่งออกรายงานเองได้ทุกแพ็กเกจ"
+      : "Scheduled report delivery is not open yet, so it is not a reason to choose a plan. Staff can create and export reports themselves on every plan today.";
+    const rest = composePresalesRecommendation(plans, { ...stated, features: stated.features.filter(feature => feature !== "REPORT_SCHEDULE") }, locale);
+    return rest ? `${notice}\n\n${rest}` : notice;
+  }
+  const needs = stated;
   const entries = Object.entries(needs.counts) as Array<[Capacity, number]>;
   if (!entries.length && !needs.ambiguous && !needs.features.length && needs.budgetMonthly === undefined) return null;
   if (needs.ambiguous) return th
