@@ -1403,7 +1403,16 @@ Facts that are not the answer stay visible: opening float, cash in, cash out, re
 the report explains nothing.
 
 **This changes behaviour for existing shops on upgrade** — the column defaults to `TRUE`. A shop that
-wants the old behaviour turns it off at `/admin/pos-readiness`.
+wants the old behaviour turns it off at `/admin/pos-readiness` (tax settings card, permission
+`tax.setting.manage`). The change applies at once, to shifts that are already open too.
+
+`updateVatSettings()` writes the setting only when the caller sends `blindClose` as true or false.
+Omitted or `null` keeps the stored value, and a shop with no profile row starts at `TRUE`. Until
+2026-12-28 the page did not send the field and the service stored `FALSE`, so **every save of the tax
+settings turned blind close off** without saying so. The fix does not change stored values: a shop at
+`FALSE` may have lost the control that way, and its owner decides whether to turn it back on. In a
+`tax.setting.update` audit row, `before.blindClose` true and `after.blindClose` false marks the save
+that did it.
 
 ### No-sale
 
@@ -1571,9 +1580,10 @@ was lost instead of receiving the same goods twice.
 ## Tax settings
 
 VAT registration, rate, VAT rounding method, document calendar era, abbreviated-invoice approval,
-and cash rounding live on the store profile row and are edited at `/admin/pos-readiness`
-(permission `tax.setting.manage`, every change audited with before/after). They apply to new bills
-only — an issued document keeps the rate and amounts stored on its own row.
+cash rounding and [blind close](#blind-close) live on the store profile row and are edited at
+`/admin/pos-readiness` (permission `tax.setting.manage`, every change audited with before/after).
+Apart from blind close, they apply to new bills only — an issued document keeps the rate and amounts
+stored on its own row.
 
 Every collection path currently charges the catalog amount as-is, so only **VAT-inclusive** catalog
 prices are supported. Saving `priceIncludesVat = false` is rejected and that choice is disabled in

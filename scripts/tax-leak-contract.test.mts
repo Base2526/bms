@@ -63,6 +63,18 @@ test("the readiness surface blocks legacy VAT-exclusive settings and the setter 
   assert.match(page, /vat_exclusive_blocker_description/);
 });
 
+test("the tax settings form shows and sends blind close, and the API keeps it optional", () => {
+  const typeDefs = read("apps/web/graphql/typeDefs.ts");
+  const page = read("apps/web/app/(admin)/admin/pos-readiness/page.tsx");
+  const input = typeDefs.match(/input BmsTaxSettingsInput \{[\s\S]*?\n  \}/)?.[0] ?? "";
+  const output = typeDefs.match(/type BmsTaxSettings \{[\s\S]*?\n  \}/)?.[0] ?? "";
+  // Optional on purpose: a client that omits it must be accepted, and the service keeps the stored value.
+  assert.match(input, /blindClose: Boolean\r?\n/);
+  assert.match(output, /blindClose: Boolean!/);
+  assert.equal((page.match(/cashRounding blindClose/g) ?? []).length, 2, "read and save both return it");
+  assert.match(page, /name="blindClose"[\s\S]*?valuePropName="checked"/);
+});
+
 test("document counters use the two real partial unique-index arbiters", () => {
   const src = read("apps/web/lib/bms/taxDocuments.ts");
   assert.match(src, /ON CONFLICT \(tenant_id, location_id, doc_type, period_key\) WHERE device_id IS NULL/);

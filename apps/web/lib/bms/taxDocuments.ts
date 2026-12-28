@@ -254,7 +254,8 @@ export type TenantVatSettingsInput = {
   calendarEra: "BE" | "CE";
   abbreviatedApproved: boolean;
   cashRounding: CashRounding;
-  blindClose: boolean;
+  /** Omitted or null = keep what the shop has stored. Only an explicit true/false changes it. */
+  blindClose?: boolean | null;
 };
 
 const VAT_ROUNDING_MODES: VatRounding[] = ["BASE_FIRST", "VAT_FIRST_TRUNCATE", "VAT_FIRST_ROUND"];
@@ -300,7 +301,7 @@ export async function updateVatSettings(
     `INSERT INTO bms_store_profile (
        tenant_id, vat_registered, price_includes_vat, vat_rate, vat_rounding,
        calendar_era, abbreviated_tax_invoice_approved, cash_rounding, pos_blind_close
-     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,COALESCE($9::boolean, TRUE))
      ON CONFLICT (tenant_id) DO UPDATE SET
        vat_registered = EXCLUDED.vat_registered,
        price_includes_vat = EXCLUDED.price_includes_vat,
@@ -309,7 +310,7 @@ export async function updateVatSettings(
        calendar_era = EXCLUDED.calendar_era,
        abbreviated_tax_invoice_approved = EXCLUDED.abbreviated_tax_invoice_approved,
        cash_rounding = EXCLUDED.cash_rounding,
-       pos_blind_close = EXCLUDED.pos_blind_close,
+       pos_blind_close = COALESCE($9::boolean, bms_store_profile.pos_blind_close),
        updated_at = now()`,
     [
       tenantId,
@@ -320,7 +321,8 @@ export async function updateVatSettings(
       input.calendarEra,
       Boolean(input.abbreviatedApproved),
       input.cashRounding,
-      Boolean(input.blindClose),
+      // A client that does not send the field must not switch the control off for the shop.
+      input.blindClose == null ? null : Boolean(input.blindClose),
     ]
     );
     after = await getVatSettings(tenantId, reader);

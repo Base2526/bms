@@ -1800,3 +1800,8 @@ The staff assistant has a guide for it (`inventory.recipe-food-cost`), pinned by
 narration (Google AI Studio) and a worked example that a test recalculates.
 Rules: [inventory.md](business/inventory.md). Before rolling the web back past this change, read the Q-Factor note in
 [database.md](architecture/database.md).
+
+**Blind close kept when tax settings are saved (2026-12-28; branch `claude/keep-blind-close-setting`, no migration, not deployed).**
+Saving the tax settings at `/admin/pos-readiness` always stored `pos_blind_close = FALSE`, because the page and the GraphQL input had
+no such field. An omitted value now keeps the stored one, and the page has a switch for it. Stored values are not changed: shops
+already at `FALSE` need their owner's decision. Rules: [pos.md § Blind close](business/pos.md#blind-close).

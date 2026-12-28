@@ -10342,6 +10342,9 @@ input BmsTaxInvoiceBuyerInput {
 type BmsTaxSettings {
   abbreviatedApproved: Boolean!
 
+  """นับเงินปิดตา — true = ซ่อนยอดเงินสดที่ควรมีจนกว่าจะปิดกะ"""
+  blindClose: Boolean!
+
   """BE | CE — ปีบนเอกสาร"""
   calendarEra: String!
 
@@ -10357,6 +10360,9 @@ type BmsTaxSettings {
 
 input BmsTaxSettingsInput {
   abbreviatedApproved: Boolean!
+
+  """ไม่ส่งหรือส่ง null = คงค่าเดิมของร้านไว้"""
+  blindClose: Boolean
   calendarEra: String!
   cashRounding: String!
   priceIncludesVat: Boolean!

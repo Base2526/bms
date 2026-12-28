@@ -752,6 +752,53 @@ test("blind close hides expected cash while the shift is open, everywhere it cou
   assert.notEqual(open!.expectedCash, null, "ปิดโหมดแล้วต้องกลับมาเห็น");
 });
 
+test("saving tax settings without blindClose keeps the stored blind close", async () => {
+  const before = await getVatSettings(tenantId);
+  // What a client that does not know the setting sends: every tax field, no blindClose.
+  const { blindClose: _omitted, ...taxOnly } = before;
+  const stored = async (id: string) => (await query<{ pos_blind_close: boolean }>(
+    `SELECT pos_blind_close FROM bms_store_profile WHERE tenant_id = $1`, [id]
+  )).rows[0]?.pos_blind_close;
+  const actor = { actor: "blind-close-omitted@example.test", actorUserId: null };
+
+  try {
+    for (const value of [true, false]) {
+      await updateVatSettings(tenantId, { ...before, blindClose: value });
+      assert.equal(await stored(tenantId), value, "an explicit value is stored");
+      const saved = await updateVatSettings(tenantId, taxOnly, actor);
+      assert.equal(await stored(tenantId), value, `omitted blindClose must keep ${value}`);
+      assert.equal(saved.blindClose, value);
+      // GraphQL lets a client send null for an optional field; that is not a decision either.
+      await updateVatSettings(tenantId, { ...taxOnly, blindClose: null });
+      assert.equal(await stored(tenantId), value, `null blindClose must keep ${value}`);
+      const audit = await query<{ before_blind: boolean; after_blind: boolean }>(
+        `SELECT (meta->'before'->>'blindClose')::boolean AS before_blind,
+                (meta->'after'->>'blindClose')::boolean AS after_blind
+           FROM bms_audit_log
+          WHERE tenant_id = $1 AND action = 'tax.setting.update' AND actor = $2
+          ORDER BY created_at DESC LIMIT 1`,
+        [tenantId, actor.actor]
+      );
+      assert.deepEqual(audit.rows[0], { before_blind: value, after_blind: value });
+    }
+  } finally {
+    await updateVatSettings(tenantId, before);
+  }
+
+  // A shop with no profile row yet starts from the column default, which is on.
+  const shop = (await query<{ id: string }>(
+    `INSERT INTO bms_tenants (name, slug) VALUES ($1, $2) RETURNING id`,
+    [`FAKE ${TAG} no profile`, `fake-${key("no-profile")}`]
+  )).rows[0].id;
+  try {
+    await query(`DELETE FROM bms_store_profile WHERE tenant_id = $1`, [shop]);
+    await updateVatSettings(shop, taxOnly);
+    assert.equal(await stored(shop), true, "the first save must not turn blind close off");
+  } finally {
+    await query(`DELETE FROM bms_tenants WHERE id = $1`, [shop]);
+  }
+});
+
 test("expected cash agrees between the report and closePosShift", async () => {
   const report = await getPosShiftReport(tenantId, shiftId);
   const reportExpected = report!.expectedCash;
