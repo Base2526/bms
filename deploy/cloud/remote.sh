@@ -480,7 +480,7 @@ main() {
   cd "$DIR"
   case "$ACTION" in
     status)
-      [ "$READINESS_FILE" = "$STATE/readiness-$SHORT.b64" ] && [ -f "$READINESS_FILE" ] && [ ! -L "$READINESS_FILE" ] \
+      [ "$READINESS_FILE" = "$STATE/readiness-$COMMIT.b64" ] && [ -f "$READINESS_FILE" ] && [ ! -L "$READINESS_FILE" ] \
         || die "ไม่ได้รับไฟล์ readiness ที่ถูกต้อง"
       status
       return
