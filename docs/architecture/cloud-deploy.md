@@ -33,6 +33,7 @@ Production ไม่ต้องมี Git checkout หรือ application sou
    (image เก็บ digest ของค่า ไม่เก็บค่า) · 4. **ส่ง** image พร้อม checksum ถ้าเน็ตหลุดจะส่งต่อจากที่ค้างเอง
    (อย่าเปิดตัวแสดงเปอร์เซ็นต์ของ `sftp`: บน Git for Windows ทำให้ไฟล์เพี้ยนและหลุดกลางทาง พบ 2026-12-24)
 5. **ส่งและตรวจ runtime config** ที่ผูกกับ commit แล้ว จากนั้นติดแท็ก `rollback-<เวลา>` ให้ image ที่รันอยู่ โหลด image ใหม่, เทียบค่า `NEXT_PUBLIC_*`, สำรองฐาน และอ่านไฟล์สำรองจนจบ ถ้าไม่ผ่านจะหยุด เว็บยังเป็นรุ่นเดิม
+   บน macOS สคริปต์ปิดการแนบ AppleDouble (`._*`) และ extended attributes ตอนแพ็ก `docker-compose.yml`, `docker-compose.prod.yml` และ `db/init.sql` เพื่อให้ bundle ผ่านการตรวจรายการไฟล์บนเซิร์ฟเวอร์
 6. **พิมพ์ `yes`** จึงสลับ Compose release และ `web`/`ws` (`no` คือหยุด อย่างอื่นจะถามใหม่ไม่เกิน 5 ครั้ง). เว็บและ POS หลุดช่วงสั้น ๆ; ถ้ารุ่นใหม่ไม่ตอบใน 2 นาทีจะย้อนทั้ง image และ Compose release กลับเอง
 7. หลังเว็บผ่าน health check สคริปต์ลบเฉพาะไฟล์ที่ Git ติดตามและไม่อยู่ใน runtime allowlist แล้วลบ `.git`. ข้อมูล ignored/untracked ไม่ถูกลบ. ขั้นนี้ทำครั้งเดียว.
 
