@@ -12,6 +12,7 @@ import {
   parsePosSaleLines,
 } from "../apps/web/lib/bms/posRouteHelpers.ts";
 import { cashRoundingDelta, isCashRounding } from "../apps/web/lib/pos/cashRounding.ts";
+import { checkPosRuntimeHealth } from "../apps/web/lib/bms/posRuntimeHealth.ts";
 import { calculatePettyCashSettlement } from "../apps/web/lib/pos/pettyCash.ts";
 import { buildReceipt } from "../apps/web/lib/pos/escpos.ts";
 import { orderRefundPaymentsForAllocation } from "../apps/web/lib/pos/refundAllocation.ts";
@@ -36,6 +37,23 @@ test("receipt language modes stay explicit and deterministic", () => {
   assert.equal(receiptLocale("en"), "en-US");
   assert.equal(receiptDocumentTitle("en", "sale", true), "Receipt/Abbreviated Tax Invoice");
   assert.equal(receiptDocumentTitle("bilingual", "return"), "ใบรับคืนสินค้า / Goods Return Receipt");
+});
+
+test("POS runtime readiness reports database success without exposing details", async () => {
+  const health = await checkPosRuntimeHealth(async () => ({ rows: [{ ok: 1 }] }));
+  assert.equal(health.ok, true);
+  assert.equal(health.database, "ok");
+  assert.equal(typeof health.latencyMs, "number");
+  assert.deepEqual(Object.keys(health).sort(), ["database", "latencyMs", "ok"]);
+});
+
+test("POS runtime readiness degrades to a safe 503 payload shape", async () => {
+  const health = await checkPosRuntimeHealth(async () => {
+    throw new Error("contains-sensitive-database-host");
+  });
+  assert.equal(health.ok, false);
+  assert.equal(health.database, "error");
+  assert.deepEqual(Object.keys(health).sort(), ["database", "latencyMs", "ok"]);
 });
 
 test("POS sale line parser keeps only valid positive integer pack quantities", () => {

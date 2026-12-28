@@ -2,6 +2,8 @@
 
 > Entry point: [CLAUDE.md](../../CLAUDE.md) · Forward-looking scale plan: [admin-scale-readiness.md](admin-scale-readiness.md)
 
+> [POS runtime readiness](pos-runtime-readiness.md) covers the dedicated counter runtime.
+
 Original branch `feat/multi-instance-readiness` (2026-08). **Done: removing per-instance state so
 running more than one `web` (or `ws`) container is safe. Not done: actually deploying replicas/a
 load balancer.** The 2026-12-15 security recheck changed the Redis-outage behavior of admin
@@ -124,8 +126,9 @@ healthy single-instance behavior is unchanged. `AI conversation state`, `schedul
   driver-contract level — no real slip has gone through `/checkout` and back through OCR on S3 yet).
 - No migration script to move existing files into a bucket (`mc mirror` / `aws s3 sync` works by hand
   since keys are unchanged).
-- No replicas/load balancer have been added to any compose file yet (deliberate — a topology decision,
-  not a code change).
+- The dedicated POS service is available through the optional `pos-runtime` Compose profile. Apply
+  migration `10.187` for indexed POS device authentication and use the staging checks in the
+  [POS runtime rollout checklist](pos-runtime-readiness.md#activation-checklist).
 - `app/api/admin/queue/db/route.ts` is leftover dead code from removing the social queue: it queries a
   `social_posts` table that no longer exists, no page calls it, it opens a second per-instance `Pool`
   with no `max`, and its guard (`if (expected && ...)`) means **anyone can call it if `ADMIN_TOKEN` isn't

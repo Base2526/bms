@@ -263,6 +263,11 @@ tenant and device ID. A missing device writes nothing, and audit/update failure 
 Only the SHA-256 hash is stored; raw tokens and QR contents never enter audit metadata. The QR
 workflow introduces no new table or migration and does not change token lifetime.
 
+Migration [`10.187`](../../db/migrations/10.187__bms_pos_runtime_readiness.sql) adds a unique
+partial index on `bms_pos_devices.token_hash` for device authentication. It permits multiple
+unpaired devices with `NULL` hashes. Device authentication already throttles the
+`last_seen_at` write to once per minute per register.
+
 ## Operations quality and lot holds (`10.98`)
 
 Four FORCE-RLS tables with strict missing-GUC denial, composite tenant FKs, bms_app SELECT/INSERT

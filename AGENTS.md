@@ -122,6 +122,9 @@ before changing that domain.
 - A device token is not a user: every mutating `/api/pos/*` and GraphQL POS op re-checks cashier PIN
   + permission; settlement is one transaction; every money/stock/drawer action carries a stable
   idempotency key. Manual discount, void and drawer cash-out need a second person's PIN.
+- The optional POS runtime shares the immutable Web image and PostgreSQL/Redis. Route only
+  `/pos` and `/api/pos/*` to it, budget connections across processes, and verify health and staging
+  load before switching traffic. [POS runtime readiness](docs/architecture/pos-runtime-readiness.md)
 - A void reuses the return machinery inside its own transaction; serial checks span the bill; shift
   reports answer only the owning device; refund allocations split cash (now) from non-cash (pending).
 - A return reconciles lot identity before refunding in the same transaction. Unknown source lots,

@@ -30,8 +30,12 @@ export async function enforceAuthRateLimit(
     rateLimit(`auth:${action}:identity:${identityHash}`, identityLimit, windowMs),
   ]);
   if (!byIp.ok || !byIdentity.ok) {
-    throw new GraphQLError("Too many attempts. Please try again later.", {
-      extensions: { code: "RATE_LIMITED", http: { status: 429 } },
+    const retryAfter = Math.max(byIp.retryAfter, byIdentity.retryAfter);
+    const message = retryAfter > 0
+      ? `Too many attempts. Please try again in ${retryAfter} seconds.`
+      : "Too many attempts. Please try again later.";
+    throw new GraphQLError(message, {
+      extensions: { code: "RATE_LIMITED", retryAfter, http: { status: 429 } },
     });
   }
 }

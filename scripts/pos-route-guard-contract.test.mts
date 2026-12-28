@@ -10,7 +10,7 @@
 // 26 ไฟล์ใต้ /api/bms หลุดพร้อมกันโดยไม่มีอะไรฟ้อง)
 //
 // สิ่งที่ตรึงไว้:
-//   1. ทุกไฟล์ต้องยืนยันเครื่องก่อน (device token)
+//   1. ทุก route ของเครื่องขายต้องยืนยัน device token ยกเว้น health probe แบบอ่านอย่างเดียว
 //   2. route ที่ "เขียน" ต้องตรวจ PIN ของคน ไม่ใช่แค่เครื่อง — เครื่องที่วางอยู่บนเคาน์เตอร์
 //      ไม่ใช่ตัวตนของใคร · ยกเว้นได้เฉพาะที่เขียนเหตุผลไว้ในลิสต์ข้างล่าง
 //   3. tenant/สาขา ต้องมาจากเครื่องที่ยืนยันแล้ว ห้ามอ่านจาก body
@@ -26,6 +26,7 @@ import { fileURLToPath } from "node:url";
 
 const WEB = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "apps", "web");
 const POS_API = path.join(WEB, "app", "api", "pos");
+const PUBLIC_HEALTH_PROBE = "app/api/pos/health/route.ts";
 
 const relPosix = (file: string) => path.relative(WEB, file).split(path.sep).join("/");
 
@@ -64,11 +65,19 @@ test("มี route ให้สแกนจริง (ตัวเดินไ�
 
 test("ทุก route ของเครื่องขายยืนยันเครื่องก่อนทำอะไร", () => {
   const unauthenticated = routes.filter((file) => {
+    if (relPosix(file) === PUBLIC_HEALTH_PROBE) return false;
     const src = code(readFileSync(file, "utf8"));
     return !/authenticatePosDevice\(|authenticateRestaurantRead\(|authenticateRestaurantMutation\(/.test(src);
   });
   assert.deepEqual(unauthenticated.map(relPosix), [],
     "route ของเครื่องขายที่ไม่ยืนยัน device token");
+});
+
+test("the public POS health probe is read-only and rate-limited before checking PostgreSQL", () => {
+  const src = code(readFileSync(path.join(WEB, PUBLIC_HEALTH_PROBE), "utf8"));
+  assert.match(src, /export const GET = withRouteErrorLog\(/);
+  assert.doesNotMatch(src, /export\s+(?:(?:async\s+)?function|const)\s+(POST|PUT|PATCH|DELETE)\b/);
+  assert.match(src, /await rateLimit\([\s\S]+?if \(!limit\.ok\)[\s\S]+?status: 429[\s\S]+?await checkPosRuntimeHealth\(/);
 });
 
 test("route ที่เขียนต้องตรวจ PIN ของคน ไม่ใช่แค่เครื่อง", () => {

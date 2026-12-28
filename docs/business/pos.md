@@ -2233,6 +2233,9 @@ a single due date per invoice, and no credit-limit approval workflow — a manag
 
 ## Go-live checklist
 
+For a dedicated POS runtime, apply the device-token index migration `10.187` and follow the
+[runtime rollout checklist](../architecture/pos-runtime-readiness.md#activation-checklist).
+
 Treat every line below as a blocker unless explicitly marked as a warning:
 
 - Apply migrations through `9.10__bms_pos_petty_cash_wallet_hardening.sql` on the target database

@@ -522,6 +522,8 @@ Mutating routes verify both layers — `/api/pos/park` is the single deliberate 
   choices) instead of guessing a size; the native register gets the same as a GraphQL `CONFLICT`.
   Sale receipts carry `taxRequestUrl` / `taxRequestUnavailableReason` for the cloud receipt QR
   (`10.38`); an ineligible receipt or an unready service yields a reason, never an unusable link.
+- `GET /api/pos/health` — public runtime readiness. Returns database state and latency on `200`
+  or `503`, and `429` with `Retry-After` when rate-limited.
 - `GET|POST /api/pos/restaurant/floor` (`9.44`, `9.45`) — dining areas and tables of the device's
   branch. `POST` seeds a default floor and needs PIN + `restaurant.floor.manage`; the branch is never
   read from the body.
