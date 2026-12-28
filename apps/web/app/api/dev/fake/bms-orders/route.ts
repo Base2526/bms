@@ -10,18 +10,19 @@ import type { NextRequest } from "next/server";
 import { requirePlatformAdminSeeder, fakeSeedDisabled, resolveExistingTenantId } from "@/lib/dev-guards";
 import { seedFakeOrders } from "@/lib/bms/devSeed";
 import { normalizeShopArchetype } from "@/lib/bms/shopArchetypes";
+import { withRouteErrorLog } from "@/lib/log/routeError";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function POST(req: NextRequest) {
+async function handlePOST(req: NextRequest) {
   if (fakeSeedDisabled()) return NextResponse.json({ error: "Disabled in production (set BMS_ALLOW_FAKE_SEED=1 to enable)" }, { status: 403 });
   const guard = await requirePlatformAdminSeeder();
   if (!guard.ok) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
 
   try {
     const body = await req.json().catch(() => ({}));
-    const count = Math.min(Math.max(Number(body?.count) || 20, 1), 2000);
+  const count = Math.min(Math.max(Number(body?.count) || 20, 1), 10000);
     const tenantId = await resolveExistingTenantId(body?.tenantId, guard.actor?.tenant_id);
     const archetype = normalizeShopArchetype(body?.businessArchetype);
     const { created, summary } = await seedFakeOrders(tenantId, count, archetype);
@@ -30,3 +31,5 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: e?.message || "insert failed" }, { status: e?.message === "ไม่พบร้านที่เลือก" || e?.message?.includes("ยังไม่มีสินค้า") ? 400 : 500 });
   }
 }
+
+export const POST = withRouteErrorLog("POST /api/dev/fake/bms-orders", handlePOST);

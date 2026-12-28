@@ -1,8 +1,9 @@
 // =============================================================
 // BMS daily log triage — collector
 // -------------------------------------------------------------
-// ดึง error จาก system_logs (24 ชม.ล่าสุด) → จัดกลุ่ม + dedupe
-// → ปิดบัง secret/PII → เขียน bms-log-report.md
+// อ่าน error จาก system_logs + เหตุการณ์จากเครื่องใน bms_support_events (24 ชม.ล่าสุด)
+// → จัดกลุ่มตามหลักฐาน เรียงตามผลกระทบ → ปิดบัง secret/PII → เขียน bms-log-report.md
+// อ่านไม่ได้ (ตาราง/คอลัมน์/สิทธิ์ขาด) = exit 1 เสมอ ไม่เขียนว่า "ไม่พบ error"
 // ตั้ง output has_errors ให้ workflow ตัดสินใจว่าจะเรียก AI ต่อไหม
 //
 // ENV:
@@ -12,29 +13,26 @@
 // รัน: node scripts/bms-log-triage/collect-error-logs.mjs
 // =============================================================
 
+import { execFileSync } from "node:child_process";
 import { writeFileSync, appendFileSync } from "node:fs";
 import pg from "pg";
+import { collectReportData, SourceUnreadableError } from "./report-data.mjs";
+import { formatLogReport } from "./report-format.mjs";
 
 const url = process.env.BMS_LOG_DATABASE_URL;
 if (!url) {
   console.error("❌ missing BMS_LOG_DATABASE_URL");
   process.exit(1);
 }
-const HOURS = Number(process.env.LOG_WINDOW_HOURS || 24);
-const MAX_GROUPS = Number(process.env.LOG_MAX_GROUPS || 30);
-
-// ---- redaction (กัน secret/PII หลุดออกไป external) ----------
-function redact(input) {
-  if (!input) return input;
-  return String(input)
-    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "«email»")
-    .replace(/\b(?:\+?66|0)\d{8,9}\b/g, "«phone»")
-    .replace(/(Bearer\s+)[A-Za-z0-9._\-]+/gi, "$1«token»")
-    .replace(/\bsk-[A-Za-z0-9\-]{8,}\b/g, "«api-key»")
-    .replace(/\benc:[A-Za-z0-9+/=:]+/g, "«enc»")
-    .replace(/\b[0-9a-fA-F]{32,}\b/g, "«hex»")
-    .replace(/\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b/g, "«ip»");
+function boundedInt(raw, fallback, max) {
+  const value = raw == null || raw === "" ? fallback : Number(raw);
+  if (!Number.isInteger(value) || value < 1 || value > max) {
+    throw new Error(`Invalid log collector limit (must be 1..${max})`);
+  }
+  return value;
 }
+const HOURS = boundedInt(process.env.LOG_WINDOW_HOURS, 24, 168);
+const MAX_GROUPS = boundedInt(process.env.LOG_MAX_GROUPS, 30, 100);
 
 const setOutput = (line) => {
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, line + "\n");
@@ -46,52 +44,44 @@ const pool = new Pool({
   ssl: /sslmode=require|[?&]ssl=true/.test(url) ? { rejectUnauthorized: false } : undefined,
 });
 
-const SQL = `
-  SELECT category,
-         COALESCE(NULLIF(error_message, ''), message) AS msg,
-         count(*)::int                                  AS cnt,
-         max(created_at)                                AS last_at,
-         (array_agg(stack       ORDER BY created_at DESC) FILTER (WHERE stack IS NOT NULL))[1]      AS sample_stack,
-         (array_agg(route_name  ORDER BY created_at DESC) FILTER (WHERE route_name IS NOT NULL))[1] AS route
-    FROM system_logs
-   WHERE created_at >= now() - make_interval(hours => $1)
-     AND (level = 'error' OR status = 'error')
-   GROUP BY category, msg
-   ORDER BY cnt DESC
-   LIMIT $2`;
+const git = (...args) => execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
 
+/** The commit whose source a reader has open, and how far each logged release is from it. */
+function describeReleases(releases) {
+  let checkout = "unknown";
+  try { checkout = git("rev-parse", "HEAD").slice(0, 12); } catch { /* not a clone */ }
+  const distances = {};
+  for (const { release } of releases) {
+    if (!/^[0-9a-f]{12}$/.test(release) || checkout === "unknown") continue;
+    try {
+      const behind = Number(git("rev-list", "--count", `${release}..HEAD`));
+      const ahead = Number(git("rev-list", "--count", `HEAD..${release}`));
+      distances[release] = behind || ahead
+        ? `checkout has ${behind} commits this release lacks${ahead ? `, and lacks ${ahead} of its commits` : ""}` : "same as the checkout";
+    } catch { distances[release] = "this commit is not in the clone"; }
+  }
+  return { checkout, distances };
+}
+
+let client;
 try {
-  const { rows } = await pool.query(SQL, [HOURS, MAX_GROUPS]);
-  await pool.end();
+  client = await pool.connect();
+  // One read-only snapshot: both sources describe the same moment, and a mistake cannot write.
+  await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+  await client.query("SET LOCAL statement_timeout = '60s'");
+  const data = await collectReportData(client, { hours: HOURS, maxGroups: MAX_GROUPS });
+  await client.query("COMMIT");
 
   const today = new Date().toISOString().slice(0, 10);
-
-  if (rows.length === 0) {
-    writeFileSync("bms-log-report.md", `# BMS Log Triage — ${today}\n\nไม่พบ error ใน ${HOURS} ชม.ล่าสุด ✅\n`);
-    setOutput("has_errors=false");
-    setOutput("groups=0");
-    console.log("✅ no errors in window");
-    process.exit(0);
-  }
-
-  let md = `# BMS Log Triage — ${today}\n\n`;
-  md += `ช่วง: ${HOURS} ชม.ล่าสุด · กลุ่ม error: **${rows.length}** · redacted แล้ว\n\n`;
-  rows.forEach((r, i) => {
-    md += `## ${i + 1}. [${r.category}] ${redact(r.msg)}\n`;
-    md += `- เกิด **${r.cnt}** ครั้ง · ล่าสุด ${new Date(r.last_at).toISOString()}`;
-    md += r.route ? ` · route \`${redact(r.route)}\`\n` : `\n`;
-    if (r.sample_stack) {
-      const stack = redact(r.sample_stack).split("\n").slice(0, 20).join("\n");
-      md += "\n```\n" + stack + "\n```\n";
-    }
-    md += "\n";
-  });
-
-  writeFileSync("bms-log-report.md", md);
-  setOutput("has_errors=true");
-  setOutput(`groups=${rows.length}`);
-  console.log(`✅ wrote bms-log-report.md (${rows.length} groups)`);
+  writeFileSync("bms-log-report.md", formatLogReport(data, { today, hours: HOURS, ...describeReleases(data.releases) }));
+  setOutput(`has_errors=${data.serverTotal + data.deviceTotal > 0}`);
+  setOutput(`groups=${data.serverTotal + data.deviceTotal}`);
+  console.log(`✅ wrote bms-log-report.md (server ${data.serverTotal} groups, device ${data.deviceTotal} groups)`);
 } catch (e) {
-  console.error("❌ collector failed:", e?.message || e);
-  process.exit(1);
+  // A driver message can quote the connection string or a row; only our own reason is printed.
+  console.error("collector failed:", e instanceof SourceUnreadableError ? e.message : e?.code || e?.name || "Error");
+  process.exitCode = 1;
+} finally {
+  client?.release();
+  await pool.end();
 }

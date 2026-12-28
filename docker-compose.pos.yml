@@ -2,6 +2,9 @@
 # explicitly enabled. It reuses the exact production web image so POS and web
 # always run the same business logic and database contract.
 services:
+  web:
+    image: myapp-web:${BMS_IMAGE_TAG:-latest}
+
   pos:
     image: myapp-web:${BMS_IMAGE_TAG:-latest}
     profiles: ["pos-runtime"]

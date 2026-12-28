@@ -17,15 +17,15 @@ import type { NextRequest } from "next/server";
 import { expireStaleAssessments } from "@/lib/bms/pharmacy/assessments";
 import { recordJobRun } from "@/lib/bms/jobRuns";
 import { isPharmacyIntakeEnabled } from "@/lib/bms/pharmacy/config";
+import { authorizeCronRequest } from "@/lib/bms/cronRouteAuth";
+import { withRouteErrorLog } from "@/lib/log/routeError";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function POST(req: NextRequest) {
-  const secret = process.env.BMS_CRON_SECRET;
-  if (secret && req.headers.get("x-cron-secret") !== secret) {
-    return NextResponse.json({ error: "unauthorized" }, { status: 401 });
-  }
+async function handlePOST(req: NextRequest) {
+  const cron = authorizeCronRequest(req);
+  if (!cron.ok) return cron.response;
   if (!isPharmacyIntakeEnabled()) {
     return NextResponse.json({ ok: true, closed: 0, skipped: "PHARMACY_INTAKE_ENABLED is false" });
   }
@@ -33,7 +33,10 @@ export async function POST(req: NextRequest) {
   try {
     const result = await recordJobRun("pharmacy-expire-stale", "cron", () => expireStaleAssessments());
     return NextResponse.json({ ok: true, ...result });
-  } catch (err: any) {
-    return NextResponse.json({ ok: false, error: String(err?.message ?? err) }, { status: 500 });
+  } catch {
+    // recordJobRun() already stored the reason in the job history and system log.
+    return NextResponse.json({ ok: false, error: "JOB_FAILED" }, { status: 500 });
   }
 }
+
+export const POST = withRouteErrorLog("POST /api/bms/pharmacy/assessments/expire-stale", handlePOST);

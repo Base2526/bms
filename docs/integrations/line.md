@@ -13,15 +13,32 @@
 - Signature verification: `X-Line-Signature` header, verified with the shop's `channel_secret` via
   `verifyLineSignature()` (`lib/bms/crypto.ts`). Requests failing verification get `401`.
 - Rate limit: 120 req/min per tenant (`rateLimit()`), returns `429` with `retry-after` when exceeded.
+- The signed request body is read with a 1 MiB streaming limit (`413` if exceeded, including
+  chunked requests); malformed UTF-8/JSON returns `400`. LINE media downloads stop at 10 MiB
+  even when the media response omits `Content-Length`.
 - If the channel isn't configured/active for a tenant, the webhook still returns `200 ok` (skipped)
   so LINE doesn't retry-storm an unconfigured shop.
 
 ## Message flow
 
-Only `type: "message"` text events are processed. For each: `runPipeline(text, "line", tenantId,
+`type: "message"` text events run the customer pipeline. For each: `runPipeline(text, "line", tenantId,
 userId)` → `logConversation()` (best-effort, records both the incoming message and the AI's reply
 in the Omnichannel Inbox) → if the shop's `access_token` is set and the event had a `replyToken`,
 reply immediately via LINE's `reply` API (`pushLineReply`).
+
+Image, video, audio, file, sticker and location messages enter Inbox without invoking the AI
+tool loop. Both text and non-text message paths then attempt the same display-profile refresh.
+
+Events within one webhook request are awaited sequentially so the next text sees the preceding
+turn's saved history. The route does not acknowledge background work with an early `200`:
+`claimInboundEvent()` is a deduplication marker, not a durable processing queue. A claim error
+propagates to the route's error response before success is acknowledged. This does not serialize
+separate concurrent webhook requests or provide recovery after a process restart.
+
+Inbox persistence remains best-effort, but `logConversation()` now reports `inbox.message_lost`
+from its own database error handler; callers cannot detect that swallowed error with `.catch()`.
+An `aborted` / `ECONNRESET` error while reading the request body occurs before signature
+verification and AI processing. It is not, by itself, evidence of a slow AI provider.
 
 Health wording is guarded before the general AI/tool loop. An unclear phrase such as
 `มีปวดหัวไหม` or `มียาแก้ปวดหัวไหม` never starts a pharmacy assessment by itself: a pharmacy OA asks
@@ -44,13 +61,36 @@ sync using `GET /v2/bot/profile/{userId}`. The response is cached on
 `profile_synced_at`) and is used only as Inbox display fallback. It must not overwrite
 staff-maintained CRM fields. The sync is TTL-gated and short-timeout, so a LINE profile outage,
 blocked user, missing consent/friendship, or rate limit never prevents the message from appearing
-in Inbox.
+in Inbox or causes a second fallback reply. Failures are retried no sooner than 15 minutes. The
+`channel-profile-sync` scheduled job refreshes up to 20 stale LINE identities per run, so existing
+conversations can gain names and pictures without waiting for another customer message. Profile
+URLs must be HTTPS and a returned `userId` must match the webhook identity before the cache is written.
+The standard Messaging API channel access token is sufficient; there is no separate profile-review
+permission like Meta. LINE can still return `404` when the user has not consented, has not added the
+OA as a friend, or has blocked it, so raw LINE user IDs remain the final display fallback.
 
-The same post-write path also syncs LINE OA/bot metadata via `GET /v2/bot/info` and caches it on
+The text-message path also syncs LINE OA/bot metadata via `GET /v2/bot/info` and caches it on
 `bms_tenant_channels.extra` (`botDisplayName`, `botBasicId`, `botPictureUrl`, `botChatMode`,
-`botInfoSyncedAt`). Inbox uses this cache to show which LINE OA/shop received the message, for
+`botInfoSyncedAt`, `botIdentityTokenHash`). Inbox uses this cache to show which LINE OA/shop received the message, for
 example `ทักจาก: LINE OA “Jachoei Shoes” @jachoei`. This is also cache-backed; do not call LINE bot
 info APIs from Inbox rendering.
+
+Assistant routing requires provider-verified identity bound to the current access token. Only the
+verified BMS OA (`@168tnlzi`) gets the public presales assistant; other verified OAs keep shop commerce.
+Settings cannot supply or overwrite these provider-owned fields, even in an extra-only save. Changing
+the token invalidates the identity; re-saving the same token preserves it. Provider cache writes use
+a tenant transaction and compare the stored credential so an in-flight response cannot bind an old OA
+to a replacement token.
+
+For an already verified token, display refresh is best-effort **after** replies; bot-info or cache
+failures cannot abort that assistant turn. An unknown/unbound identity (including a legacy cache's
+first text message after rollout) needs one successful verification **before** claiming events. If it
+cannot be verified, the webhook returns 503 without invoking AI or sending a message; it never guesses
+shop mode. Enable [LINE webhook redelivery](https://developers.line.biz/en/docs/messaging-api/receiving-messages/#enable-webhook-redelivery)
+for recovery; delivery is not guaranteed by a 503 alone.
+Empty verification requests and non-text events do not require bot-info verification. Regression
+coverage: `line-bot-identity-contract`, `line-webhook-ack-contract`, and
+`ai-eval/presales-isolation-contract` use stubbed network/database boundaries, not live LINE delivery.
 
 After the inbox write succeeds, `logConversation()` publishes a tenant-scoped
 `bmsInboxChanged` event. Operators with the Inbox open refetch the changed list and, when selected,

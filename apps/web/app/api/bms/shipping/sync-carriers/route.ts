@@ -12,21 +12,23 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { recordJobRun } from "@/lib/bms/jobRuns";
 import { runCarrierTrackingSync } from "@/lib/bms/shipping";
+import { authorizeCronRequest } from "@/lib/bms/cronRouteAuth";
+import { withRouteErrorLog } from "@/lib/log/routeError";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function POST(req: NextRequest) {
-  const secret = process.env.BMS_CRON_SECRET;
-  if (secret && req.headers.get("x-cron-secret") !== secret) {
-    return NextResponse.json({ error: "unauthorized" }, { status: 401 });
-  }
+async function handlePOST(req: NextRequest) {
+  const cron = authorizeCronRequest(req);
+  if (!cron.ok) return cron.response;
 
   try {
     const result = await recordJobRun("carrier-tracking-sync", "cron", () => runCarrierTrackingSync());
     return NextResponse.json({ ok: true, ...result });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "failed";
-    return NextResponse.json({ error: message }, { status: 500 });
+  } catch {
+    // recordJobRun() already stored the reason in the job history and system log.
+    return NextResponse.json({ ok: false, error: "JOB_FAILED" }, { status: 500 });
   }
 }
+
+export const POST = withRouteErrorLog("POST /api/bms/shipping/sync-carriers", handlePOST);

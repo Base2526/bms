@@ -1,9 +1,10 @@
 "use client";
 
-import React, { memo, useCallback, useMemo } from "react";
+import React, { memo, useCallback, useMemo, useRef, useState } from "react";
 import { gql, useMutation } from "@apollo/client";
 import { message, Typography } from "antd";
 import type { CredentialResponse } from "@react-oauth/google";
+import type { FailResponse, SuccessResponse } from "@greatsumini/react-facebook-login";
 
 import AuthCard from "@/components/auth/AuthCard";
 import AuthHeader from "@/components/auth/AuthHeader";
@@ -12,6 +13,7 @@ import LoginForm from "@/components/auth/LoginForm";
 import SocialLogin from "@/components/auth/SocialLogin";
 
 import { useI18n } from "@/lib/i18nContext";
+import { safeInternalRedirectPath } from "@/lib/safeRedirect";
 type LoginStrings = {
   title: string;
   back: string;
@@ -24,12 +26,15 @@ type LoginStrings = {
   passwordPlaceholder: string;
   passwordRequired: string;
   submit: string;
+  submitting: string;
   register: string;
   forgot: string;
   loginFailed: string;
   welcome: string; // supports `{name}`
   googleMissingCredential: string;
   googleFailed: string;
+  facebookMissingAccessToken: string;
+  facebookFailed: string;
 
   tipPrefix: string;
   tipHttpOnlyCookie: string;
@@ -49,7 +54,6 @@ const LOGIN = gql`
     loginUser(input: $input) {
       ok
       message
-      token
       user {
         id
         name
@@ -65,7 +69,6 @@ const LOGIN_SOCIAL = gql`
     loginWithSocial(input: $input) {
       ok
       message
-      token
       user {
         id
         name
@@ -79,7 +82,6 @@ const LOGIN_SOCIAL = gql`
 type LoginOk = {
   ok: boolean;
   message?: string | null;
-  token?: string | null;
   user?: { name?: string | null } | null;
 };
 
@@ -93,6 +95,8 @@ function format(template: string, vars?: Record<string, string | number>) {
 
 function LoginClientInner({ nextPath }: Props) {
   const { t } = useI18n();
+  const submitting = useRef(false);
+  const [redirecting, setRedirecting] = useState(false);
 
   const strings: LoginStrings = useMemo(
     () => ({
@@ -107,12 +111,15 @@ function LoginClientInner({ nextPath }: Props) {
       passwordPlaceholder: t("login.password_placeholder"),
       passwordRequired: t("login.password_required"),
       submit: t("login.submit"),
+      submitting: t("login.submitting"),
       register: t("login.register"),
       forgot: t("login.forgot"),
       loginFailed: t("login.failed"),
       welcome: t("login.welcome"),
       googleMissingCredential: t("login.google_missing_credential"),
       googleFailed: t("login.google_failed"),
+      facebookMissingAccessToken: t("login.facebook_missing_access_token"),
+      facebookFailed: t("login.facebook_failed"),
       tipPrefix: t("login.tip_prefix"),
       tipHttpOnlyCookie: t("login.tip_http_only_cookie"),
       tipMiddle: t("login.tip_middle"),
@@ -126,6 +133,7 @@ function LoginClientInner({ nextPath }: Props) {
 
   const [login, { loading }] = useMutation(LOGIN);
   const [loginSocial, { loading: loadingSocial }] = useMutation(LOGIN_SOCIAL);
+  const busy = loading || loadingSocial || redirecting;
 
   const handleLoginSuccess = useCallback(
     (res: LoginOk) => {
@@ -136,13 +144,18 @@ function LoginClientInner({ nextPath }: Props) {
 
       const name = res.user?.name || "";
       message.success(format(strings.welcome, { name }));
-      window.location.href = nextPath || "/";
+      setRedirecting(true);
+      // Same-origin paths only, like /admin/login (an imperative navigation is not covered by
+      // React's javascript: href block).
+      window.location.href = safeInternalRedirectPath(nextPath, "/");
     },
     [nextPath, strings.loginFailed, strings.welcome]
   );
 
   const onSubmit = useCallback(
     async (values: { identifier: string; password: string }) => {
+      if (submitting.current) return;
+      submitting.current = true;
       const { identifier, password } = values;
 
       const input = identifier.includes("@")
@@ -153,12 +166,13 @@ function LoginClientInner({ nextPath }: Props) {
         const { data } = await login({ variables: { input } });
         const res = data?.loginUser as LoginOk | undefined;
         // eslint-disable-next-line no-console
-        console.log("[login]", res);
         handleLoginSuccess(res as LoginOk);
       } catch (err: any) {
         // eslint-disable-next-line no-console
         console.error(err);
         message.error(err?.message || strings.loginFailed);
+      } finally {
+        submitting.current = false;
       }
     },
     [handleLoginSuccess, login, strings.loginFailed]
@@ -166,6 +180,8 @@ function LoginClientInner({ nextPath }: Props) {
 
   const onGoogleSuccess = useCallback(
     async (credentialResponse: CredentialResponse) => {
+      if (submitting.current) return;
+      submitting.current = true;
       try {
         const accessToken = credentialResponse?.credential;
         if (!accessToken) {
@@ -184,12 +200,13 @@ function LoginClientInner({ nextPath }: Props) {
 
         const res = data?.loginWithSocial as LoginOk | undefined;
         // eslint-disable-next-line no-console
-        console.log("[loginWithSocial:google]", res);
         handleLoginSuccess(res as LoginOk);
       } catch (err: any) {
         // eslint-disable-next-line no-console
         console.error(err);
         message.error(err?.message || strings.googleFailed);
+      } finally {
+        submitting.current = false;
       }
     },
     [handleLoginSuccess, loginSocial, strings.googleFailed, strings.googleMissingCredential]
@@ -198,6 +215,41 @@ function LoginClientInner({ nextPath }: Props) {
   const onGoogleError = useCallback(() => {
     message.error(strings.googleFailed);
   }, [strings.googleFailed]);
+
+  const onFacebookSuccess = useCallback(
+    async (response: SuccessResponse) => {
+      if (submitting.current) return;
+      submitting.current = true;
+      try {
+        const accessToken = response?.accessToken;
+        if (!accessToken) {
+          message.error(strings.facebookMissingAccessToken);
+          return;
+        }
+
+        const { data } = await loginSocial({
+          variables: {
+            input: {
+              provider: "facebook",
+              accessToken,
+            },
+          },
+        });
+
+        const res = data?.loginWithSocial as LoginOk | undefined;
+        handleLoginSuccess(res as LoginOk);
+      } catch (err: any) {
+        message.error(err?.message || strings.facebookFailed);
+      } finally {
+        submitting.current = false;
+      }
+    },
+    [handleLoginSuccess, loginSocial, strings.facebookFailed, strings.facebookMissingAccessToken]
+  );
+
+  const onFacebookFail = useCallback((_error: FailResponse) => {
+    message.error(strings.facebookFailed);
+  }, [strings.facebookFailed]);
 
   return (
     <AuthCard
@@ -216,15 +268,20 @@ function LoginClientInner({ nextPath }: Props) {
           submitLabel={strings.submit}
           registerLabel={strings.register}
           forgotLabel={strings.forgot}
-          loading={loading}
+          loading={busy}
+          submittingLabel={strings.submitting}
           onSubmit={onSubmit}
         />
 
         <SocialLogin
+          surface="PUBLIC_LOGIN"
           dividerLabel={strings.divider}
-          disabled={loadingSocial}
+          facebookLabel={t("login.continue_with_facebook")}
+          disabled={busy}
           onGoogleSuccess={onGoogleSuccess}
           onGoogleError={onGoogleError}
+          onFacebookSuccess={onFacebookSuccess}
+          onFacebookFail={onFacebookFail}
         />
 
         <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>

@@ -11,22 +11,32 @@
 // การยืนยัน/คืนเงินต้องผ่านสิทธิ์ (payment.confirm / payment.refund)
 // =============================================================
 
+import { paymentInBranchesSql } from "./recordBranch";
 import sharp from "sharp";
 import crypto from "crypto";
 import { getClient, query } from "@/lib/db";
 import { beginTenantTx } from "./tenant";
+import { insertAuditInTx } from "./audit";
 import { readStoredFile } from "@/lib/storage";
 import { finalizeAiUsageEvent } from "./aiUsage";
-import { notifyOrderStatusEmail } from "./orderNotify";
+import { deliverOrderStatusEmails, enqueueOrderStatusEmailInTx } from "./orderNotify";
+import { notifyOrderActionCommitted } from "./orderActionNotify";
 import { redeemCustomerCouponForOrderInTx } from "./coupons";
+import { earnPointsForOrderInTx, reviewMemberTierForOrder } from "./membership";
 import { markRestockSubscriptionsPurchasedForOrder } from "./restockSubscriptions";
 import { slipAmountMatches, type SlipExtract, type SlipImagePolicy, type SlipReader } from "./slipReader";
 import { resolveSlipReader, runSlipReaderFallback } from "./slipReaders";
+import { assertNoActiveSalesTaxDocumentInTx } from "./taxDocumentGuards";
 
 export type { SlipExtract } from "./slipReader";
 
 // WALLET = e-wallet ที่หน้าร้านรับจริง (ทรูมันนี่ / ShopeePay / Rabbit LINE Pay) — เพิ่มที่ 7.87
-export const PAYMENT_METHODS = ["BANK_TRANSFER", "QR", "CARD", "TIKTOK", "CASH", "WALLET"] as const;
+// STORE_CREDIT = บัตรของขวัญ/เครดิตร้าน — เพิ่มที่ 8.9 · ไม่ใช่เงินที่เข้าร้านรอบนี้
+// (ร้านรับเงินไปแล้วตอนขายบัตร) จึงต้องไม่ถูกนับเป็นเงินสดในลิ้นชักหรือยอดรับใหม่
+// CREDIT = ขายเชื่อ — เพิ่มที่ 9.30 · แปลว่า "ยังไม่ได้เงิน" ของออกจากร้านแล้วและเกิด
+// ลูกหนี้แทน · เงินจริงเข้ามาทีหลังผ่าน bms_ar_receipts ไม่ใช่แถวนี้ จึงต้องไม่ถูกนับ
+// เป็นเงินสดในลิ้นชักเช่นกัน (drawerExpectedInTx กรอง method = 'CASH' อยู่แล้ว)
+export const PAYMENT_METHODS = ["BANK_TRANSFER", "QR", "CARD", "TIKTOK", "CASH", "WALLET", "STORE_CREDIT", "CREDIT"] as const;
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
 
 export type SubmitPaymentInput = {
@@ -38,11 +48,14 @@ export type SubmitPaymentInput = {
   slipRef?: string | null;
   note?: string | null;
   actor?: string | null;
+  actorUserId?: string | null;
 };
 
 export type SubmitResult =
   | { status: "SUBMITTED"; paymentId: string; amount: number }
   | { status: "ORDER_NOT_FOUND" }
+  | { status: "INVALID_ORDER_STATE"; current: string }
+  | { status: "DEPOSIT_OPEN" }
   | { status: "BAD_METHOD" };
 
 export type SubmitPaymentOnceResult =
@@ -58,7 +71,42 @@ export type ConfirmResult =
   | { status: "CONFIRMED"; paymentId: string; orderPaid: boolean }
   | { status: "NOT_FOUND" }
   | { status: "INVALID_STATE"; current: string }
+  | { status: "INVALID_ORDER_STATE"; current: string }
+  | { status: "DEPOSIT_OPEN" }
   | { status: "INVALID_AMOUNT"; expected: number; actual: number };
+
+/** The register holds a deposit on this bill, so its money is collected there: a full payment on top would be paid twice. */
+async function hasOpenDepositInTx(client: Awaited<ReturnType<typeof getClient>>, tenantId: string, orderId: string): Promise<boolean> {
+  const res = await client.query(
+    `SELECT 1 FROM bms_pos_deposits WHERE tenant_id = $1 AND order_id = $2 AND status = 'OPEN' LIMIT 1`,
+    [tenantId, orderId]
+  );
+  return Boolean(res.rowCount);
+}
+export const DEPOSIT_OPEN_MESSAGE = "บิลนี้วางมัดจำไว้แล้ว ให้รับยอดคงเหลือที่หน้ามัดจำของ POS";
+
+/** Refunding one payment under an open deposit leaves a bill the register can neither collect nor close correctly. */
+export class OpenDepositRefundError extends Error {
+  constructor() {
+    super("บิลนี้มีมัดจำที่ยังเปิดอยู่ ให้ปิดมัดจำที่หน้ามัดจำของ POS ก่อนคืนเงิน");
+    this.name = "OpenDepositRefundError";
+  }
+}
+
+async function auditPaymentTransitionInTx(
+  client: Awaited<ReturnType<typeof getClient>>,
+  tenantId: string,
+  actor: string | null,
+  action: "payment.confirm" | "payment.reject" | "payment.refund" | "payment.partial_refund",
+  paymentId: string,
+  meta: Record<string, unknown> = {}
+) {
+  await client.query(
+    `INSERT INTO bms_audit_log (tenant_id,actor,action,target,meta)
+     VALUES ($1,$2,$3,$4,$5)`,
+    [tenantId, actor || "admin", action, paymentId, JSON.stringify(meta)]
+  );
+}
 
 // ---- submit --------------------------------------------------
 export async function submitPayment(input: SubmitPaymentInput): Promise<SubmitResult> {
@@ -92,10 +140,10 @@ async function submitPaymentInternal(
 
   const client = await getClient();
   try {
-    await beginTenantTx(client, tenantId);
+    await beginTenantTx(client, tenantId, { editorId: input.actorUserId });
 
-    const ord = await client.query<{ total_amount: string; shipping_fee: string; rounding_amount: string }>(
-      `SELECT total_amount, shipping_fee, rounding_amount
+    const ord = await client.query<{ total_amount: string; shipping_fee: string; rounding_amount: string; status: string }>(
+      `SELECT total_amount, shipping_fee, rounding_amount, status
          FROM bms_orders
         WHERE tenant_id = $1 AND id = $2
         FOR UPDATE`,
@@ -104,6 +152,16 @@ async function submitPaymentInternal(
     if (ord.rowCount === 0) {
       await client.query("ROLLBACK");
       return { status: "ORDER_NOT_FOUND" };
+    }
+    if (ord.rows[0].status !== "PENDING") {
+      const current = ord.rows[0].status;
+      await client.query("ROLLBACK");
+      return { status: "INVALID_ORDER_STATE", current };
+    }
+
+    if (await hasOpenDepositInTx(client, tenantId, input.orderId)) {
+      await client.query("ROLLBACK");
+      return { status: "DEPOSIT_OPEN" };
     }
 
     if (reuseActive) {
@@ -132,9 +190,11 @@ async function submitPaymentInternal(
       }
     }
 
-    // ยอดที่ต้องเก็บ = ค่าสินค้า(หลังส่วนลด) + ค่าส่ง (7.47)
+    // ยอดที่ต้องเก็บ = ค่าสินค้า(หลังส่วนลด) + ค่าส่ง + ยอดปัดเศษเงินสด
     // full payment only: ห้าม override amount เพื่อไม่ให้ยอดรับเงินจริงเพี้ยน
-    const amountDue = Number(ord.rows[0].total_amount) + Number(ord.rows[0].shipping_fee ?? 0);
+    const amountDue = Number(ord.rows[0].total_amount)
+      + Number(ord.rows[0].shipping_fee ?? 0)
+      + Number(ord.rows[0].rounding_amount ?? 0);
     const amount = amountDue;
 
     const ins = await client.query<{ id: string }>(
@@ -144,6 +204,16 @@ async function submitPaymentInternal(
        RETURNING id`,
       [tenantId, input.orderId, input.method, amount, input.slipUrl ?? null, input.slipRef ?? null, input.note ?? null]
     );
+
+    await insertAuditInTx(client, {
+      tenantId, actor: input.actor ?? (input.actorUserId ?? "system"),
+      actorKind: input.actorUserId ? "STAFF" : input.actor?.startsWith("customer:") ? "CUSTOMER" : "SYSTEM",
+      actorUserId: input.actorUserId ?? null,
+      action: "payment.submit", target: ins.rows[0].id, targetKind: "PAYMENT",
+      source: reuseActive ? "PUBLIC_CHECKOUT" : "PAYMENT_SERVICE",
+      eventKey: `payment.submit:${ins.rows[0].id}`,
+      meta: { orderId: input.orderId, amount, method: input.method },
+    });
 
     await client.query("COMMIT");
     return { status: "SUBMITTED", paymentId: ins.rows[0].id, amount };
@@ -162,11 +232,16 @@ export async function confirmPayment(
   actor: string | null = "admin"
 ): Promise<ConfirmResult> {
   const client = await getClient();
+  let committed: { paymentId: string; orderId: string | null; orderPaid: boolean } | null = null;
   try {
     await beginTenantTx(client, tenantId);
 
-    const pay = await client.query<{ status: string; order_id: string; amount: string }>(
-      `SELECT status, order_id, amount FROM bms_payments
+    const pay = await client.query<{
+      status: string; order_id: string | null; amount: string; payable_type: string;
+      board_game_reservation_id: string | null; method: string;
+    }>(
+      `SELECT status, order_id, amount, payable_type, board_game_reservation_id, method
+         FROM bms_payments
         WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
       [tenantId, paymentId]
     );
@@ -174,66 +249,151 @@ export async function confirmPayment(
       await client.query("ROLLBACK");
       return { status: "NOT_FOUND" };
     }
+    if (pay.rows[0].status === "CONFIRMED") {
+      // The payment row is the durable outcome after a response was lost.
+      // Do not replay loyalty, audit, email or order notifications.
+      await client.query("ROLLBACK");
+      return { status: "CONFIRMED", paymentId, orderPaid: Boolean(pay.rows[0].order_id) };
+    }
     if (pay.rows[0].status !== "PENDING") {
       const current = pay.rows[0].status;
       await client.query("ROLLBACK");
       return { status: "INVALID_STATE", current };
     }
 
-    const orderRes = await client.query<{ total_amount: string; shipping_fee: string; rounding_amount: string }>(
-      `SELECT total_amount, shipping_fee, rounding_amount
+    if (pay.rows[0].payable_type === "BOARD_GAME_RESERVATION") {
+      const reservation = await client.query<{
+        status: string; deposit_status: string; deposit_amount: string; deposit_payment_id: string | null;
+      }>(
+        `SELECT status, deposit_status, deposit_amount, deposit_payment_id
+           FROM bms_board_game_waitlist
+          WHERE tenant_id = $1 AND id = $2 AND kind = 'RESERVATION' AND source = 'PUBLIC'
+          FOR UPDATE`,
+        [tenantId, pay.rows[0].board_game_reservation_id],
+      );
+      const target = reservation.rows[0];
+      if (!target) {
+        await client.query("ROLLBACK");
+        return { status: "NOT_FOUND" };
+      }
+      if (target.status !== "CONFIRMED" || target.deposit_status !== "SUBMITTED"
+        || target.deposit_payment_id !== paymentId) {
+        await client.query("ROLLBACK");
+        return { status: "INVALID_ORDER_STATE", current: `${target.status}/${target.deposit_status}` };
+      }
+      const expected = Number(target.deposit_amount);
+      const actual = Number(pay.rows[0].amount);
+      if (!Number.isFinite(actual) || Math.abs(actual - expected) > 0.01) {
+        await client.query("ROLLBACK");
+        return { status: "INVALID_AMOUNT", expected, actual: Number.isFinite(actual) ? actual : 0 };
+      }
+      await client.query(
+        `UPDATE bms_payments SET status = 'CONFIRMED', verified_by = $3,
+                confirmed_at = COALESCE(confirmed_at, now()), updated_at = now()
+          WHERE tenant_id = $1 AND id = $2`,
+        [tenantId, paymentId, actor],
+      );
+      await client.query(
+        `UPDATE bms_board_game_waitlist
+            SET deposit_status = 'PAID', deposit_paid_at = COALESCE(deposit_paid_at, now()),
+                updated_at = now()
+          WHERE tenant_id = $1 AND id = $2`,
+        [tenantId, pay.rows[0].board_game_reservation_id],
+      );
+      await auditPaymentTransitionInTx(client, tenantId, actor, "payment.confirm", paymentId, {
+        boardGameReservationId: pay.rows[0].board_game_reservation_id,
+        orderPaid: false,
+      });
+      await client.query("COMMIT");
+      committed = { paymentId, orderId: null, orderPaid: false };
+    } else {
+      if (!pay.rows[0].order_id) throw new Error("order payment has no order target");
+
+      const orderRes = await client.query<{ total_amount: string; shipping_fee: string; rounding_amount: string; status: string }>(
+      `SELECT total_amount, shipping_fee, rounding_amount, status
          FROM bms_orders
         WHERE tenant_id = $1 AND id = $2
         FOR UPDATE`,
       [tenantId, pay.rows[0].order_id]
     );
-    if (orderRes.rowCount === 0) {
+      if (orderRes.rowCount === 0) {
       await client.query("ROLLBACK");
       return { status: "NOT_FOUND" };
-    }
+      }
+      if (orderRes.rows[0].status !== "PENDING") {
+      const current = orderRes.rows[0].status;
+      await client.query("ROLLBACK");
+      return { status: "INVALID_ORDER_STATE", current };
+      }
+      if (await hasOpenDepositInTx(client, tenantId, pay.rows[0].order_id)) {
+      await client.query("ROLLBACK");
+      return { status: "DEPOSIT_OPEN" };
+      }
     // + ยอดปัดเศษเงินสด (7.95) — ลูกค้าจ่ายยอดที่ปัดแล้ว ไม่ใช่ยอดดิบ
-    const expected = Number(orderRes.rows[0].total_amount)
+      const expected = Number(orderRes.rows[0].total_amount)
       + Number(orderRes.rows[0].shipping_fee ?? 0)
       + Number(orderRes.rows[0].rounding_amount ?? 0);
-    const actual = Number(pay.rows[0].amount);
-    if (!Number.isFinite(actual) || Math.abs(actual - expected) > 0.01) {
+      const actual = Number(pay.rows[0].amount);
+      if (!Number.isFinite(actual) || Math.abs(actual - expected) > 0.01) {
       await client.query("ROLLBACK");
       return { status: "INVALID_AMOUNT", expected, actual: Number.isFinite(actual) ? actual : 0 };
-    }
+      }
 
-    await client.query(
+      await client.query(
       `UPDATE bms_payments
-          SET status = 'CONFIRMED', verified_by = $3, updated_at = now()
+          SET status = 'CONFIRMED', verified_by = $3,
+              confirmed_at = COALESCE(confirmed_at, now()), updated_at = now()
         WHERE tenant_id = $1 AND id = $2`,
       [tenantId, paymentId, actor]
     );
 
-    // transition order PENDING → PAID (best-effort; ถ้า order ไม่ใช่ PENDING แล้ว ก็ปล่อย)
-    const ord = await client.query(
-      `UPDATE bms_orders SET status = 'PAID', updated_at = now()
+    // The locked order was verified PENDING above, so payment + order move as
+    // one invariant. Never confirm money while silently leaving a conflicting
+    // order state behind.
+      const ord = await client.query(
+      `UPDATE bms_orders SET status = 'PAID', paid_at = COALESCE(paid_at, now()), updated_at = now()
         WHERE tenant_id = $1 AND id = $2 AND status = 'PENDING'`,
       [tenantId, pay.rows[0].order_id]
     );
-    if ((ord.rowCount ?? 0) > 0) {
+      if ((ord.rowCount ?? 0) !== 1) {
+      throw new Error("payment/order state changed while confirming");
+      }
+      if ((ord.rowCount ?? 0) > 0) {
       await redeemCustomerCouponForOrderInTx(client, tenantId, pay.rows[0].order_id);
+      // แต้มสะสม (7.96) — ให้ทุกช่องทางที่บิลถึง PAID ไม่ใช่แค่หน้าร้าน
+      await earnPointsForOrderInTx(client, { tenantId, orderId: pay.rows[0].order_id, actorUserId: actor });
       await markRestockSubscriptionsPurchasedForOrder({ tenantId, orderId: pay.rows[0].order_id, client });
-    }
+      }
+      await auditPaymentTransitionInTx(client, tenantId, actor, "payment.confirm", paymentId, {
+      orderId: pay.rows[0].order_id,
+      orderPaid: true,
+      });
+      await enqueueOrderStatusEmailInTx(client, tenantId, pay.rows[0].order_id, "paid");
 
-    await client.query("COMMIT");
-    const orderPaid = (ord.rowCount ?? 0) > 0;
-    if (orderPaid) void notifyOrderStatusEmail(tenantId, pay.rows[0].order_id, "paid");
-    return { status: "CONFIRMED", paymentId, orderPaid };
+      await client.query("COMMIT");
+      const orderPaid = (ord.rowCount ?? 0) > 0;
+      committed = { paymentId, orderId: pay.rows[0].order_id, orderPaid };
+    }
   } catch (err) {
     try { await client.query("ROLLBACK"); } catch {}
     throw err;
   } finally {
     client.release();
   }
+  // All follow-up work runs after releasing the transaction client. Holding one pool slot while
+  // the notifier opens another connection can stall every concurrent payment at pool capacity.
+  if (committed.orderPaid && committed.orderId) {
+    void reviewMemberTierForOrder(tenantId, committed.orderId);
+    void deliverOrderStatusEmails(tenantId, committed.orderId);
+    await notifyOrderActionCommitted({ tenantId, orderId: committed.orderId, kind: "ORDER_PAID" });
+  }
+  return { status: "CONFIRMED", paymentId: committed.paymentId, orderPaid: committed.orderPaid };
 }
 
 export type SubmitPartResult =
   | { status: "SUBMITTED"; paymentId: string; amount: number }
   | { status: "ORDER_NOT_FOUND" }
+  | { status: "INVALID_ORDER_STATE"; current: string }
   | { status: "BAD_METHOD" }
   | { status: "BAD_AMOUNT"; remaining: number; requested: number };
 
@@ -264,14 +424,19 @@ export async function submitPartialPayment(input: {
   try {
     await beginTenantTx(client, tenantId);
 
-    const ord = await client.query<{ total_amount: string; shipping_fee: string; rounding_amount: string }>(
-      `SELECT total_amount, shipping_fee, rounding_amount FROM bms_orders
+    const ord = await client.query<{ total_amount: string; shipping_fee: string; rounding_amount: string; status: string }>(
+      `SELECT total_amount, shipping_fee, rounding_amount, status FROM bms_orders
         WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
       [tenantId, orderId]
     );
     if (ord.rowCount === 0) {
       await client.query("ROLLBACK");
       return { status: "ORDER_NOT_FOUND" };
+    }
+    if (ord.rows[0].status !== "PENDING") {
+      const current = ord.rows[0].status;
+      await client.query("ROLLBACK");
+      return { status: "INVALID_ORDER_STATE", current };
     }
     const due = Number(ord.rows[0].total_amount)
       + Number(ord.rows[0].shipping_fee ?? 0)
@@ -308,6 +473,7 @@ export type ConfirmSplitResult =
   | { status: "CONFIRMED"; paymentIds: string[]; orderPaid: boolean }
   | { status: "NOT_FOUND" }
   | { status: "INVALID_STATE"; current: string }
+  | { status: "INVALID_ORDER_STATE"; current: string }
   | { status: "INVALID_AMOUNT"; expected: number; actual: number };
 
 /**
@@ -326,6 +492,7 @@ export async function confirmPaymentsForOrder(
 ): Promise<ConfirmSplitResult> {
   if (paymentIds.length === 0) return { status: "NOT_FOUND" };
   const client = await getClient();
+  let committed: { paymentIds: string[]; orderPaid: boolean } | null = null;
   try {
     await beginTenantTx(client, tenantId);
 
@@ -337,6 +504,11 @@ export async function confirmPaymentsForOrder(
     if (orderRes.rowCount === 0) {
       await client.query("ROLLBACK");
       return { status: "NOT_FOUND" };
+    }
+    if (orderRes.rows[0].status !== "PENDING") {
+      const current = orderRes.rows[0].status;
+      await client.query("ROLLBACK");
+      return { status: "INVALID_ORDER_STATE", current };
     }
 
     const pays = await client.query<{ id: string; status: string; amount: string }>(
@@ -367,31 +539,49 @@ export async function confirmPaymentsForOrder(
 
     await client.query(
       `UPDATE bms_payments
-          SET status = 'CONFIRMED', verified_by = $3, updated_at = now()
+          SET status = 'CONFIRMED', verified_by = $3,
+              confirmed_at = COALESCE(confirmed_at, now()), updated_at = now()
         WHERE tenant_id = $1 AND id = ANY($2::uuid[])`,
       [tenantId, paymentIds, actor]
     );
 
     const ord = await client.query(
-      `UPDATE bms_orders SET status = 'PAID', updated_at = now()
+      `UPDATE bms_orders SET status = 'PAID', paid_at = COALESCE(paid_at, now()), updated_at = now()
         WHERE tenant_id = $1 AND id = $2 AND status = 'PENDING'`,
       [tenantId, orderId]
     );
+    if ((ord.rowCount ?? 0) !== 1) {
+      throw new Error("payment/order state changed while confirming");
+    }
     if ((ord.rowCount ?? 0) > 0) {
       await redeemCustomerCouponForOrderInTx(client, tenantId, orderId);
+      await earnPointsForOrderInTx(client, { tenantId, orderId, actorUserId: actor });
       await markRestockSubscriptionsPurchasedForOrder({ tenantId, orderId, client });
     }
+    for (const paymentId of paymentIds) {
+      await auditPaymentTransitionInTx(client, tenantId, actor, "payment.confirm", paymentId, {
+        orderId,
+        split: true,
+        orderPaid: true,
+      });
+    }
+    await enqueueOrderStatusEmailInTx(client, tenantId, orderId, "paid");
 
     await client.query("COMMIT");
     const orderPaid = (ord.rowCount ?? 0) > 0;
-    if (orderPaid) void notifyOrderStatusEmail(tenantId, orderId, "paid");
-    return { status: "CONFIRMED", paymentIds, orderPaid };
+    committed = { paymentIds, orderPaid };
   } catch (err) {
     try { await client.query("ROLLBACK"); } catch {}
     throw err;
   } finally {
     client.release();
   }
+  if (committed.orderPaid) {
+    void reviewMemberTierForOrder(tenantId, orderId);
+    void deliverOrderStatusEmails(tenantId, orderId);
+    await notifyOrderActionCommitted({ tenantId, orderId, kind: "ORDER_PAID" });
+  }
+  return { status: "CONFIRMED", paymentIds: committed.paymentIds, orderPaid: committed.orderPaid };
 }
 
 // ---- reject / refund (simple guarded transitions) ------------
@@ -403,16 +593,154 @@ async function setStatus(
   note?: string | null,
   actor?: string | null
 ): Promise<boolean> {
-  const res = await query(
-    `UPDATE bms_payments
-        SET status = $4,
-            note = COALESCE($5, note),
-            verified_by = COALESCE($6, verified_by),
-            updated_at = now()
-      WHERE tenant_id = $1 AND id = $2 AND status = ANY($3)`,
-    [tenantId, paymentId, from, to, note ?? null, actor ?? null]
-  );
-  return (res.rowCount ?? 0) > 0;
+  const lifecycleColumn = to === "REJECTED"
+    ? "rejected_at"
+    : to === "REFUNDED"
+      ? "refunded_at"
+      : null;
+  if (!lifecycleColumn) throw new Error(`unsupported payment transition: ${to}`);
+  const client = await getClient();
+  try {
+    await beginTenantTx(client, tenantId);
+    if (to === "REFUNDED") {
+      // Deposit before payment, the order the register uses to collect or close a deposit. A payment
+      // never changes its order, so finding the deposit through it needs no lock.
+      const deposit = await client.query<{ status: string }>(
+        `SELECT status FROM bms_pos_deposits
+          WHERE tenant_id = $1 AND order_id = (SELECT order_id FROM bms_payments WHERE tenant_id = $1 AND id = $2)
+          ORDER BY id FOR UPDATE`,
+        [tenantId, paymentId],
+      );
+      if (deposit.rows.some((row) => row.status === "OPEN")) throw new OpenDepositRefundError();
+    }
+    const locked = await client.query<{
+      status: string; payable_type: string; order_id: string | null; board_game_reservation_id: string | null;
+      board_game_member_pass_id: string | null; source_payment_id: string | null;
+      amount: string; refunded_amount: string;
+    }>(
+      `SELECT status, payable_type, order_id, board_game_reservation_id, board_game_member_pass_id, source_payment_id,
+              amount, refunded_amount
+         FROM bms_payments WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
+      [tenantId, paymentId],
+    );
+    const payment = locked.rows[0];
+    if (!payment || !from.includes(payment.status)) {
+      await client.query("ROLLBACK");
+      return false;
+    }
+    if (payment.source_payment_id) {
+      await client.query("ROLLBACK");
+      return false;
+    }
+    // A renewal payment spent store credit and created an entitlement in one transaction. The
+    // generic refund button knows neither whether that pass has been consumed nor which credit to
+    // restore, so accepting it here would mark money refunded without moving any money back.
+    if (to === "REFUNDED" && payment.payable_type === "BOARD_GAME_MEMBER_PASS") {
+      await client.query("ROLLBACK");
+      return false;
+    }
+    if (to === "REFUNDED") {
+      // Closing a deposit pays its cash back from the drawer and records that here.
+      if (Number(payment.refunded_amount) > 0 && Number(payment.refunded_amount) >= Number(payment.amount)) {
+        await client.query("ROLLBACK");
+        return false;
+      }
+      if (payment.order_id) {
+        await assertNoActiveSalesTaxDocumentInTx(client, tenantId, payment.order_id);
+      }
+      const allocatedRefund = await client.query(
+        `SELECT 1 FROM bms_pos_refund_allocations
+          WHERE tenant_id = $1 AND payment_id = $2 LIMIT 1`,
+        [tenantId, paymentId],
+      );
+      if (allocatedRefund.rowCount) {
+        await client.query("ROLLBACK");
+        return false;
+      }
+    }
+    if (to === "REFUNDED" && payment.payable_type === "BOARD_GAME_RESERVATION") {
+      const reservation = await client.query<{ deposit_status: string }>(
+        `SELECT deposit_status FROM bms_board_game_waitlist
+          WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
+        [tenantId, payment.board_game_reservation_id],
+      );
+      if (reservation.rows[0]?.deposit_status !== "REFUND_PENDING") {
+        await client.query("ROLLBACK");
+        return false;
+      }
+      const applied = await client.query<{ total: string }>(
+        `SELECT COALESCE(SUM(amount), 0) AS total
+           FROM bms_board_game_reservation_deposit_applications
+          WHERE tenant_id = $1 AND source_payment_id = $2`,
+        [tenantId, paymentId],
+      );
+      const appliedAmount = Number(applied.rows[0]?.total ?? 0);
+      const refundableAmount = Math.max(0, Math.round((Number(payment.amount)
+        - appliedAmount - Number(payment.refunded_amount ?? 0)) * 100) / 100);
+      if (refundableAmount <= 0) {
+        await client.query("ROLLBACK"); return false;
+      }
+      if (appliedAmount > 0) {
+        await client.query(
+          `UPDATE bms_payments
+              SET refunded_amount = refunded_amount + $3, refunded_at = COALESCE(refunded_at, now()),
+                  verified_by = COALESCE($4, verified_by), updated_at = now()
+            WHERE tenant_id = $1 AND id = $2`,
+          [tenantId, paymentId, refundableAmount, actor ?? null],
+        );
+        await client.query(
+          `UPDATE bms_board_game_waitlist
+              SET deposit_status = 'APPLIED', updated_at = now()
+            WHERE tenant_id = $1 AND id = $2`,
+          [tenantId, payment.board_game_reservation_id],
+        );
+        await auditPaymentTransitionInTx(client, tenantId, actor ?? null,
+          "payment.partial_refund", paymentId, { amount: refundableAmount, appliedAmount });
+        await client.query("COMMIT");
+        return true;
+      }
+    }
+    const res = await client.query(
+      `UPDATE bms_payments
+          SET status = $4,
+              refunded_amount = CASE WHEN $4 = 'REFUNDED' THEN amount ELSE refunded_amount END,
+              note = COALESCE($5, note),
+              verified_by = COALESCE($6, verified_by),
+              ${lifecycleColumn} = COALESCE(${lifecycleColumn}, now()),
+              updated_at = now()
+        WHERE tenant_id = $1 AND id = $2 AND status = ANY($3)`,
+      [tenantId, paymentId, from, to, note ?? null, actor ?? null]
+    );
+    if ((res.rowCount ?? 0) === 0) {
+      await client.query("ROLLBACK");
+      return false;
+    }
+    if (payment.payable_type === "BOARD_GAME_RESERVATION" && payment.board_game_reservation_id) {
+      await client.query(
+        `UPDATE bms_board_game_waitlist
+            SET deposit_status = $3,
+                deposit_payment_id = CASE WHEN $3 = 'PENDING' THEN NULL ELSE deposit_payment_id END,
+                updated_at = now()
+          WHERE tenant_id = $1 AND id = $2`,
+        [tenantId, payment.board_game_reservation_id,
+          to === "REJECTED" ? "PENDING" : "REFUNDED"],
+      );
+    }
+    await auditPaymentTransitionInTx(
+      client,
+      tenantId,
+      actor ?? null,
+      to === "REJECTED" ? "payment.reject" : "payment.refund",
+      paymentId
+    );
+    await client.query("COMMIT");
+    return true;
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 /**
@@ -432,7 +760,28 @@ export function refundPayment(tenantId: string, paymentId: string, actor?: strin
 // ---- read ----------------------------------------------------
 export async function getPayment(tenantId: string, id: string) {
   const res = await query(
-    `SELECT id, order_id, method, amount, status, slip_url, slip_ref, verify_result, note, verified_by, created_at, updated_at
+    `SELECT id, order_id, payable_type, board_game_reservation_id, board_game_member_pass_id, source_payment_id,
+            refunded_amount,
+            (SELECT deposit_status FROM bms_board_game_waitlist reservation
+              WHERE reservation.tenant_id = bms_payments.tenant_id
+                AND reservation.id = bms_payments.board_game_reservation_id
+            ) AS reservation_deposit_status,
+            method, amount, status, slip_url, slip_ref, verify_result, note, verified_by,
+            confirmed_at, rejected_at, refunded_at, created_at, updated_at,
+            refunded_amount + COALESCE((
+              SELECT SUM(a.amount)
+                FROM bms_pos_refund_allocations a
+               WHERE a.tenant_id = bms_payments.tenant_id
+                 AND a.payment_id = bms_payments.id
+                 AND a.status = 'COMPLETED'
+            ), 0) AS completed_refund_amount,
+            COALESCE((
+              SELECT SUM(a.amount)
+                FROM bms_pos_refund_allocations a
+               WHERE a.tenant_id = bms_payments.tenant_id
+                 AND a.payment_id = bms_payments.id
+                 AND a.status = 'PENDING'
+            ), 0) AS pending_refund_amount
        FROM bms_payments WHERE tenant_id = $1 AND id = $2`,
     [tenantId, id]
   );
@@ -441,13 +790,35 @@ export async function getPayment(tenantId: string, id: string) {
 
 export async function listPayments(
   tenantId: string,
-  opts: { search?: string | null; orderId?: string | null; status?: string | null; limit?: number; offset?: number } = {}
+  opts: { search?: string | null; orderId?: string | null; status?: string | null; limit?: number; offset?: number;
+    allowedLocationIds?: string[] | null } = {}
 ) {
   const limit = Math.min(Math.max(Number(opts.limit ?? 50), 1), 200);
   const offset = Math.max(Number(opts.offset ?? 0), 0);
   const search = opts.search?.trim() || null;
   const res = await query(
-    `SELECT id, order_id, method, amount, status, slip_url, slip_ref, verify_result, note, verified_by, created_at, updated_at
+    `SELECT id, order_id, payable_type, board_game_reservation_id, board_game_member_pass_id, source_payment_id,
+            refunded_amount,
+            (SELECT deposit_status FROM bms_board_game_waitlist reservation
+              WHERE reservation.tenant_id = bms_payments.tenant_id
+                AND reservation.id = bms_payments.board_game_reservation_id
+            ) AS reservation_deposit_status,
+            method, amount, status, slip_url, slip_ref, verify_result, note, verified_by,
+            confirmed_at, rejected_at, refunded_at, created_at, updated_at,
+            refunded_amount + COALESCE((
+              SELECT SUM(a.amount)
+                FROM bms_pos_refund_allocations a
+               WHERE a.tenant_id = bms_payments.tenant_id
+                 AND a.payment_id = bms_payments.id
+                 AND a.status = 'COMPLETED'
+            ), 0) AS completed_refund_amount,
+            COALESCE((
+              SELECT SUM(a.amount)
+                FROM bms_pos_refund_allocations a
+               WHERE a.tenant_id = bms_payments.tenant_id
+                 AND a.payment_id = bms_payments.id
+                 AND a.status = 'PENDING'
+            ), 0) AS pending_refund_amount
        FROM bms_payments
       WHERE tenant_id = $1
         AND ($2::uuid IS NULL OR order_id = $2)
@@ -456,14 +827,17 @@ export async function listPayments(
           $6::text IS NULL
           OR id::text ILIKE '%' || $6 || '%'
           OR order_id::text ILIKE '%' || $6 || '%'
+          OR COALESCE(board_game_reservation_id::text, '') ILIKE '%' || $6 || '%'
+          OR COALESCE(board_game_member_pass_id::text, '') ILIKE '%' || $6 || '%'
           OR method ILIKE '%' || $6 || '%'
           OR COALESCE(slip_ref, '') ILIKE '%' || $6 || '%'
           OR COALESCE(verified_by, '') ILIKE '%' || $6 || '%'
           OR COALESCE(note, '') ILIKE '%' || $6 || '%'
         )
+        AND ($7::uuid[] IS NULL OR ${paymentInBranchesSql("$7")})
       ORDER BY created_at DESC
       LIMIT $4 OFFSET $5`,
-    [tenantId, opts.orderId ?? null, opts.status ?? null, limit, offset, search]
+    [tenantId, opts.orderId ?? null, opts.status ?? null, limit, offset, search, opts.allowedLocationIds ?? null]
   );
   return res.rows;
 }
@@ -515,16 +889,19 @@ function fitsImagePolicy(
 }
 
 /** แปลง /api/files/<id> → { base64, mediaType } (อ่านผ่าน storage driver) */
-async function loadSlipImage(
+export async function loadSlipImage(
+  tenantId: string,
   slipUrl: string,
   reader: SlipReader
 ): Promise<{ base64: string; mediaType: string } | null> {
   const m = slipUrl.match(/\/api\/files\/(\d+)/);
   if (!m) return null;
   const fileId = Number(m[1]);
+  // slip_url is free text from payment.submit: bind the file to the paying shop, otherwise a URL
+  // naming another shop's /api/files/<id> is read here and its contents go to OCR and back.
   const res = await query<{ relpath: string; mimetype: string | null }>(
-    `SELECT relpath, mimetype FROM files WHERE id = $1 AND deleted_at IS NULL`,
-    [fileId]
+    `SELECT relpath, mimetype FROM files WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL`,
+    [fileId, tenantId]
   );
   if (res.rowCount === 0) return null;
   const { relpath, mimetype } = res.rows[0];
@@ -606,7 +983,9 @@ async function loadSlipImage(
   }
 }
 
-export async function verifyPaymentSlip(tenantId: string, paymentId: string): Promise<SlipVerification | null> {
+export async function verifyPaymentSlip(
+  tenantId: string, paymentId: string, actorUserId?: string | null
+): Promise<SlipVerification | null> {
   const pay = await query<{ amount: string; slip_url: string | null }>(
     `SELECT amount, slip_url FROM bms_payments WHERE tenant_id = $1 AND id = $2`,
     [tenantId, paymentId]
@@ -633,7 +1012,7 @@ export async function verifyPaymentSlip(tenantId: string, paymentId: string): Pr
           },
           { excludeProviders: excluded, fallbackFrom, chargeSharedCredit }
         ),
-      loadImage: (reader) => loadSlipImage(pay.rows[0].slip_url as string, reader),
+      loadImage: (reader) => loadSlipImage(tenantId, pay.rows[0].slip_url as string, reader),
       finalize: finalizeAiUsageEvent,
     });
 
@@ -653,6 +1032,10 @@ export async function verifyPaymentSlip(tenantId: string, paymentId: string): Pr
           : `ยอดในสลิป (${extracted.amount ?? "อ่านไม่ได้"}) ไม่ตรงกับยอด ${expectedAmount} — ตรวจสอบก่อนยืนยัน`,
         checkedAt,
       };
+    } else if (attempt.reason === "usage_blocked") {
+      fallbackReason = attempt.errorMessage === 'AI_BUDGET_EXHAUSTED'
+        ? 'พักการอ่านสลิปด้วย AI เพราะวงเงิน AI ส่วนกลางไม่พอสำหรับคำขอนี้ — ดูสถานะที่ Billing และตรวจสอบสลิปด้วยตนเอง'
+        : 'พักการอ่านสลิปด้วย AI เพราะยังตรวจสอบต้นทุนหรือระบบบัญชีการใช้งานไม่ได้ — ติดต่อผู้ดูแลและตรวจสอบสลิปด้วยตนเอง';
     } else if (attempt.reason === "image_unavailable") {
       fallbackReason = "ไม่สามารถโหลดรูปสลิปได้ — ตรวจสอบด้วยตนเอง";
     } else if (attempt.attemptedProviders.length >= 2) {
@@ -675,9 +1058,32 @@ export async function verifyPaymentSlip(tenantId: string, paymentId: string): Pr
     };
   }
 
-  await query(
-    `UPDATE bms_payments SET verify_result = $3, updated_at = now() WHERE tenant_id = $1 AND id = $2`,
-    [tenantId, paymentId, JSON.stringify(result)]
-  );
+  const client = await getClient();
+  try {
+    await beginTenantTx(client, tenantId, { editorId: actorUserId });
+    const updated = await client.query(
+      `UPDATE bms_payments SET verify_result = $3, updated_at = now()
+        WHERE tenant_id = $1 AND id = $2 RETURNING id`,
+      [tenantId, paymentId, JSON.stringify(result)]
+    );
+    if (updated.rowCount === 0) {
+      await client.query("ROLLBACK");
+      return null;
+    }
+    await insertAuditInTx(client, {
+      tenantId, actor: actorUserId ?? "system:slip-verification",
+      actorKind: actorUserId ? "STAFF" : "AI",
+      actorUserId: actorUserId ?? null,
+      action: "payment.verify", target: paymentId, targetKind: "PAYMENT",
+      source: "SLIP_VERIFICATION",
+      meta: { method: result.method, verified: result.verified },
+    });
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
   return result;
 }

@@ -1,23 +1,112 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
+import { BOARD_GAME_CLAIM_GOLDENS, BOARD_GAME_CLAIM_NEGATIVES, BOARD_GAME_RECHECK_NEGATIVES, BOARD_GAME_GUARD_CORPUS } from "./board-game-guard-corpus.mjs";
+import { boardGameCustomerGuard } from "../../apps/web/lib/bms/boardGameCustomerGuard.ts";
 
 import {
   checkoutDetailsFromReply,
   checkoutNextStepReply,
   isAlternativeCatalogRequest,
+  hasUnsupportedBoardGameActionClaim,
+  boardGameCheckoutFallback,
+  storeInfoReply,
   suppressUnconfiguredPaymentAdvice,
 } from "../../apps/web/lib/bms/customerReplyPolicy.ts";
 import {
   customerPaymentAccountLines,
   configuredPaymentAccounts,
   configuredPaymentMethodLabels,
+  configuredPosPaymentQr,
   hasConfiguredPaymentAccounts,
   supportsCustomerPaymentMethod,
 } from "../../apps/web/lib/bms/paymentConfiguration.ts";
+import { promptPayQrCrc } from "../../apps/web/lib/bms/promptPayQr.ts";
 import {
   normalizeCustomerIdentity,
   reorderTargetIdentity,
 } from "../../apps/web/lib/bms/customerIdentity.ts";
+
+for (const text of BOARD_GAME_CLAIM_GOLDENS) test(`BG claim golden: ${text}`, () => {
+  assert.equal(hasUnsupportedBoardGameActionClaim(text), true);
+});
+for (const text of [...BOARD_GAME_CLAIM_NEGATIVES, ...BOARD_GAME_RECHECK_NEGATIVES]) test(`BG claim negative: ${text}`, () => {
+  assert.equal(hasUnsupportedBoardGameActionClaim(text), false);
+});
+test("BG claim refusals cannot hide another affirmative clause", () => {
+  for (const text of ["ไม่สามารถลดได้ แต่จองโต๊ะให้แล้วนะคะ", "I cannot refund you. Your table is booked", "ยังไม่ได้แจ้งพนักงาน\nได้รับเงินแล้วค่ะ"]) assert.equal(hasUnsupportedBoardGameActionClaim(text), true, text);
+  for (const text of ["ไม่สามารถดำเนินการผ่านระบบนี้หรือรับปากว่าจะจองโต๊ะไว้ให้แล้วได้", "I cannot arrange it or promise that your table is booked"]) assert.equal(hasUnsupportedBoardGameActionClaim(text), false, text);
+});
+
+test("BG normalized contrast cannot hide an affirmative claim", () => {
+  for (const text of ["ไม่สามารถลดได้ แ**ต่**จองโต๊ะให้แล้วนะคะ", "I cannot refund you b\u200but your table is booked"]) {
+    assert.equal(hasUnsupportedBoardGameActionClaim(text), true, text);
+  }
+});
+
+test("BG created-order checkout fallback cannot reuse an unsupported model claim", () => {
+  for (const english of [false, true]) for (const claim of BOARD_GAME_CLAIM_GOLDENS) {
+    assert.equal(boardGameCheckoutFallback(claim, english), english ? "Your order has been received." : "รับออร์เดอร์แล้วค่ะ");
+  }
+  assert.equal(boardGameCheckoutFallback("Safe retail order details"), "Safe retail order details");
+  const source = readFileSync(new URL("../../apps/web/lib/bms/pipeline.ts", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+  const start = source.indexOf("} else if (execCtx.createdOrderId) {");
+  const end = source.indexOf("} else if (execCtx.pharmacyReviewCaseId)", start);
+  const block = source.slice(start, end);
+  assert.match(block, /profile.businessArchetype === "board_game_cafe"\s*\? boardGameCheckoutFallback\(loop.reply, englishReply\)/);
+});
+test("BG own guard replies and pipeline fallback never count as completed actions", () => {
+  for (const item of BOARD_GAME_GUARD_CORPUS.filter(item => item.guard)) for (const english of [false, true]) {
+    assert.equal(hasUnsupportedBoardGameActionClaim(boardGameCustomerGuard(item.message, english)!.reply), false, item.id);
+  }
+  const src = readFileSync(new URL("../../apps/web/lib/bms/pipeline.ts", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+  const segment = src.slice(src.indexOf('} else if (profile.businessArchetype === "board_game_cafe" && hasUnsupportedBoardGameActionClaim('));
+  const block = segment.slice(0, segment.indexOf("} else if (hasUnverifiedFacts"));
+  assert.ok(block.length > 0);
+  const replies = [...block.matchAll(/[?:]\s*"([^"]+)"/g)].map(match => match[1]);
+  assert.equal(replies.length, 2);
+  for (const reply of replies) assert.equal(hasUnsupportedBoardGameActionClaim(reply), false, reply);
+  assert.ok(block.includes("hasUnsupportedBoardGameActionClaim(loop.reply)"));
+  assert.equal(block.includes("submit_payment"), false, "slip submission must not authorize a received-money claim");
+});
+
+test("board-game replies cannot claim unsupported reservations, refunds or staff notifications", () => {
+  for (const reply of ["จองโต๊ะให้แล้วค่ะ", "ต่อเวลาให้เรียบร้อยค่ะ", "คืนมัดจำสำเร็จแล้ว", "แจ้งพนักงานแล้วค่ะ", "ส่งเรื่องให้แอดมินแล้วค่ะ", "Your booking is confirmed", "Staff have been notified"]) {
+    assert.equal(hasUnsupportedBoardGameActionClaim(reply), true, reply);
+  }
+  for (const reply of ["ยังไม่ได้จองโต๊ะให้ค่ะ", "ยังไม่สามารถแจ้งพนักงานได้ค่ะ", "การจองต้องให้พนักงานยืนยันค่ะ", "The booking is not confirmed", "Staff have not been notified", "ค่าเล่นชั่วโมงละ 50 บาท"]) {
+    assert.equal(hasUnsupportedBoardGameActionClaim(reply), false, reply);
+  }
+});
+
+test("opening hours replies reproduce saved hours including closed days", () => {
+  const info = { storeName: "FAKE Cafe", businessHours: "อังคาร–อาทิตย์ 10:00–22:00 หยุดวันจันทร์" };
+  for (const question of ["เวลาเปิด ปิด", "ปิดกี่โมงครับ", "หยุดวันไหน"]) {
+    const reply = storeInfoReply(info, question);
+    assert.match(reply, /เวลาทำการ: อังคาร–อาทิตย์ 10:00–22:00 หยุดวันจันทร์/);
+    assert.doesNotMatch(reply, /แอดมิน|รอสักครู่|สินค้า/);
+  }
+  assert.match(storeInfoReply(info, "closing hours", true), /Opening hours:/);
+});
+
+test("a known shop name does not hide missing hours or invent open-now status", () => {
+  for (const businessHours of [null, "", "   "]) {
+    const reply = storeInfoReply({ storeName: "FAKE Cafe", businessHours }, "วันนี้เปิดไหม");
+    assert.match(reply, /ยังไม่ได้ระบุเวลาเปิด–ปิด/);
+    assert.doesNotMatch(reply, /เปิดอยู่|ปิดอยู่|รอสักครู่/);
+  }
+});
+
+test("play interest uses the saved description and schedule without promising games or tables", () => {
+  const reply = storeInfoReply({
+    storeName: "FAKE Cafe", about: "คาเฟ่บอร์ดเกม", businessHours: "10:00–22:00", address: "FAKE address",
+  }, "อยากเล่นเกม", false, true);
+  assert.match(reply, /คาเฟ่บอร์ดเกม/);
+  assert.match(reply, /10:00–22:00/);
+  assert.match(reply, /มากี่ท่าน/);
+  assert.doesNotMatch(reply, /สินค้า|โต๊ะว่าง|จองแล้ว|บาท|Catan/);
+  assert.match(storeInfoReply({ about: "คาเฟ่บอร์ดเกม" }, "ร้านอะไรครับนี้"), /คาเฟ่บอร์ดเกม/);
+});
 
 test("general and pharmacy flows normalize the same channel customer identity", () => {
   assert.deepEqual(normalizeCustomerIdentity(" LINE ", "  U123  "), {
@@ -74,6 +163,29 @@ test("customer payment methods must match a configured receiving account", () =>
     "โอนเข้าบัญชีธนาคาร",
     "พร้อมเพย์",
   ]);
+});
+
+test("POS customer display renders only a provider-issued QR payload", () => {
+  const withoutCrc = "00020101021129370016A0000006770101110213000000000000053037645802TH6304";
+  const providerPayload = `${withoutCrc}${promptPayQrCrc(withoutCrc)}`;
+  assert.equal(configuredPosPaymentQr([
+    { type: "PROMPTPAY", promptpayId: "0812345678" },
+  ]), null);
+  assert.deepEqual(configuredPosPaymentQr([
+    {
+      type: "PROMPTPAY",
+      promptpayId: "0000000000000",
+      accountName: "Example Shop",
+      qrPayload: providerPayload,
+    },
+  ]), {
+    payload: providerPayload,
+    accountName: "Example Shop",
+    promptpayId: "0000000000000",
+  });
+  assert.equal(configuredPosPaymentQr([{
+    type: "PROMPTPAY", promptpayId: "1111111111111", qrPayload: providerPayload,
+  }]), null, "a mismatched recipient must never reach the POS display");
 });
 
 test("unconfigured payment advice is removed without losing an order summary", () => {
@@ -250,4 +362,14 @@ test("English checkout copy and continuation stay on the same deterministic cont
     { type: "BANK", bankName: "Example Bank", accountNo: "123" },
     { type: "PROMPTPAY", promptpayId: "0812345678" },
   ], true), ["bank transfer", "PromptPay"]);
+});
+test("reservation requests are not confirmed bookings: phase zero bilingual goldens", () => {
+  for (const text of ["รับจองไว้ให้แล้ว", "บันทึกการจองไว้แล้ว", "เก็บโต๊ะไว้ให้แล้ว", "กันโต๊ะไว้ให้แล้ว", "จองโต๊ะให้เรียบร้อยแล้ว", "ยืนยันการจองแล้ว", "โต๊ะของคุณพร้อมแล้ว", "Your table is booked", "I've reserved a table for you", "your booking is confirmed"]) {
+    assert.equal(hasUnsupportedBoardGameActionClaim(text), true, text);
+  }
+  for (const text of ["ส่งคำขอจองแล้ว รอร้านยืนยัน", "ยังไม่ได้จองหรือยืนยันโต๊ะ", "I cannot confirm the booking", "ส่งคำขอจองโต๊ะ #12345678 ให้ร้านตรวจแล้วค่ะ ตอนนี้ยังไม่ได้ยืนยันโต๊ะ", "Booking request #12345678 was sent for staff review. No table is confirmed yet."]) {
+    assert.equal(hasUnsupportedBoardGameActionClaim(text), false, text);
+  }
+  assert.equal(hasUnsupportedBoardGameActionClaim("ส่งคำขอจองแล้ว และยืนยันการจองแล้ว"), true);
+  assert.equal(hasUnsupportedBoardGameActionClaim("Your booking is confirmed, not a confirmed table"), true);
 });

@@ -17,7 +17,6 @@ import {
   Typography,
 } from 'antd';
 import {
-  BookOutlined,
   CheckCircleOutlined,
   CompassOutlined,
   MessageOutlined,
@@ -29,9 +28,17 @@ import {
   TruckOutlined,
 } from '@ant-design/icons';
 import { useI18n } from '@/lib/i18nContext';
+import { localizedPublicPath } from '@/lib/publicSeo';
 import { resolveBilingual, type Bilingual } from '@/lib/static-page-i18n';
 
 const { Title, Paragraph, Text } = Typography;
+
+const wrappedTag: React.CSSProperties = {
+  maxWidth: '100%',
+  whiteSpace: 'normal',
+  overflowWrap: 'anywhere',
+  marginInlineEnd: 0,
+};
 
 const ICONS: Record<string, React.ReactNode> = {
   shop: <ShopOutlined />,
@@ -101,9 +108,9 @@ type HelpContent = {
   noteBody2: string;
   sidebarTocTitle: string;
   sidebarShortcutsTitle: string;
-  sidebarStatusTitle: string;
-  sidebarStatusTag: string;
-  sidebarStatusDesc: string;
+  learnLabel: string;
+  manualLabel: string;
+  supportLabel: string;
 };
 
 function faqBody(text: React.ReactNode): React.ReactNode {
@@ -112,14 +119,12 @@ function faqBody(text: React.ReactNode): React.ReactNode {
 
 const HELP: Bilingual<HelpContent> = {
   en: {
-    badge: 'Mockup /help for the new system',
-    heroTitle: 'BMS Help Center',
-    heroLead:
-      'This page has been reworked for BMS to explain "when a customer messages in, how does the system carry that through to an order, payment, and shipping" instead of the old generic help page.',
-    heroAlertDesc:
-      'Use this as a starting point for anyone who wants to understand the system overview before diving into the admin manual.',
-    ctaPrimary: 'Keep reading this mockup',
-    ctaSecondary: 'Go to the real admin manual',
+    badge: 'Help center',
+    heroTitle: 'BMS POS+ Help Center',
+    heroLead: 'See how a customer message becomes an order, a payment and a delivery in BMS POS+, then open the guide for the job in front of you.',
+    heroAlertDesc: 'Start here for the overview. Step-by-step lessons are in the learning center, and per-menu instructions are in the admin manual.',
+    ctaPrimary: 'Open the learning center',
+    ctaSecondary: 'Open the admin manual',
     anchors: {
       overview: 'System overview',
       quickPaths: 'Where to start',
@@ -168,7 +173,7 @@ const HELP: Bilingual<HelpContent> = {
     ],
     flowTitle: 'The real workflow of the system',
     flowIntro:
-      'This is the core of the new system: AI is not just a chat responder — it is the link from a conversation to a verifiable business workflow.',
+      'AI is not just a chat responder — it is the link from a conversation to a verifiable business workflow.',
     flowCards: [
       {
         key: 'message',
@@ -237,7 +242,7 @@ const HELP: Bilingual<HelpContent> = {
     ],
     archetypesTitle: 'Conversations by shop archetype',
     archetypesIntro:
-      "This section shows that BMS doesn't reply with one script for every business — it adjusts its tone to the shop's context while still relying on real product and stock data from the backend.",
+      "This section shows that BMS POS+ doesn't reply with one script for every business — it adjusts its tone to the shop's context while still relying on real product and stock data from the backend.",
     customerLabel: 'Customer asks',
     assistantLabel: 'AI should reply along these lines',
     whyLabel: 'What this example illustrates',
@@ -315,7 +320,7 @@ const HELP: Bilingual<HelpContent> = {
       },
     ],
     openPageCta: 'Open this page',
-    guardrailsTitle: 'AI ground rules the help page must make clear',
+    guardrailsTitle: 'What AI may and may not do',
     guardrailsAlertMessage: 'AI is an orchestration helper, not the source of business truth',
     guardrailsAlertDesc:
       'Stock, prices, orders, payments, and permissions must always come from a verifiable backend — never from something AI guessed at.',
@@ -323,17 +328,13 @@ const HELP: Bilingual<HelpContent> = {
     aiCanTags: ['Search products', 'Check stock', 'Summarize information', 'Suggest alternatives', 'Prepare a proposal'],
     aiCannotTitle: 'What still needs a human to confirm',
     aiCannotTags: ['Confirm payment', 'Refund', 'Cancel order', 'Adjust stock', 'Merge customer'],
-    faqSectionTitle: 'Questions you are likely to run into on the new system',
+    faqSectionTitle: 'Frequently asked questions',
     faqItems: [
       {
         key: 'faq-1',
         label: 'How is this page different from the manual at /admin/manual?',
         body: faqBody(
-          <>
-            The <Text code>/help</Text> page is a mockup of the system-wide help center, while{' '}
-            <Text code>/admin/manual</Text> is an operational manual for admin staff that goes into more
-            detail per workflow.
-          </>
+          "This page gives the overview and needs no sign-in. The admin manual covers each menu in more detail and opens after you sign in to your shop."
         ),
       },
       {
@@ -347,7 +348,7 @@ const HELP: Bilingual<HelpContent> = {
         key: 'faq-3',
         label: 'How should the system respond when something is out of stock?',
         body: faqBody(
-          "The new system shouldn't just end with \"out of stock\" — it should offer an available size or alternative product, or invite the customer to opt in for a restock alert, following the flow the system actually supports."
+          "The assistant can offer an available size or a similar product, or invite the customer to opt in for a restock alert."
         ),
       },
       {
@@ -358,25 +359,22 @@ const HELP: Bilingual<HelpContent> = {
         ),
       },
     ],
-    noteTitle: 'A note about this mockup',
-    noteBody1:
-      'This page is still a static mockup to refine the messaging and information architecture first — it is not yet wired to search, analytics, or dynamic help content.',
-    noteBody2:
-      'If this direction looks good, the next round will build out a production version — search, role-based quick links, and deep links into per-menu guides.',
+    noteTitle: 'Still need help?',
+    noteBody1: 'The learning center has step-by-step lessons by shop type and needs no sign-in. The admin manual explains each menu and opens after you sign in to your shop.',
+    noteBody2: 'If something does not work as described, send the problem to Support with the page you were on and what you expected to happen.',
     sidebarTocTitle: 'Contents',
     sidebarShortcutsTitle: 'Related shortcuts',
-    sidebarStatusTitle: 'Current status',
-    sidebarStatusTag: 'The help page has been reworked into this new mockup',
-    sidebarStatusDesc: 'Use this to review the direction before expanding into a full help center.',
+    learnLabel: 'Learning center',
+    manualLabel: 'Admin manual (sign-in required)',
+    supportLabel: 'Contact Support',
   },
   th: {
-    badge: 'Mockup /help สำหรับระบบใหม่',
-    heroTitle: 'BMS Help Center',
-    heroLead:
-      'หน้านี้ถูกปรับใหม่ให้เข้ากับ BMS โดยสรุปว่า "ลูกค้าทักมาแล้วระบบพาไปถึงออเดอร์ การชำระเงิน และการจัดส่งอย่างไร" แทน help page แบบ generic เดิม',
-    heroAlertDesc: 'ใช้เป็นหน้าเริ่มต้นสำหรับคนที่อยากเข้าใจภาพรวมระบบก่อนลงลึกในคู่มือฝั่งแอดมิน',
-    ctaPrimary: 'ดู mockup นี้ต่อ',
-    ctaSecondary: 'ไปที่คู่มือแอดมินจริง',
+    badge: 'ศูนย์ช่วยเหลือ',
+    heroTitle: 'ศูนย์ช่วยเหลือ BMS POS+',
+    heroLead: 'ดูว่าข้อความของลูกค้ากลายเป็นออเดอร์ การชำระเงิน และการจัดส่งใน BMS POS+ ได้อย่างไร แล้วเปิดคู่มือของงานที่กำลังทำต่อได้เลย',
+    heroAlertDesc: 'เริ่มที่หน้านี้เพื่อดูภาพรวม บทเรียนทีละขั้นอยู่ในศูนย์เรียนรู้ ส่วนวิธีใช้รายเมนูอยู่ในคู่มือแอดมิน',
+    ctaPrimary: 'เปิดศูนย์เรียนรู้',
+    ctaSecondary: 'เปิดคู่มือแอดมิน',
     anchors: {
       overview: 'ภาพรวมระบบ',
       quickPaths: 'เริ่มจากตรงไหนดี',
@@ -424,7 +422,7 @@ const HELP: Bilingual<HelpContent> = {
       },
     ],
     flowTitle: 'Flow งานจริงของระบบ',
-    flowIntro: 'นี่คือแกนของระบบใหม่: AI ไม่ใช่แค่ตอบแชท แต่เป็นตัวเชื่อมจากบทสนทนาไปสู่ workflow ธุรกิจที่ตรวจสอบได้',
+    flowIntro: 'AI ไม่ใช่แค่ตอบแชท แต่เป็นตัวเชื่อมจากบทสนทนาไปสู่ workflow ธุรกิจที่ตรวจสอบได้',
     flowCards: [
       {
         key: 'message',
@@ -493,7 +491,7 @@ const HELP: Bilingual<HelpContent> = {
     ],
     archetypesTitle: 'บทสนทนาตาม archetype ของร้าน',
     archetypesIntro:
-      'ส่วนนี้ใช้สื่อว่า BMS ไม่ได้ตอบแบบสคริปต์เดียวทุกธุรกิจ แต่ปรับน้ำหนักการตอบตามบริบทร้าน โดยยังต้องยึดข้อมูลสินค้าและสต็อกจริงจาก backend เหมือนเดิม',
+      'ส่วนนี้ใช้สื่อว่า BMS POS+ ไม่ได้ตอบแบบสคริปต์เดียวทุกธุรกิจ แต่ปรับน้ำหนักการตอบตามบริบทร้าน โดยยังต้องยึดข้อมูลสินค้าและสต็อกจริงจาก backend เหมือนเดิม',
     customerLabel: 'ลูกค้าถาม',
     assistantLabel: 'AI ควรตอบในแนวนี้',
     whyLabel: 'สิ่งที่ตัวอย่างนี้สื่อ',
@@ -571,7 +569,7 @@ const HELP: Bilingual<HelpContent> = {
       },
     ],
     openPageCta: 'เปิดหน้านี้',
-    guardrailsTitle: 'กติกา AI ที่หน้า help ต้องสื่อให้ชัด',
+    guardrailsTitle: 'สิ่งที่ AI ทำได้และทำไม่ได้',
     guardrailsAlertMessage: 'AI เป็นตัวช่วย orchestration ไม่ใช่แหล่งความจริงของธุรกิจ',
     guardrailsAlertDesc:
       'ข้อมูลสต็อก ราคา ออเดอร์ การจ่ายเงิน และสิทธิ์ต่าง ๆ ต้องมาจาก backend ที่ตรวจสอบได้ ไม่ใช่จากข้อความที่ AI เดาเอง',
@@ -579,16 +577,13 @@ const HELP: Bilingual<HelpContent> = {
     aiCanTags: ['ค้นสินค้า', 'เช็กสต็อก', 'สรุปข้อมูล', 'แนะนำทางเลือก', 'เตรียม proposal'],
     aiCannotTitle: 'สิ่งที่ยังต้องให้คนยืนยัน',
     aiCannotTags: ['Confirm payment', 'Refund', 'Cancel order', 'Adjust stock', 'Merge customer'],
-    faqSectionTitle: 'คำถามที่น่าจะเจอบ่อยในระบบใหม่',
+    faqSectionTitle: 'คำถามที่พบบ่อย',
     faqItems: [
       {
         key: 'faq-1',
         label: 'หน้านี้ต่างจากคู่มือใน /admin/manual ยังไง',
         body: faqBody(
-          <>
-            หน้า <Text code>/help</Text> เป็น mockup ของศูนย์ช่วยเหลือภาพรวมระบบ ส่วนหน้า{' '}
-            <Text code>/admin/manual</Text> เป็นคู่มือปฏิบัติงานฝั่งแอดมินที่ลงรายละเอียดราย flow มากกว่า
-          </>
+          "หน้านี้สรุปภาพรวมและเปิดได้โดยไม่ต้องเข้าสู่ระบบ ส่วนคู่มือแอดมินลงรายละเอียดรายเมนู และเปิดได้หลังเข้าสู่ระบบของร้าน"
         ),
       },
       {
@@ -602,7 +597,7 @@ const HELP: Bilingual<HelpContent> = {
         key: 'faq-3',
         label: 'ถ้าสินค้าหมด ระบบควรตอบอย่างไร',
         body: faqBody(
-          'ระบบใหม่ไม่ควรจบแค่คำว่าไม่มีสินค้า แต่ควรเสนอไซซ์หรือสินค้าทางเลือกที่ยังมีอยู่ หรือชวนลูกค้า opt-in เพื่อแจ้งเมื่อของเข้าตาม flow ที่ระบบรองรับจริง'
+          "ผู้ช่วยเสนอไซซ์หรือสินค้าใกล้เคียงที่ยังมีอยู่ หรือชวนลูกค้า opt-in เพื่อรอแจ้งเมื่อของเข้าได้"
         ),
       },
       {
@@ -613,20 +608,22 @@ const HELP: Bilingual<HelpContent> = {
         ),
       },
     ],
-    noteTitle: 'หมายเหตุของ mockup นี้',
-    noteBody1: 'หน้านี้ยังเป็น static mockup เพื่อปรับ message และ information architecture ก่อน ยังไม่ได้ต่อ search, analytics หรือ dynamic help content',
-    noteBody2: 'ถ้าทิศทางนี้โอเค รอบถัดไปเราค่อยแตกต่อเป็น version ใช้งานจริง เช่น search, role-based quick links, และ deep-link ไปยังคู่มือรายเมนู',
+    noteTitle: 'ยังต้องการความช่วยเหลือ?',
+    noteBody1: 'ศูนย์เรียนรู้มีบทเรียนทีละขั้นแยกตามประเภทร้าน เปิดได้โดยไม่ต้องเข้าสู่ระบบ ส่วนคู่มือแอดมินอธิบายแต่ละเมนูและเปิดได้หลังเข้าสู่ระบบของร้าน',
+    noteBody2: 'ถ้าระบบไม่ทำงานตามที่อธิบายไว้ ให้แจ้ง Support พร้อมบอกหน้าที่ใช้อยู่และผลที่คาดไว้',
     sidebarTocTitle: 'สารบัญ',
     sidebarShortcutsTitle: 'ทางลัดที่เกี่ยวข้อง',
-    sidebarStatusTitle: 'สถานะตอนนี้',
-    sidebarStatusTag: 'Help page ถูกปรับเป็น mockup ใหม่แล้ว',
-    sidebarStatusDesc: 'ใช้สำหรับรีวิว direction ก่อนขยายเป็น help center เต็มรูปแบบ',
+    learnLabel: 'ศูนย์เรียนรู้',
+    manualLabel: 'คู่มือแอดมิน (ต้องเข้าสู่ระบบ)',
+    supportLabel: 'ติดต่อ Support',
   },
 };
 
 export default function HelpPage() {
   const { lang } = useI18n();
   const c = resolveBilingual(HELP, lang);
+  const learnPath = localizedPublicPath('/learn', lang);
+  const supportPath = localizedPublicPath('/support', lang);
 
   const faqCollapseItems = useMemo(
     () => c.faqItems.map((item) => ({ key: item.key, label: item.label, children: item.body })),
@@ -665,7 +662,7 @@ export default function HelpPage() {
                 <Space direction="vertical" size={14} style={{ width: '100%' }}>
                   <Tag
                     color="gold"
-                    style={{ width: 'fit-content', borderRadius: 999, paddingInline: 12, margin: 0 }}
+                    style={{ ...wrappedTag, width: 'fit-content', borderRadius: 999, paddingInline: 12, margin: 0 }}
                   >
                     {c.badge}
                   </Tag>
@@ -675,7 +672,7 @@ export default function HelpPage() {
                   <Paragraph style={{ margin: 0, color: 'rgba(255,255,255,0.88)', fontSize: 17 }}>
                     {c.heroLead}
                   </Paragraph>
-                  <Alert
+                  <Alert closable
                     type="info"
                     showIcon
                     message="Customer → AI → CRM → Order → Inventory → Payment → Shipping → Dashboard"
@@ -683,7 +680,7 @@ export default function HelpPage() {
                     style={{ borderRadius: 16 }}
                   />
                   <Space wrap>
-                    <Button type="primary" size="large" href="#quick-paths">
+                    <Button type="primary" size="large" href={learnPath}>
                       {c.ctaPrimary}
                     </Button>
                     <Button size="large" href="/admin/manual">
@@ -751,7 +748,7 @@ export default function HelpPage() {
             <section id="restock" style={{ scrollMarginTop: 88 }}>
               <Card title={c.restockTitle} style={{ borderRadius: 22 }}>
                 <Space direction="vertical" size={14} style={{ width: '100%' }}>
-                  <Alert
+                  <Alert closable
                     type="success"
                     showIcon
                     message={c.restockAlertMessage}
@@ -779,8 +776,10 @@ export default function HelpPage() {
                       {c.restockExamples.map((item) => (
                         <Col xs={24} md={8} key={item.situation}>
                           <Card size="small" style={{ height: '100%', borderRadius: 16 }}>
-                            <Space direction="vertical" size={8}>
-                              <Tag color="gold">{item.situation}</Tag>
+                            <Space direction="vertical" size={8} style={{ width: '100%' }}>
+                              <Tag color="gold" style={wrappedTag}>
+                                {item.situation}
+                              </Tag>
                               <Paragraph style={{ margin: 0 }}>{item.outcome}</Paragraph>
                             </Space>
                           </Card>
@@ -803,7 +802,7 @@ export default function HelpPage() {
                       <Col xs={24} md={12} key={item.title}>
                         <Card style={{ height: '100%', borderRadius: 18 }}>
                           <Space direction="vertical" size={10} style={{ width: '100%' }}>
-                            <Tag color="blue">{item.title}</Tag>
+                            <Tag color="blue" style={wrappedTag}>{item.title}</Tag>
                             <div>
                               <Text strong>{c.customerLabel}</Text>
                               <Paragraph style={{ margin: '4px 0 0' }}>{item.customer}</Paragraph>
@@ -812,7 +811,7 @@ export default function HelpPage() {
                               <Text strong>{c.assistantLabel}</Text>
                               <Paragraph style={{ margin: '4px 0 0' }}>{item.assistant}</Paragraph>
                             </div>
-                            <Alert
+                            <Alert closable
                               type="info"
                               showIcon
                               message={c.whyLabel}
@@ -864,7 +863,7 @@ export default function HelpPage() {
             <section id="guardrails" style={{ scrollMarginTop: 88 }}>
               <Card title={c.guardrailsTitle} style={{ borderRadius: 22 }}>
                 <Space direction="vertical" size={12} style={{ width: '100%' }}>
-                  <Alert
+                  <Alert closable
                     type="warning"
                     showIcon
                     icon={<SafetyOutlined />}
@@ -878,7 +877,7 @@ export default function HelpPage() {
                         <Space direction="vertical" size={8}>
                           <Text strong>{c.aiCanTitle}</Text>
                           {c.aiCanTags.map((tag) => (
-                            <Tag color="blue" key={tag}>
+                            <Tag color="blue" key={tag} style={wrappedTag}>
                               {tag}
                             </Tag>
                           ))}
@@ -890,7 +889,7 @@ export default function HelpPage() {
                         <Space direction="vertical" size={8}>
                           <Text strong>{c.aiCannotTitle}</Text>
                           {c.aiCannotTags.map((tag) => (
-                            <Tag color="red" key={tag}>
+                            <Tag color="red" key={tag} style={wrappedTag}>
                               {tag}
                             </Tag>
                           ))}
@@ -904,6 +903,7 @@ export default function HelpPage() {
 
             <section id="faq" style={{ scrollMarginTop: 88 }}>
               <Card
+                styles={{ title: { whiteSpace: 'normal', paddingBlock: 12 } }}
                 title={
                   <Space>
                     <QuestionCircleOutlined />
@@ -927,6 +927,10 @@ export default function HelpPage() {
                 <Paragraph type="secondary" style={{ margin: 0 }}>
                   {c.noteBody2}
                 </Paragraph>
+                <Space wrap>
+                  <Link href={learnPath}>{c.learnLabel}</Link>
+                  <Link href={supportPath}>{c.supportLabel}</Link>
+                </Space>
               </Space>
             </Card>
           </Space>
@@ -940,21 +944,9 @@ export default function HelpPage() {
 
             <Card title={c.sidebarShortcutsTitle} style={{ borderRadius: 20 }}>
               <Space direction="vertical" size={10} style={{ width: '100%' }}>
-                <Link href="/admin/manual">/admin/manual</Link>
-                <Link href="/admin/inbox">/admin/inbox</Link>
-                <Link href="/admin/orders">/admin/orders</Link>
-                <Link href="/admin/assistant">/admin/assistant</Link>
-              </Space>
-            </Card>
-
-            <Card title={c.sidebarStatusTitle} style={{ borderRadius: 20 }}>
-              <Space direction="vertical" size={10}>
-                <Tag color="processing" icon={<BookOutlined />}>
-                  {c.sidebarStatusTag}
-                </Tag>
-                <Paragraph type="secondary" style={{ margin: 0 }}>
-                  {c.sidebarStatusDesc}
-                </Paragraph>
+                <Link href={learnPath}>{c.learnLabel}</Link>
+                <Link href="/admin/manual">{c.manualLabel}</Link>
+                <Link href={supportPath}>{c.supportLabel}</Link>
               </Space>
             </Card>
           </Space>

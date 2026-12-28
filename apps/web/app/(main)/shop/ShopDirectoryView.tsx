@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useBreadcrumbsOverride } from "@/components/breadcrumbs-context";
 import type { PublicShopCard } from "@/lib/bms/products";
 import styles from "./public-shop.module.css";
+import { localizedPublicPath } from "@/lib/publicSeo";
 
 function formatUpdatedAt(value: string | null, lang: "th" | "en") {
   if (!value) return null;
@@ -45,6 +46,7 @@ export default function ShopDirectoryView({
         results: "results",
         shopsLabel: "public shops",
         productsLabel: "active products",
+        boardGameCafes: "Board game cafes near me",
         allShops: "Recommended",
         largest: "Most products",
         recent: "Latest",
@@ -67,6 +69,7 @@ export default function ShopDirectoryView({
         results: "ผลลัพธ์",
         shopsLabel: "ร้าน public",
         productsLabel: "สินค้าที่เปิดขาย",
+        boardGameCafes: "ร้านบอร์ดเกมใกล้ฉัน",
         allShops: "แนะนำ",
         largest: "สินค้าเยอะ",
         recent: "ล่าสุด",
@@ -127,6 +130,7 @@ export default function ShopDirectoryView({
         <div className={styles.stats}>
           <span className={styles.statPill}>{shops.length} {copy.shopsLabel}</span>
           <span className={styles.statPill}>{totalProducts} {copy.productsLabel}</span>
+          <Link href={localizedPublicPath("/board-game", lang)} className={styles.discoveryLink}>{copy.boardGameCafes}</Link>
         </div>
       </header>
 

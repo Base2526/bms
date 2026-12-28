@@ -1,13 +1,22 @@
-// GET /api/bms/reports/inventory — สรุปสต็อก   [Phase 1: default tenant]
+// GET /api/bms/reports/inventory — สรุปสต็อก   [signed admin + RBAC · tenant จาก session]
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { getInventorySummary } from "@/lib/bms/reports";
-import { DEFAULT_TENANT_ID } from "@/lib/bms/tenant";
+import { authorizeAdminRoute } from "@/lib/bms/adminRouteAuth";
+import { reportRouteScope } from "../scope";
+import { withRouteErrorLog } from "@/lib/log/routeError";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET(_req: NextRequest) {
-  const summary = await getInventorySummary(DEFAULT_TENANT_ID);
+async function handleGET(req: NextRequest) {
+  const auth = await authorizeAdminRoute("report.view");
+  if (!auth.ok) return NextResponse.json({ error: auth.status === 401 ? "unauthorized" : "forbidden" }, { status: auth.status });
+  const url = new URL(req.url);
+  const scope = await reportRouteScope(auth, url);
+  if (!scope.ok) return scope.response;
+  const summary = await getInventorySummary(auth.tenantId, scope.locationId);
   return NextResponse.json(summary);
 }
+
+export const GET = withRouteErrorLog("GET /api/bms/reports/inventory", handleGET);

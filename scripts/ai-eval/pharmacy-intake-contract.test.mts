@@ -591,11 +591,15 @@ test("product purchase mode sends symptom-like wording back to ambiguity clarifi
 });
 
 test("pharmacy product policy fails closed when SKU has no approved policy", () => {
+  // blockers[] was added so a basket with several offending SKUs reports all of
+  // them in one round-trip instead of one at a time — status/sku/salePolicy at
+  // the top level still equal blockers[0], so this stays a same-shape assertion.
   assert.deepEqual(evaluatePharmacySale([{ sku: "UNKNOWN-SKU", qty: 1 }], []), {
     allowed: false,
     status: "PHARMACY_POLICY_UNKNOWN",
     sku: "UNKNOWN-SKU",
     salePolicy: "UNKNOWN",
+    blockers: [{ status: "PHARMACY_POLICY_UNKNOWN", sku: "UNKNOWN-SKU", salePolicy: "UNKNOWN" }],
   });
 });
 
@@ -876,6 +880,7 @@ test("pharmacy retries use one event and finalize aggregated provider usage once
   assert.equal(finalized[0].result.inputTokens, 30);
   assert.equal(finalized[0].result.outputTokens, 5);
   assert.equal(finalized[0].result.estimatedCost, 0.000165);
+  assert.deepEqual(finalized[0].result.providerUsages.map((item: any) => [item.inputTokens, item.outputTokens]), [[10, 2], [20, 3]]);
 });
 
 test("unknown questionKey from the model is rejected — AI may pick, never invent, a question", async () => {

@@ -37,7 +37,7 @@ const Q_POST = gql`
 `;
 
 export default function Page(){
-  const { id } = useParams<{id:string}>();
+  const { id } = useParams<{id:string}>()!;
   const router = useRouter();
 
   const { data, loading, error } = useQuery(Q_POST, { variables: { id } });
@@ -49,11 +49,9 @@ export default function Page(){
   if (!post) return <div>Not found</div>
 
 
-  console.log("[POST] = ", post);
 
   return (
     <PostForm
-      apiBase="/admin"
       initialData={post!}
       onSaved={()=> router.refresh()}
       title="Edit Post"

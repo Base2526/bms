@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { gql, useMutation } from "@apollo/client";
 import {
+  Checkbox,
   Modal,
   Upload,
   Button,
@@ -12,28 +13,25 @@ import {
   Typography,
   message,
 } from "antd";
-import { InboxOutlined, DownloadOutlined, ReloadOutlined } from "@ant-design/icons";
+import { InboxOutlined, DownloadOutlined } from "@ant-design/icons";
 import * as XLSX from "xlsx";
 import { PRODUCT_IMPORT_MAX_ROWS } from "@/lib/bms/productImport.constants";
 import { useI18n } from "@/lib/i18nContext";
+import { useBusinessModules } from "@/app/hooks/useBusinessModules";
+import { shopExperienceForArchetype } from "@/lib/bms/shopExperience";
+import {
+  ProductImportTemplateError,
+  selectProductImportSheetName,
+  type ParsedProductImportRow,
+} from "@/lib/bms/productImportTemplate";
+import { buildProductImportWorkbook, parseProductImportWorkbook } from "@/lib/bms/productImportWorkbook";
+import { selectProductImportRetryRows } from "@/lib/bms/productImportRetry";
 
 type TFn = (key: string, vars?: Record<string, string | number>) => string;
 
 const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024; // 5MB — กันไฟล์ใหญ่ทำ browser jank ก่อนแม้แต่จะ parse
 
-type DraftRow = {
-  rowNumber: number;
-  sku: string;
-  name: string;
-  price: number;
-  barcode: string | null;
-  description: string | null;
-  cost_price: number | null;
-  category: string | null;
-  brand: string | null;
-  keywords: string[];
-  active: boolean;
-};
+type DraftRow = ParsedProductImportRow;
 
 type RowResult = {
   rowNumber: number;
@@ -52,88 +50,37 @@ type ImportResult = {
 };
 
 // header ในเทมเพลต (ไทย) -> field ภายในที่ตรงกับ UpsertProductInput เดิม
-// ⚠️ ห้ามแปลค่าพวกนี้เป็น i18n (HEADER_MAP keys / TEMPLATE_HEADERS / TEMPLATE_EXAMPLE /
-// TRUE_WORDS / FALSE_WORDS) — มันไม่ใช่ UI copy แต่เป็น "สัญญารูปแบบไฟล์": parser เทียบหัว
+// ⚠️ ห้ามแปล PRODUCT_IMPORT_TEMPLATE_COLUMNS เป็น i18n
+// — มันไม่ใช่ UI copy แต่เป็น "สัญญารูปแบบไฟล์": parser เทียบหัว
 // คอลัมน์ในไฟล์ที่ผู้ใช้อัปโหลดกับสตริงพวกนี้ตรง ๆ ถ้าแปลตามภาษา UI ไฟล์ที่สร้างจากเทมเพลต
 // ภาษาหนึ่งจะ import ไม่ได้อีกภาษา (หลักเดียวกับ regex ที่ match ข้อความไทยที่ลูกค้าพิมพ์)
-const HEADER_MAP: Record<string, keyof DraftRow> = {
-  "sku": "sku",
-  "บาร์โค้ด": "barcode",
-  "ชื่อสินค้า": "name",
-  "รายละเอียด": "description",
-  "ราคาขาย": "price",
-  "ต้นทุน": "cost_price",
-  "หมวดหมู่": "category",
-  "ยี่ห้อ": "brand",
-  "คีย์เวิร์ด": "keywords",
-  "เปิดขาย": "active",
-};
-const REQUIRED_FIELDS: (keyof DraftRow)[] = ["sku", "name", "price"];
-const TEMPLATE_HEADERS = ["SKU", "บาร์โค้ด", "ชื่อสินค้า", "รายละเอียด", "ราคาขาย", "ต้นทุน", "หมวดหมู่", "ยี่ห้อ", "คีย์เวิร์ด", "เปิดขาย"];
-const TEMPLATE_EXAMPLE = ["NIKE-001", "8850123456789", "Nike Air Max", "รองเท้าวิ่ง", "2990", "1800", "รองเท้า", "Nike", "วิ่ง|กีฬา", "TRUE"];
-
-function normalizeHeader(h: unknown): string {
-  return String(h ?? "").trim().replace(/\s+/g, " ").toLowerCase();
-}
-
-const TRUE_WORDS = ["true", "1", "yes", "y", "ใช่"];
-const FALSE_WORDS = ["false", "0", "no", "n", "ไม่ใช่", "ปิด"];
-
-function parseWorkbook(buf: ArrayBuffer, t: TFn): DraftRow[] {
-  const wb = XLSX.read(buf, { type: "array" });
-  const sheetName = wb.SheetNames[0];
+// ไม่มีคอลัมน์ "เปิดขาย" โดยตั้งใจ: ตั้งแต่ 9.51 lifecycle เปลี่ยนได้ทาง
+// bmsSetProductActive/publishProduct ที่ตรวจ readiness เท่านั้น upsertProduct
+// จึงไม่สนใจค่า active ที่ส่งมา — คอลัมน์ที่กรอกแล้วไม่มีผลแย่กว่าไม่มีคอลัมน์
+function parseWorkbook(buf: ArrayBuffer, t: TFn, blankPriceMeansUnset: boolean): DraftRow[] {
+  const wb = XLSX.read(buf, { type: "array", raw: true, cellNF: true, cellDates: true });
+  const sheetName = selectProductImportSheetName(wb.SheetNames);
   if (!sheetName) throw new Error(t("admin_product_import.err_no_sheet"));
-  const sheet = wb.Sheets[sheetName];
-  const aoa: any[][] = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: false, defval: "" });
-  if (aoa.length === 0) throw new Error(t("admin_product_import.err_empty_file"));
-
-  const headerRow = (aoa[0] || []).map(normalizeHeader);
-  const colIndex: Partial<Record<keyof DraftRow, number>> = {};
-  for (const [thHeader, field] of Object.entries(HEADER_MAP)) {
-    const idx = headerRow.indexOf(thHeader.toLowerCase());
-    if (idx >= 0) colIndex[field] = idx;
+  try {
+    return parseProductImportWorkbook(wb, { blankPriceMeansUnset });
+  } catch (error) {
+    if (error instanceof ProductImportTemplateError) {
+      if (error.code === "EMPTY_FILE") throw new Error(t("admin_product_import.err_empty_file"));
+      if (error.code === "DUPLICATE_HEADERS") {
+        throw new Error(t("admin_product_import.err_duplicate_headers", { headers: error.headers.join(", ") }));
+      }
+      if (error.code === "UNKNOWN_HEADERS") throw new Error(t("admin_product_import.err_unknown_headers", { headers: error.headers.join(", ") }));
+      if (error.code === "FORMULA_CELL") throw new Error(t("admin_product_import.err_formula_cell", { cells: error.headers.join(", ") }));
+      if (error.code === "INVALID_IDENTIFIER") throw new Error(t("admin_product_import.err_identifier", { cells: error.headers.join(", ") }));
+      if (error.code === "INVALID_CELL") throw new Error(t("admin_product_import.err_invalid_cell", { cells: error.headers.join(", ") }));
+      throw new Error(t("admin_product_import.err_missing_headers", { headers: error.headers.join(", ") }));
+    }
+    throw error;
   }
-  const missing = REQUIRED_FIELDS.filter((f) => colIndex[f] === undefined);
-  if (missing.length > 0) {
-    throw new Error(t("admin_product_import.err_bad_template"));
-  }
-
-  const dataRows = aoa.slice(1).filter((r) => (r || []).some((c) => String(c ?? "").trim() !== ""));
-
-  return dataRows.map((r, i) => {
-    const get = (field: keyof DraftRow): string => {
-      const idx = colIndex[field];
-      return idx === undefined ? "" : String(r[idx] ?? "").trim();
-    };
-    const activeRaw = get("active").toLowerCase();
-    const active = activeRaw === "" ? true : !FALSE_WORDS.includes(activeRaw) || TRUE_WORDS.includes(activeRaw);
-    const keywordsRaw = get("keywords");
-    const keywords = keywordsRaw
-      ? keywordsRaw.split(keywordsRaw.includes("|") ? "|" : ",").map((k) => k.trim().toLowerCase()).filter(Boolean)
-      : [];
-    const costRaw = get("cost_price");
-
-    return {
-      rowNumber: i + 2, // +1 header row, +1 เพื่อให้นับแบบ 1-based ตรงกับที่เห็นใน Excel
-      sku: get("sku"),
-      name: get("name"),
-      price: Number(get("price")),
-      barcode: get("barcode") || null,
-      description: get("description") || null,
-      cost_price: costRaw ? Number(costRaw) : null,
-      category: get("category") || null,
-      brand: get("brand") || null,
-      keywords,
-      active,
-    };
-  });
 }
 
-function downloadTemplate() {
-  const ws = XLSX.utils.aoa_to_sheet([TEMPLATE_HEADERS, TEMPLATE_EXAMPLE]);
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, "Products");
-  XLSX.writeFile(wb, "bms_product_import_template.xlsx");
+function downloadTemplate(examples: readonly (readonly string[])[], archetype: string) {
+  XLSX.writeFile(buildProductImportWorkbook(examples, archetype), `bms_product_import_${archetype}_template.xlsx`);
 }
 
 const M_IMPORT = gql`
@@ -159,25 +106,35 @@ const actionLabel = (a: RowResult["action"], t: TFn) =>
   : a === "UPDATE" ? t("admin_product_import.action_update")
   : t("admin_product_import.action_error");
 
-export default function ImportModal({ open, onClose, onImported }: {
+export default function ImportModal({ open, businessArchetype, onClose, onImported }: {
   open: boolean;
+  businessArchetype?: string | null;
   onClose: () => void;
   onImported: () => void;
 }) {
   const { t } = useI18n();
+  const shopExperience = shopExperienceForArchetype(businessArchetype);
+  const { configured: choseModules } = useBusinessModules();
+  const [allowUnpriced, setAllowUnpriced] = useState(false);
   const [rows, setRows] = useState<DraftRow[]>([]);
+  const [sourceRows, setSourceRows] = useState<DraftRow[]>([]);
+  const [retrying, setRetrying] = useState(false);
   const [stage, setStage] = useState<"upload" | "preview" | "result">("upload");
   const [preview, setPreview] = useState<ImportResult | null>(null);
   const [finalResult, setFinalResult] = useState<ImportResult | null>(null);
+  const [fileError, setFileError] = useState<string | null>(null);
 
   const [runImport, { loading: previewing }] = useMutation(M_IMPORT);
   const [committing, setCommitting] = useState(false);
 
   const reset = () => {
     setRows([]);
+    setSourceRows([]);
+    setRetrying(false);
     setStage("upload");
     setPreview(null);
     setFinalResult(null);
+    setFileError(null);
   };
 
   const handleClose = () => {
@@ -186,29 +143,55 @@ export default function ImportModal({ open, onClose, onImported }: {
   };
 
   const handleFile = async (file: File) => {
+    setFileError(null);
     if (file.size > MAX_FILE_SIZE_BYTES) {
-      message.error(t("admin_product_import.err_file_too_large"));
+      setFileError(t("admin_product_import.err_file_too_large"));
       return false;
     }
     try {
       const buf = await file.arrayBuffer();
-      const parsed = parseWorkbook(buf, t);
+      const parsed = parseWorkbook(buf, t, allowUnpriced);
       if (parsed.length === 0) {
-        message.error(t("admin_product_import.err_no_rows"));
+        setFileError(t("admin_product_import.err_no_rows"));
         return false;
       }
       if (parsed.length > PRODUCT_IMPORT_MAX_ROWS) {
-        message.error(t("admin_product_import.err_too_many_rows", { count: parsed.length, max: PRODUCT_IMPORT_MAX_ROWS }));
+        setFileError(t("admin_product_import.err_too_many_rows", { count: parsed.length, max: PRODUCT_IMPORT_MAX_ROWS }));
         return false;
       }
       setRows(parsed);
+      setSourceRows(parsed);
       const res = await runImport({ variables: { items: parsed, commit: false } });
       setPreview(res.data.bmsImportProducts);
       setStage("preview");
     } catch (e: any) {
-      message.error(e?.message || t("admin_product_import.err_read_failed"));
+      setFileError(e?.message || t("admin_product_import.err_read_failed"));
     }
     return false; // กัน antd Upload อัปโหลดไฟล์เอง
+  };
+
+  const handleRetryFile = async (file: File) => {
+    setFileError(null);
+    if (!finalResult || file.size > MAX_FILE_SIZE_BYTES) {
+      setFileError(t("admin_product_import.err_file_too_large"));
+      return false;
+    }
+    try {
+      const parsed = parseWorkbook(await file.arrayBuffer(), t, allowUnpriced);
+      const selection = selectProductImportRetryRows(sourceRows, parsed, finalResult.rows);
+      if (selection.error === "ROWS_CHANGED") throw new Error(t("admin_product_import.retry_keep_success"));
+      if (selection.error === "DUPLICATE_SUCCESS") throw new Error(t("admin_product_import.retry_duplicate_success"));
+      const candidates = selection.rows;
+      const response = await runImport({ variables: { items: candidates, commit: false } });
+      setRows(candidates);
+      setSourceRows(parsed);
+      setRetrying(true);
+      setPreview(response.data.bmsImportProducts);
+      setStage("preview");
+    } catch (error: any) {
+      setFileError(error?.message || t("admin_product_import.err_read_failed"));
+    }
+    return false;
   };
 
   const handleConfirm = async () => {
@@ -216,9 +199,22 @@ export default function ImportModal({ open, onClose, onImported }: {
     try {
       const res = await runImport({ variables: { items: rows, commit: true } });
       const result: ImportResult = res.data.bmsImportProducts;
-      setFinalResult(result);
+      setFinalResult(previous => {
+        if (!retrying || !previous) return result;
+        const byRow = new Map(previous.rows.map(row => [row.rowNumber, row]));
+        for (const row of result.rows) byRow.set(row.rowNumber, row);
+        const merged = [...byRow.values()].sort((a, b) => a.rowNumber - b.rowNumber);
+        return {
+          rows: merged,
+          quotaExceeded: result.quotaExceeded,
+          quotaMessage: result.quotaMessage,
+          createCount: merged.filter(row => row.action === "CREATE").length,
+          updateCount: merged.filter(row => row.action === "UPDATE").length,
+          errorCount: merged.filter(row => row.action === "ERROR").length,
+        };
+      });
       setStage("result");
-      if (result.createCount + result.updateCount > 0) {
+      if (!result.quotaExceeded && result.createCount + result.updateCount > 0) {
         message.success(t("admin_product_import.import_success", { created: result.createCount, updated: result.updateCount }));
         onImported();
       } else {
@@ -253,10 +249,13 @@ export default function ImportModal({ open, onClose, onImported }: {
       open={open}
       onCancel={handleClose}
       width={720}
+      closable={!committing && !previewing}
+      maskClosable={!committing && !previewing}
+      keyboard={!committing && !previewing}
       footer={
         stage === "preview"
           ? [
-              <Button key="back" onClick={reset}>{t("admin_product_import.btn_pick_new_file")}</Button>,
+              <Button key="back" disabled={committing} onClick={reset}>{t("admin_product_import.btn_pick_new_file")}</Button>,
               <Button
                 key="confirm" type="primary" loading={committing}
                 disabled={!preview || preview.quotaExceeded || preview.createCount + preview.updateCount === 0}
@@ -267,19 +266,34 @@ export default function ImportModal({ open, onClose, onImported }: {
             ]
           : stage === "result"
             ? [<Button key="close" type="primary" onClick={handleClose}>{t("admin_product_import.btn_done")}</Button>]
-            : [<Button key="close" onClick={handleClose}>{t("admin_product_import.btn_close")}</Button>]
+            : [<Button key="close" disabled={previewing} onClick={handleClose}>{t("admin_product_import.btn_close")}</Button>]
       }
     >
       {stage === "upload" && (
         <div>
-          <Alert
+          {fileError && <Alert closable onClose={() => setFileError(null)} type="error" showIcon message={fileError} style={{ marginBottom: 16 }} />}
+          <Alert closable
             type="info" showIcon style={{ marginBottom: 16 }}
             message={t("admin_product_import.no_images_title")}
-            description={t("admin_product_import.no_images_desc", { max: PRODUCT_IMPORT_MAX_ROWS })}
+            description={
+              <>
+                <div>{t("admin_product_import.no_images_desc", { max: PRODUCT_IMPORT_MAX_ROWS })}</div>
+                <div>{t("admin_product_import.draft_only_desc")}</div>
+              </>
+            }
           />
-          <Button icon={<DownloadOutlined />} onClick={downloadTemplate} style={{ marginBottom: 16 }}>
+          <Button
+            icon={<DownloadOutlined />}
+            onClick={() => downloadTemplate(shopExperience.importExamples, shopExperience.archetype)}
+            style={{ marginBottom: 16 }}
+          >
             {t("admin_product_import.btn_download_template")}
           </Button>
+          {choseModules && (
+            <Checkbox checked={allowUnpriced} onChange={(event) => setAllowUnpriced(event.target.checked)} style={{ display: "flex", marginBottom: 16 }}>
+              {t("admin_product_import.allow_unpriced")}
+            </Checkbox>
+          )}
           <Upload.Dragger
             accept=".csv,.xlsx,.xls"
             multiple={false}
@@ -297,6 +311,7 @@ export default function ImportModal({ open, onClose, onImported }: {
 
       {(stage === "preview" || stage === "result") && current && (
         <div>
+          {fileError && <Alert closable type="error" showIcon message={fileError} style={{ marginBottom: 12 }} />}
           <Space direction="vertical" style={{ width: "100%" }} size={12}>
             <Space wrap>
               <Tag color="green">{t("admin_product_import.summary_create", { count: current.createCount })}</Tag>
@@ -304,11 +319,14 @@ export default function ImportModal({ open, onClose, onImported }: {
               <Tag color="red">{t("admin_product_import.summary_error", { count: current.errorCount })}</Tag>
             </Space>
             {current.quotaExceeded && (
-              <Alert type="error" showIcon message={t("admin_product_import.quota_exceeded")} description={current.quotaMessage} />
+              <Alert closable type="error" showIcon message={t("admin_product_import.quota_exceeded")} description={current.quotaMessage} />
+            )}
+            {stage === "preview" && current.errorCount > 0 && (
+              <Alert closable type="warning" showIcon message={t("admin_product_import.partial_warning")} />
             )}
             {stage === "result" && (
-              <Alert
-                type={current.errorCount > 0 ? "warning" : "success"}
+              <Alert closable
+                type={current.quotaExceeded || current.errorCount > 0 ? "warning" : "success"}
                 showIcon
                 message={stage === "result" ? t("admin_product_import.result_done") : t("admin_product_import.result_preview")}
               />
@@ -321,6 +339,14 @@ export default function ImportModal({ open, onClose, onImported }: {
               pagination={{ pageSize: 10 }}
               scroll={{ y: 320 }}
             />
+            {stage === "result" && current.errorCount > 0 && (
+              <>
+                <Alert closable type="info" showIcon message={t("admin_product_import.retry_guidance")} />
+                <Upload accept=".csv,.xlsx,.xls" showUploadList={false} beforeUpload={handleRetryFile}>
+                  <Button loading={previewing}>{t("admin_product_import.btn_retry_failed")}</Button>
+                </Upload>
+              </>
+            )}
           </Space>
         </div>
       )}

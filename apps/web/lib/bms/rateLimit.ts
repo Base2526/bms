@@ -7,17 +7,11 @@
 // but it silently weakens login brute-force protection in proportion to how
 // far the app is scaled out.
 //
-// Fallback, deliberately NOT fail-open: if Redis is unreachable the in-memory
-// window still runs. That degrades enforcement back to per-instance (exactly
-// how this file behaved before Redis) instead of dropping the limit entirely,
-// which is what a plain fail-open would do to `auth:*` keys.
+// If Redis is unreachable, deny admission. A per-process counter cannot
+// enforce a fleet-wide limit and can be bypassed by switching replicas.
 // =============================================================
 
 import Redis from "ioredis";
-
-type Bucket = { count: number; resetAt: number };
-const buckets = new Map<string, Bucket>();
-let callsSinceCleanup = 0;
 
 export type RateResult = { ok: boolean; remaining: number; retryAfter: number };
 
@@ -31,8 +25,8 @@ const client = new Redis(url, {
 
 client.on("error", (err) => {
   console.error(
-    "[rateLimit] redis error (falling back to per-instance window)",
-    err?.message ?? err
+    "[rateLimit] redis error; admission denied",
+    err?.name || "RedisError"
   );
 });
 
@@ -71,34 +65,6 @@ async function redisRateLimit(
   return { ok: true, remaining: limit - count, retryAfter: 0 };
 }
 
-/** Per-instance fixed window — the pre-Redis behaviour, kept as the fallback. */
-function memoryRateLimit(key: string, limit: number, windowMs: number): RateResult {
-  const nowMs = Date.now();
-  callsSinceCleanup += 1;
-  if (callsSinceCleanup >= 256 || buckets.size >= 10_000) {
-    callsSinceCleanup = 0;
-    for (const [bucketKey, bucket] of buckets) {
-      if (nowMs >= bucket.resetAt) buckets.delete(bucketKey);
-    }
-    // Keep this fail-safe bounded even under distributed-key abuse on one instance.
-    while (buckets.size >= 10_000) {
-      const oldestKey = buckets.keys().next().value as string | undefined;
-      if (!oldestKey) break;
-      buckets.delete(oldestKey);
-    }
-  }
-  const b = buckets.get(key);
-  if (!b || nowMs >= b.resetAt) {
-    buckets.set(key, { count: 1, resetAt: nowMs + windowMs });
-    return { ok: true, remaining: limit - 1, retryAfter: 0 };
-  }
-  if (b.count >= limit) {
-    return { ok: false, remaining: 0, retryAfter: Math.ceil((b.resetAt - nowMs) / 1000) };
-  }
-  b.count += 1;
-  return { ok: true, remaining: limit - b.count, retryAfter: 0 };
-}
-
 /** ตรวจ rate limit; คืน ok=false ถ้าเกินโควตาในหน้าต่างนี้ */
 export async function rateLimit(
   key: string,
@@ -109,10 +75,17 @@ export async function rateLimit(
     return await redisRateLimit(key, limit, windowMs);
   } catch (err: any) {
     console.error(
-      "[rateLimit] redis check failed, using per-instance window",
-      key,
-      err?.message ?? err
+      "[rateLimit] redis check failed; admission denied",
+      err?.name || "RedisError"
     );
-    return memoryRateLimit(key, limit, windowMs);
+    return { ok: false, remaining: 0, retryAfter: 1 };
   }
+}
+
+/** Public kiosk admission needs one fleet-wide counter; an unavailable Redis denies admission. */
+export async function distributedRateLimit(
+  key: string, limit: number, windowMs: number
+): Promise<RateResult | null> {
+  try { return await redisRateLimit(key, limit, windowMs); }
+  catch { return null; }
 }

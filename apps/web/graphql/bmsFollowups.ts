@@ -14,6 +14,14 @@ import {
   type FollowupRuleInput,
 } from "@/lib/bms/followups";
 import { query } from "@/lib/db";
+import { inboxReadScopeSql } from "@/lib/bms/inbox";
+import { requireAuth } from "@/lib/auth";
+import { allowedBranches } from "./branchGuard";
+import { getRetentionAnalytics, listRetentionCases, refreshRetentionCases, transitionRetentionCase } from "@/lib/bms/retention";
+import { FeatureAccessError } from "@/lib/bms/featurePolicy";
+
+/** Sales read a chat only as its owner or helper. */
+const chatReader = (ctx: any) => ctx?.admin?.role === "Sales" ? String(ctx.admin.id) : null;
 
 export const bmsFollowupsResolvers = {
   Query: {
@@ -21,20 +29,27 @@ export const bmsFollowupsResolvers = {
       await requirePermission(ctx, "followup.view");
       return listFollowupRules(getTenantId(ctx));
     },
+    async bmsRetentionCases(_p:unknown,args:{limit?:number},ctx:any){await requirePermission(ctx,"retention.view");return listRetentionCases(getTenantId(ctx),args.limit??100);},
+    async bmsRetentionAnalytics(_p:unknown,_a:unknown,ctx:any){await requirePermission(ctx,"retention.view");return getRetentionAnalytics(getTenantId(ctx));},
     async bmsFollowupQueue(_p: unknown, args: { limit?: number }, ctx: any) {
       await requirePermission(ctx, "followup.view");
-      return listFollowupQueue(getTenantId(ctx), args.limit ?? 50);
+      return listFollowupQueue(getTenantId(ctx), args.limit ?? 50,
+        { restrictedUserId: chatReader(ctx), allowedLocationIds: await allowedBranches(ctx) });
     },
     async bmsFollowupHistory(_p: unknown, args: { conversationId?: string; limit?: number }, ctx: any) {
       await requirePermission(ctx, "followup.view");
       const limit = Math.min(Math.max(args.limit ?? 50, 1), 200);
       const tenantId = getTenantId(ctx);
-      const rows = args.conversationId
-        ? await query(
-            `SELECT * FROM bms_followup_history WHERE tenant_id = $1 AND conversation_id = $2 ORDER BY created_at DESC LIMIT $3`,
-            [tenantId, args.conversationId, limit]
-          )
-        : await query(`SELECT * FROM bms_followup_history WHERE tenant_id = $1 ORDER BY created_at DESC LIMIT $2`, [tenantId, limit]);
+      // Message text of a chat, so the same limit applies with or without a conversation id.
+      const restrictedUserId = chatReader(ctx);
+      const rows = await query(
+        `SELECT h.* FROM bms_followup_history h
+          WHERE h.tenant_id = $1 AND ($2::uuid IS NULL OR h.conversation_id = $2::uuid)
+            AND EXISTS (SELECT 1 FROM bms_conversations c
+                         WHERE c.tenant_id = h.tenant_id AND c.id = h.conversation_id AND ${inboxReadScopeSql(4)})
+          ORDER BY h.created_at DESC LIMIT $3`,
+        [tenantId, args.conversationId ?? null, limit, restrictedUserId]
+      );
       return rows.rows.map((r: any) => ({
         id: r.id,
         jobId: r.job_id,
@@ -53,11 +68,16 @@ export const bmsFollowupsResolvers = {
     },
   },
   Mutation: {
+    async bmsRefreshRetention(_p:unknown,args:{existingOnly?:boolean},ctx:any){
+      await requirePermission(ctx,"retention.manage");
+      try { return await refreshRetentionCases(getTenantId(ctx),args.existingOnly??false,String(requireAuth(ctx).author_id)); }
+      catch(e:any){throw new GraphQLError(e?.message||"failed",{extensions:{code:e instanceof FeatureAccessError?e.code:"BAD_USER_INPUT"}});}
+    },
+    async bmsTransitionRetentionCase(_p:unknown,args:any,ctx:any){await requirePermission(ctx,"retention.manage");try{return await transitionRetentionCase(getTenantId(ctx),args.id,String(requireAuth(ctx).author_id),args.status,args.reason);}catch(e:any){throw new GraphQLError(e?.message||"failed",{extensions:{code:"BAD_USER_INPUT"}});}},
     async bmsUpsertFollowupRule(_p: unknown, args: { input: FollowupRuleInput }, ctx: any) {
       await requirePermission(ctx, "followup.manage");
       try {
-        const rule = await upsertFollowupRule(getTenantId(ctx), args.input);
-        await audit(ctx, "followup.rule_upsert", rule.id, { intent: rule.intent, goal: rule.messageGoal, enabled: rule.enabled });
+        const rule = await upsertFollowupRule(getTenantId(ctx), args.input, String(requireAuth(ctx).author_id));
         return rule;
       } catch (err: any) {
         throw new GraphQLError(err?.message || "บันทึกไม่สำเร็จ", { extensions: { code: "BAD_USER_INPUT" } });
@@ -65,8 +85,7 @@ export const bmsFollowupsResolvers = {
     },
     async bmsDeleteFollowupRule(_p: unknown, args: { id: string }, ctx: any) {
       await requirePermission(ctx, "followup.manage");
-      const ok = await deleteFollowupRule(getTenantId(ctx), args.id);
-      if (ok) await audit(ctx, "followup.rule_delete", args.id, {});
+      const ok = await deleteFollowupRule(getTenantId(ctx), args.id, String(requireAuth(ctx).author_id));
       return ok;
     },
     // manual trigger for testing — same idea as bmsSendTestReportNow

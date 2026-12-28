@@ -4,7 +4,7 @@
 
 ## 1) `docker-compose.yml` (base – ของกลาง ใช้ร่วมกันทั้ง dev/prod)
 
-โฟกัสเก็บของที่ **เหมือนกันทุก environment**: DB, Redis, pgAdmin, env ที่ใช้ร่วมกัน, depends_on ฯลฯ
+โฟกัสเก็บของที่ **เหมือนกันทุก environment**: DB, Redis, env ที่ใช้ร่วมกัน, depends_on ฯลฯ
 ส่วน command / volumes / NODE_ENV ค่อยไปใส่ใน override
 
 ```yaml
@@ -18,25 +18,15 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-app}
       POSTGRES_DB: ${POSTGRES_DB:-appdb}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432" # ห้ามเปิดฐานข้อมูลออกนอกเครื่อง (ufw กันพอร์ตที่ Docker เปิดไม่ได้)
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
 
-  pgadmin:
-    image: dpage/pgadmin4:8.14
-    environment:
-      PGADMIN_DEFAULT_EMAIL: admin@example.com
-      PGADMIN_DEFAULT_PASSWORD: admin
-    ports:
-      - "5050:80"
-    depends_on:
-      - postgres
-
   redis:
     image: redis:7-alpine
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
 
   ws:
     image: node:20-alpine
@@ -245,10 +235,8 @@ CMD ["npm", "run", "start"]
 
 ## 6) วิธีรัน production
 
-```bash
-# build + run prod
-docker compose -f docker-compose.yml -f docker-compose.prod.yml up --build -d
-```
+ห้าม build บนเซิร์ฟเวอร์ production เพราะแรมไม่พอ ใช้คำสั่งเดียวจากเครื่องนักพัฒนาตาม
+[docs/architecture/cloud-deploy.md](docs/architecture/cloud-deploy.md)
 
 ---
 
@@ -260,6 +248,4 @@ docker compose --env-file .env.dev -f docker-compose.yml -f docker-compose.dev.y
 
 
 prod
-docker compose --env-file .env.prod -f docker-compose.yml -f docker-compose.prod.yml build web ws
-
-docker compose --env-file .env.prod -f docker-compose.yml -f docker-compose.prod.yml up -d
+ดู docs/architecture/cloud-deploy.md

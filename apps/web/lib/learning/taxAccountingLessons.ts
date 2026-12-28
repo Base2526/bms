@@ -1,0 +1,112 @@
+import type { Lesson } from "./catalog";
+
+const bi = (th: string, en: string) => ({ th, en });
+const reviewedAt = "2026-12-08";
+const track = ["tax-accounting"] as const;
+const financeStaff = ["owner", "manager"] as const;
+
+export const taxAccountingLessons: Lesson[] = [
+  {
+    slug: "tax-accounting-exceptions", reviewedAt,
+    title: bi("ตรวจรายการที่ต้องตรวจสอบ", "Review items that need attention"),
+    summary: bi("ดูบิลที่ชำระแล้วแต่ไม่มีใบกำกับและรายการคืนที่ไม่มีใบลดหนี้ก่อนส่งยอด", "Check paid bills without tax documents and returns without credit notes before sharing figures."),
+    category: "setup", roles: [...financeStaff], tracks: [...track],
+    menu: bi("การเงินและรายงาน → ใบกำกับภาษีและรายงานภาษีขาย → ต้องตรวจสอบ", "Finance & reports → Tax invoices & sales tax report → Needs review"),
+    action: "/admin/tax-documents",
+    prerequisite: bi("เข้าสู่ระบบด้วยสิทธิ์ tax.document.view และทราบงวดกับสาขาที่จะตรวจ", "Sign in with tax.document.view and know the period and establishment to review."),
+    steps: [
+      bi("เลือกเดือนภาษีและสถานประกอบการ ตรวจคำเตือนเรื่องสถานะจด VAT และเลขผู้เสียภาษีของร้านก่อนอ่านยอด", "Choose the tax month and establishment. Review warnings about the shop's VAT registration and tax ID before relying on totals."),
+      bi("เปิดกล่อง ต้องตรวจสอบ ดูจำนวนบิลที่ชำระแล้วแต่ไม่มีใบกำกับ และรายการคืนที่ไม่มีใบลดหนี้; เปิดบิลต้นทางเพื่อตรวจหลักฐาน ไม่เติมยอดในไฟล์เอง", "Open Needs review and check paid bills without tax documents and returns without credit notes. Inspect the source bill and evidence; do not patch the exported totals by hand."),
+      bi("ถ้ารายการมากกว่าที่แสดงบนหน้า ให้ตรวจจำนวนรวมและค้นบิลต้นทางต่อ; รายการที่ถูกตัดจากหน้าจอไม่ได้แปลว่าไม่มีรายการอื่น", "If the page truncates the list, use the total count and inspect the remaining source bills. A truncated display does not prove no other exceptions exist."),
+      bi("บันทึกรายการที่ยังแก้ไม่ได้พร้อมเลขบิลและเหตุผล เพื่อให้นักบัญชีเห็นข้อยกเว้นก่อนใช้รายงาน", "Record unresolved bill references and reasons for the accountant before they use the report."),
+    ],
+    check: bi("ทราบจำนวนข้อยกเว้นและเจ้าของงานของแต่ละรายการ ไม่สรุปว่ายอดครบเพียงเพราะตารางที่เห็นว่าง", "You know the exception count and owner of each open item, rather than treating an empty visible table as complete."),
+    caution: bi("กล่องนี้แสดงข้อยกเว้นที่ระบบรู้จัก ไม่รับรองว่าบันทึกธุรกรรมหรือเอกสารภายนอกครบทั้งหมด", "This panel shows exceptions the system can identify; it does not certify that every external transaction or document was recorded."),
+  },
+  {
+    slug: "tax-accounting-period-scope", reviewedAt,
+    title: bi("เลือกเดือนภาษีและสถานประกอบการ", "Choose the tax month and establishment"),
+    summary: bi("กำหนดงวดและสาขาเดียวกันก่อนเทียบภาษีขาย ภาษีซื้อ และบัญชีสินค้า", "Set the period and branch before comparing output VAT, input VAT and stock records."),
+    category: "setup", roles: [...financeStaff], tracks: [...track],
+    menu: bi("ใบกำกับภาษีและรายงานภาษีขาย / รายจ่าย ภาษีซื้อ และหัก ณ ที่จ่าย / รายงาน", "Tax invoices & sales tax / Expenses & input VAT / Reports"),
+    action: "/admin/reports",
+    prerequisite: bi("ทราบเดือนที่ต้องส่งและสาขาหรือสถานประกอบการที่นักบัญชีต้องการ", "Know the month and establishment the accountant needs."),
+    steps: [
+      bi("บนหน้าภาษีขาย เลือกเดือนหนึ่งเดือนและเลือกสถานประกอบการ หรือ ทุกสถานประกอบการ เมื่อมีสิทธิ์ตามขอบเขตงาน", "On the sales-tax page select one month and an establishment, or All establishments when your access allows it."),
+      bi("บนหน้ารายจ่าย เลือกเดือนที่บันทึกใช้สิทธิ์ภาษีซื้อและสถานประกอบการ; เดือนนี้อาจต่างจากวันที่ใบกำกับหรือวันที่จ่ายเงิน", "On Expenses select the input-VAT claim month and establishment. The claim month can differ from the invoice or payment date."),
+      bi("ถ้าต้องการ CSV ให้ไปหน้า รายงาน เลือก VAT_SALES, VAT_PURCHASE หรือ STOCK_LEDGER พร้อมช่วงวันที่ของเดือนและสาขา; ภาษีขายและภาษีซื้อสร้างได้ครั้งละหนึ่งเดือนภาษี", "For CSV, open Reports, choose VAT_SALES, VAT_PURCHASE or STOCK_LEDGER, and set the month's dates and branch. The VAT exports cover one tax month at a time."),
+      bi("ผู้ใช้ที่ถูกจำกัดสาขาเห็นและดาวน์โหลดได้เฉพาะสาขาที่ได้รับสิทธิ์ แม้เลือก ทุกสถานประกอบการ; อย่าส่งต่อเป็นยอดทั้งร้านโดยไม่ได้ตรวจขอบเขต", "Branch-restricted users can view and download only permitted branches even when All establishments is selected. Do not label that result as shop-wide without checking its scope."),
+    ],
+    check: bi("เดือนและชื่อสถานประกอบการบนรายงานตรงกับคำขอของนักบัญชี และระบุชัดเมื่อผลครอบคลุมเพียงบางสาขา", "The report month and establishments match the accountant's request, with partial-branch coverage stated clearly."),
+    caution: bi("การเลือกสาขาบนหน้าคู่มือไม่เปลี่ยนสิทธิ์จริง; การส่งออกจากหน้า รายงาน ต้องมี report.view และผ่านการตรวจขอบเขตสาขาบนเซิร์ฟเวอร์", "Guide choices do not grant access. Exports from Reports require report.view and server-enforced branch scope."),
+  },
+  {
+    slug: "tax-accounting-sales-vat", reviewedAt,
+    title: bi("ส่งออกรายงานภาษีขาย", "Export the sales-tax report"),
+    summary: bi("ตรวจยอดจากเอกสารภาษีที่ออกและส่งออก XLSX หรือ CSV แยกสถานประกอบการ", "Review issued tax documents and export XLSX or CSV by establishment."),
+    category: "daily", roles: [...financeStaff], tracks: [...track],
+    menu: bi("ใบกำกับภาษีและรายงานภาษีขาย → ส่งออกรายงานภาษีขาย (XLSX); รายงาน → VAT_SALES (CSV)", "Tax invoices & sales tax → Export sales tax (XLSX); Reports → VAT_SALES (CSV)"),
+    action: "/admin/tax-documents",
+    prerequisite: bi("มี report.view และ tax.document.view พร้อมตรวจรายการ ต้องตรวจสอบ และเลือกเดือน/สาขาแล้ว", "Have report.view and tax.document.view, review Needs review, and select the month and establishment."),
+    steps: [
+      bi("ตรวจยอดฐานภาษี ภาษีขาย ยอดยกเว้น และจำนวนเอกสารที่หน้า ใบกำกับภาษีและรายงานภาษีขาย", "Review taxable base, output VAT, exempt sales and document count on Tax invoices & sales tax."),
+      bi("กด ส่งออกรายงานภาษีขาย (XLSX) เพื่อสร้างไฟล์ของเดือนที่เลือก; หากต้องการ CSV ให้เลือก VAT_SALES และ CSV บนหน้า รายงาน", "Select Export sales tax (XLSX) for the chosen month. For CSV choose VAT_SALES and CSV on Reports."),
+      bi("ตรวจชื่อร้าน เลขผู้เสียภาษี งวด สำนักงานใหญ่/สาขา และยอดรวมในแต่ละชีต; การเลือกทุกสถานประกอบการแยกชีตและยอดต่อแห่ง", "Check shop name, tax ID, period, head office/branch and totals on each sheet. All establishments keeps sheets and totals separate."),
+      bi("จดเลขบิลหรือเอกสารที่ยังค้างใน ต้องตรวจสอบ ส่งแนบพร้อมไฟล์ให้นักบัญชีเพื่อกระทบยอดก่อนจัดทำแบบ", "List unresolved bills or documents from Needs review and share them with the accountant for reconciliation before return preparation."),
+    ],
+    check: bi("ไฟล์เปิดได้ ยอดรวมและขอบเขตสาขาตรงกับหน้า และข้อยกเว้นที่ยังค้างถูกส่งประกอบ", "The file opens, totals and branch scope match the page, and unresolved exceptions accompany it."),
+    caution: bi("เป็นรายงานประกอบการทำ ภ.พ.30 ไม่ใช่แบบ ภ.พ.30 ที่ยื่นได้ทันที; PDF ของรายงานชนิดนี้ยังไม่มีตารางครบ", "This supports preparation of PP.30; it is not a filing-ready PP.30 form. A complete PDF table layout is not available."),
+  },
+  {
+    slug: "tax-accounting-purchase-vat", reviewedAt,
+    title: bi("ส่งออกรายงานภาษีซื้อ", "Export the input-VAT report"),
+    summary: bi("ใช้เดือนที่บันทึกใช้สิทธิ์จากหลักฐานรายจ่ายและใบปรับปรุงของผู้ขาย", "Use the recorded claim month for expense evidence and supplier adjustments."),
+    category: "daily", roles: [...financeStaff], tracks: [...track],
+    menu: bi("รายจ่าย ภาษีซื้อ และหัก ณ ที่จ่าย → ส่งออกรายงานภาษีซื้อ (XLSX); รายงาน → VAT_PURCHASE (CSV)", "Expenses & input VAT → Export input VAT (XLSX); Reports → VAT_PURCHASE (CSV)"),
+    action: "/admin/expenses",
+    prerequisite: bi("มี report.view และ expense.view; บันทึกหลักฐานผู้ขายจริงและงวดใช้สิทธิ์แล้ว", "Have report.view and expense.view; record real supplier evidence and its VAT claim month."),
+    steps: [
+      bi("เลือกเดือนและสถานประกอบการ ตรวจใบกำกับภาษีที่ Active รวมใบลดหนี้/เพิ่มหนี้จากผู้ขายที่เข้าเดือนนั้น และตรวจยอดภาษีซื้อ", "Select the month and establishment. Review active supplier tax invoices plus supplier credit/debit notes in that claim month and check input-VAT totals."),
+      bi("กด ส่งออกรายงานภาษีซื้อ (XLSX); หากต้องการ CSV ให้เลือก VAT_PURCHASE และ CSV บนหน้า รายงาน", "Select Export input VAT (XLSX). For CSV choose VAT_PURCHASE and CSV on Reports."),
+      bi("ตรวจชื่อและเลขผู้เสียภาษีของร้าน ผู้ขาย เลขที่เอกสาร งวดใช้สิทธิ์ และยอดรวมรายสถานประกอบการ เทียบกับหลักฐานต้นทางก่อนส่ง", "Check the shop and supplier identities, document numbers, claim month and totals per establishment against source evidence before sharing."),
+      bi("รวบรวมใบกำกับภาษีและใบปรับปรุงจากผู้ขายที่อ้างอิงในรายงาน ให้ผู้ตรวจเทียบกับไฟล์ก่อนใช้สิทธิ์", "Collect the supplier invoices and adjustment notes referenced by the report so the reviewer can compare them before claiming input VAT."),
+    ],
+    check: bi("รายงานใช้เดือนที่บันทึกใช้สิทธิ์ ไม่เผลอรวมตามวันที่ใบกำกับหรือวันที่จ่ายเงิน", "The report follows the recorded claim month, not an assumed invoice or payment month."),
+    caution: bi("ข้อมูลหัก ณ ที่จ่ายบันทึกในหน้ารายจ่ายได้ แต่ไฟล์ภาษีซื้อไม่ใช่แบบ ภ.ง.ด.3/53 และไม่ใช่แบบ ภ.พ.30; PDF ตารางครบยังไม่มี", "Expenses can record withholding evidence, but the input-VAT file is neither PND.3/53 nor PP.30. A complete PDF table layout is not available."),
+  },
+  {
+    slug: "tax-accounting-stock-ledger", reviewedAt,
+    title: bi("ส่งออกบัญชีสินค้าและวัตถุดิบ", "Export the goods and materials ledger"),
+    summary: bi("ตรวจรายการรับ จ่าย ยอดคงเหลือ และการกระทบยอดตามหลักฐานการเคลื่อนไหว", "Review receipts, issues, running balances and movement reconciliation."),
+    category: "daily", roles: [...financeStaff], tracks: [...track],
+    menu: bi("ใบกำกับภาษีและรายงานภาษีขาย → รายงานสินค้าและวัตถุดิบ (XLSX); รายงาน → STOCK_LEDGER (CSV)", "Tax invoices & sales tax → Goods and materials (XLSX); Reports → STOCK_LEDGER (CSV)"),
+    action: "/admin/tax-documents",
+    prerequisite: bi("มี report.view และสิทธิ์เข้าถึงสาขาที่จะส่งรายงาน", "Have report.view and access to the establishments being reported."),
+    steps: [
+      bi("เลือกเดือนและสถานประกอบการที่ต้องส่ง จากหน้า ใบกำกับภาษีและรายงานภาษีขาย กด รายงานสินค้าและวัตถุดิบ (XLSX)", "Select the month and establishment on Tax invoices & sales tax, then choose Goods and materials (XLSX)."),
+      bi("หากต้องการ CSV ให้ไปหน้า รายงาน เลือก STOCK_LEDGER และ CSV พร้อมช่วงวันที่และสาขาเดียวกัน", "For CSV, open Reports and choose STOCK_LEDGER and CSV with the same dates and branch."),
+      bi("ตรวจรายการรับ-จ่ายตามใบอ้างอิง ยอดเปิด ยอดคงเหลือ และชีตกระทบยอด; รายงานแสดงมูลค่าปิดจากต้นทุนปัจจุบัน ไม่ใช่ FIFO หรือเฉลี่ยถ่วงน้ำหนัก", "Check voucher-level receipts and issues, opening and running balances, and reconciliation. Closing value uses current cost, not FIFO or weighted average."),
+      bi("บันทึกยอดหรือรายการเคลื่อนไหวที่ยังอธิบายไม่ได้ พร้อมสาขาและเอกสารอ้างอิง เพื่อให้นักบัญชีตรวจต่อ", "Record unexplained balances or movements with the branch and source references for the accountant to review."),
+    ],
+    check: bi("นักบัญชีได้รับช่วงวันที่ สาขา และข้อจำกัดการประเมินมูลค่าพร้อมไฟล์", "The accountant receives the date range, branches and valuation limitation with the file."),
+    caution: bi("รายงานนี้เป็นหลักฐานบัญชีสินค้า ไม่ใช่การยืนยันมูลค่าปิดบัญชีหรือแบบภาษีที่ยื่นได้ทันที; PDF ตารางครบยังไม่มี", "This is a stock ledger, not a certified closing valuation or filing-ready tax form. A complete PDF table layout is not available."),
+  },
+  {
+    slug: "tax-accounting-share", reviewedAt,
+    title: bi("ดาวน์โหลด ตรวจประวัติ และส่งให้นักบัญชี", "Download, review history and share with an accountant"),
+    summary: bi("ตรวจไฟล์ที่สร้างไว้ก่อนส่งเอง หรือให้ผู้ช่วยพนักงานเสนอส่งอีเมลเพื่อกดยืนยัน", "Check generated files before sharing them yourself or confirming an assistant-proposed email."),
+    category: "daily", roles: [...financeStaff], tracks: [...track],
+    menu: bi("รายงาน → ประวัติไฟล์ / ดาวน์โหลด; ผู้ช่วยพนักงาน → ขอสร้างรายงานและส่งอีเมล", "Reports → Generated history / Download; Staff assistant → Request a report email"),
+    action: "/admin/reports",
+    prerequisite: bi("มี report.view สำหรับประวัติและดาวน์โหลด; การส่งผ่านผู้ช่วยต้องมี report.email, อีเมลปลายทางที่ตรวจแล้ว และการตั้งค่า Mail ที่พร้อม", "Have report.view for history/download. Assistant email also needs report.email, a checked recipient and working mail configuration."),
+    steps: [
+      bi("เปิดหน้า รายงาน หลังสร้างไฟล์ ตรวจชนิด รูปแบบ ผู้สร้าง และวันเวลา แล้วกด ดาวน์โหลด; สิทธิ์ข้อมูลต้นทางและขอบเขตสาขาถูกตรวจซ้ำในประวัติและตอนดาวน์โหลด", "Open Reports after generating a file. Check type, format, creator and time, then Download. Source permissions and branch scope are checked again in history and download."),
+      bi("หากส่งเอง ให้เปิดไฟล์ที่ดาวน์โหลด ตรวจเดือน/สาขา/ยอด และแนบรายการข้อยกเว้นกับหลักฐานต้นทางให้นักบัญชีผ่านช่องทางที่ร้านอนุมัติ", "If sharing manually, open the downloaded file, check month, branch and totals, and include unresolved exceptions and source evidence through the shop's approved channel."),
+      bi("หากใช้ผู้ช่วยพนักงาน ให้ระบุชนิดรายงาน ช่วงวันที่ สาขาที่มีสิทธิ์หรือทุกสาขาที่มีสิทธิ์ รูปแบบ XLSX/CSV และอีเมล; ผู้ช่วยสร้างไฟล์ใหม่และเสนอการส่ง ตรวจรหัสไฟล์ หัวเรื่อง และปลายทาง แล้วกด ยืนยันส่ง จึงส่งจริง", "For staff-assistant email, specify report type, dates, one permitted branch or all permitted branches, XLSX/CSV and address. The assistant creates a file and proposes sending it. Review the file ID, subject and recipient, then press Confirm."),
+      bi("ไฟล์เดียวกันส่งไปยังผู้รับคนเดิมได้หนึ่งครั้ง หากผลจากผู้ให้บริการอีเมลไม่แน่ชัด ระบบจะไม่ส่งซ้ำอัตโนมัติ; ตรวจประวัติอีเมลและถามผู้รับก่อนสร้างไฟล์ใหม่", "The same file is sent to a recipient at most once. If the mail provider outcome is uncertain, the system does not resend automatically; check the mail log and recipient before creating a new file."),
+      bi("หลังส่ง ตรวจผลการส่งจากระบบและยืนยันกับผู้รับตามขั้นตอนร้าน; การสร้างไฟล์หรือกดส่งไม่ได้แปลว่านักบัญชีตรวจแล้วหรือมีการยื่นแบบ", "After sending, check the system result and confirm receipt through the shop's process. File creation or email does not mean accountant review or tax filing occurred."),
+    ],
+    check: bi("ผู้รับได้รับไฟล์ของงวดและสาขาที่ถูกต้อง พร้อมข้อยกเว้นและผู้รับผิดชอบตรวจต่อ", "The recipient has the correct period and branch scope, exceptions and a named reviewer."),
+    caution: bi("ผู้ช่วยต้องมี report.email และการยืนยันของคนก่อนส่ง; การออก e-Tax invoice เป็นอีกกระบวนการหนึ่ง ไม่ใช่การยื่น ภ.พ.30 หรือ ภ.ง.ด.3/53 อัตโนมัติ", "Assistant sending requires report.email and human confirmation. e-Tax invoice delivery is separate from filing PP.30 or PND.3/53 and does not file those returns automatically."),
+  },
+];

@@ -1,0 +1,27 @@
+.page { color: #0f1b2d; display: grid; gap: 24px; margin: 0 auto; max-width: 940px; padding: 36px 20px 72px; }
+.breadcrumb { align-items: center; color: #5b6780; display: flex; flex-wrap: wrap; gap: 8px; font-size: 14px; }
+.breadcrumb a, .related a { color: #1747d1; }
+.article { background: #fff; border: 1px solid #d9e0ec; border-radius: 22px; display: grid; gap: 22px; padding: clamp(24px, 5vw, 48px); }
+.heading { align-items: start; display: grid; gap: 10px; }
+.eyebrow { color: #1747d1; font-size: 12px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
+.heading h1 { font-size: clamp(30px, 5vw, 48px); line-height: 1.25; margin: 0; }
+.status { background: #eff6ff; border: 1px solid #93c5fd; border-radius: 999px; color: #1e40af; font-size: 12px; font-weight: 700; justify-self: start; padding: 6px 12px; }
+.lead { color: #34435b; font-size: 18px; line-height: 1.7; margin: 0; }
+.sections { display: grid; gap: 16px; }
+.sections section { border-top: 1px solid #d9e0ec; padding-top: 16px; }
+.sections h2, .related h2 { font-size: 18px; margin: 0 0 8px; }
+.sections p { color: #34435b; line-height: 1.75; margin: 0; }
+.caveat { background: #f5f7fb; border-left: 3px solid #1747d1; color: #5b6780; line-height: 1.6; margin: 0; padding: 12px 16px; }
+.related { display: grid; gap: 10px; }
+.related > div { display: flex; flex-wrap: wrap; gap: 10px; }
+.related a { background: #fff; border: 1px solid #d9e0ec; border-radius: 12px; font-weight: 700; padding: 10px 14px; }
+.page a:focus-visible { outline: 3px solid #1747d1; outline-offset: 3px; }
+:global(html.dark) .page { color: #f8fafc; }
+:global(html.dark) .article, :global(html.dark) .related a { background: #172033; border-color: #334155; }
+:global(html.dark) .lead, :global(html.dark) .sections p { color: #d4dce8; }
+:global(html.dark) .sections section { border-color: #334155; }
+:global(html.dark) .breadcrumb, :global(html.dark) .caveat { color: #b7c2d4; }
+:global(html.dark) .breadcrumb a, :global(html.dark) .related a, :global(html.dark) .eyebrow { color: #78a6ff; }
+:global(html.dark) .caveat { background: #0f172a; border-color: #78a6ff; }
+:global(html.dark) .status { background: #1e3a5f; border-color: #3b82f6; color: #dbeafe; }
+@media (max-width: 600px) { .page { padding: 24px 14px 56px; } .article { border-radius: 16px; } }

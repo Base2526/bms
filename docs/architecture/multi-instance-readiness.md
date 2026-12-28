@@ -2,13 +2,14 @@
 
 > Entry point: [CLAUDE.md](../../CLAUDE.md) · Forward-looking scale plan: [admin-scale-readiness.md](admin-scale-readiness.md)
 
-> POS-specific runtime split: [pos-runtime-readiness.md](pos-runtime-readiness.md)
+> [POS runtime readiness](pos-runtime-readiness.md) covers the dedicated counter runtime.
 
-Branch `feat/multi-instance-readiness` (2026-08). **Done: removing per-instance state so running more
-than one `web` (or `ws`) container is safe. Not done: actually deploying replicas/a load balancer** —
-every default still preserves single-instance behavior exactly; nothing here requires a new env var to
-keep working as before. `admin session` revocation, `AI conversation state`, `scheduleNewJobs()`, and
-`releaseExpiredOrders()` were checked and were already multi-instance-safe before this pass.
+Original branch `feat/multi-instance-readiness` (2026-08). **Done: removing per-instance state so
+running more than one `web` (or `ws`) container is safe. Not done: actually deploying replicas/a
+load balancer.** The 2026-12-15 security recheck changed the Redis-outage behavior of admin
+sessions and rate-limited routes to deny access. This changes availability during a Redis outage;
+healthy single-instance behavior is unchanged. `AI conversation state`, `scheduleNewJobs()`, and
+`releaseExpiredOrders()` were already multi-instance-safe in the original pass.
 
 ## What changed
 
@@ -23,11 +24,10 @@ keep working as before. `admin session` revocation, `AI conversation state`, `sc
 - **Rate limiting moved to Redis** (`lib/bms/rateLimit.ts`). It was an in-process `Map`, so the
   effective limit was `configured value × instance count`. The dangerous case isn't the 7 webhook call
   sites but `auth:*` (2 call sites in `resolvers.ts`'s `enforceAuthRateLimit`) — login brute-force
-  protection weakens directly with instance count. The Redis fallback is deliberately **not
-  fail-open**: if Redis is unreachable, it falls back to the old in-process `Map` (i.e. per-instance,
-  same as before), not to no limiting at all — unlike `lib/cache.ts`, which can fail open because a
-  cache miss just costs latency, whereas a fail-open rate limiter disables protection for the whole
-  fleet exactly when Redis has a problem. `rateLimit()` is now `async` (9 call sites updated).
+  protection weakens directly with instance count. The original per-instance fallback was removed
+  in the 2026-12-15 security recheck: Redis failure now denies rate-limited traffic across every
+  replica. The cache remains fail-open because a cache miss only costs latency. `rateLimit()` is
+  asynchronous (9 original call sites updated).
   `enforceAuthRateLimit()` fires both counters via `Promise.all`, never short-circuiting — otherwise
   someone who only rotates IPs would never accumulate on the identity-side counter.
 - **Files moved behind a storage driver** (`lib/storageDrivers/`). The part that breaks hardest without
@@ -115,18 +115,20 @@ keep working as before. `admin session` revocation, `AI conversation state`, `sc
 
 ## Not yet done / known gaps
 
-- A dedicated POS runtime is now **prepared but dormant**: `docker-compose.pos.yml` defines an
-  opt-in `pos-runtime` profile, `Caddyfile.pos-split.example` contains future path routing, and
-  `/api/pos/health` provides readiness. No active Caddy route or production replica was changed.
-  Migration `7.96` indexes device-token authentication and POS `last_seen_at` writes are throttled.
-  Activate only through the checklist in [pos-runtime-readiness.md](pos-runtime-readiness.md).
-
+- GraphQL subscriptions still use direct Redis Pub/Sub with no transactional outbox or replay. A
+  process failure after a business commit can lose an invalidation, while the legacy message-delete
+  path currently publishes before commit. The WS gateway also lacks HTTP-equivalent revocation and
+  fresh-identity checks, bounded connection/subscription controls, health/readiness, and graceful
+  drain. Keep existing polling enabled. The audited gaps and phased design are in
+  [realtime-production-audit.md](realtime-production-audit.md) and
+  [ADR 001](decisions/001-transactional-realtime-invalidation.md).
 - `STORAGE_DRIVER=s3` has not been exercised through the real app in a browser (only verified at the
   driver-contract level — no real slip has gone through `/checkout` and back through OCR on S3 yet).
 - No migration script to move existing files into a bucket (`mc mirror` / `aws s3 sync` works by hand
   since keys are unchanged).
-- No replicas/load balancer have been activated (deliberate — the optional POS service remains behind
-  an explicit Compose profile and the active Caddy config still routes POS through `web`).
+- The dedicated POS service is available through the optional `pos-runtime` Compose profile. Apply
+  migration `10.187` for indexed POS device authentication and use the staging checks in the
+  [POS runtime rollout checklist](pos-runtime-readiness.md#activation-checklist).
 - `app/api/admin/queue/db/route.ts` is leftover dead code from removing the social queue: it queries a
   `social_posts` table that no longer exists, no page calls it, it opens a second per-instance `Pool`
   with no `max`, and its guard (`if (expected && ...)`) means **anyone can call it if `ADMIN_TOKEN` isn't

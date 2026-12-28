@@ -1,4 +1,6 @@
-'use client';
+"use client";
+
+import { useUiText } from "@/lib/useUiText";
 import { gql, useQuery, useLazyQuery } from "@apollo/client";
 import { Table, Tag, Space, Alert, Button, Drawer, List, Typography, Empty } from "antd";
 import { ReloadOutlined, HistoryOutlined, MailOutlined, SlackOutlined, LineOutlined } from "@ant-design/icons";
@@ -10,6 +12,7 @@ const { Text } = Typography;
 const Q = gql`
   query {
     bmsIsPlatformAdmin
+    bmsPublicPlans { code unavailable_feature_keys }
     bmsReportSubscriptions {
       tenantId tenantName tenantSlug
       frequency sendHour sendWeekday sendDayOfMonth
@@ -52,6 +55,7 @@ function scheduleDetail(r: any, t: (key: string, vars?: Record<string, any>) => 
 }
 
 export default function ReportSchedulePage() {
+  const uiText = useUiText();
   const { t } = useI18n();
   const { data, loading, error, refetch } = useQuery(Q, { fetchPolicy: "cache-and-network" });
   const [openTenant, setOpenTenant] = useState<{ id: string; name: string } | null>(null);
@@ -61,9 +65,9 @@ export default function ReportSchedulePage() {
   const weekdayLabel = weekdayLabels(t);
   const channelLabel = channelLabels(t);
 
-  if (error) return <Alert type="error" showIcon message={t("admin_report_schedule.load_error")} description={error.message} />;
+  if (error) return <Alert closable type="error" showIcon message={t("admin_report_schedule.load_error")} description={error.message} />;
   if (data && data.bmsIsPlatformAdmin === false) {
-    return <Alert type="warning" showIcon message={t("admin_report_schedule.platform_admin_only_title")} description={t("admin_report_schedule.platform_admin_only_desc")} />;
+    return <Alert closable type="warning" showIcon message={t("admin_report_schedule.platform_admin_only_title")} description={t("admin_report_schedule.platform_admin_only_desc")} />;
   }
 
   const rows = data?.bmsReportSubscriptions || [];
@@ -107,7 +111,7 @@ export default function ReportSchedulePage() {
       render: (_: any, r: any) => (
         r.lastSentAt ? (
           <Space direction="vertical" size={0}>
-            <span style={{ fontSize: 12.5 }}>{new Date(r.lastSentAt).toLocaleString("th-TH")}</span>
+            <span style={{ fontSize: 12.5 }}>{new Date(r.lastSentAt).toLocaleString(uiText.locale)}</span>
             <Tag color={STATUS_COLOR[r.lastStatus] || "default"} style={{ width: "fit-content" }}>{r.lastStatus}</Tag>
           </Space>
         ) : <Text type="secondary" style={{ fontSize: 12.5 }}>{t("admin_report_schedule.never_sent")}</Text>
@@ -139,6 +143,10 @@ export default function ReportSchedulePage() {
         type="info" showIcon closable style={{ marginBottom: 16 }}
         message={t("admin_report_schedule.platform_notice")}
       />
+      {data?.bmsPublicPlans?.some((plan: any) => plan.unavailable_feature_keys?.includes("REPORT_SCHEDULE")) && (
+        <Alert type="warning" showIcon closable style={{ marginBottom: 16 }} data-testid="report-schedule-paused"
+          message={t("admin_billing.report_schedule_paused")} description={t("admin_report_schedule.paused_hint")} />
+      )}
 
       <Table
         rowKey="tenantId" size="middle" loading={loading}
@@ -164,7 +172,7 @@ export default function ReportSchedulePage() {
                     <Text strong>{channelLabel[d.channel] || d.channel}</Text>
                     <Text type="secondary" style={{ fontSize: 12 }}>{freqLabel[d.frequency] || d.frequency}</Text>
                   </Space>
-                  <Text type="secondary" style={{ fontSize: 12 }}>{new Date(d.createdAt).toLocaleString("th-TH")}</Text>
+                  <Text type="secondary" style={{ fontSize: 12 }}>{new Date(d.createdAt).toLocaleString(uiText.locale)}</Text>
                   {d.error && <Text type="danger" style={{ fontSize: 12 }}>{d.error}</Text>}
                 </Space>
               </List.Item>

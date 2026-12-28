@@ -25,7 +25,7 @@ export function readCookie(name: string): string | null {
 
 export function writeCookie(name: string, value: string) {
   if (typeof document === "undefined") return;
-  document.cookie = `${name}=${encodeURIComponent(value)}; path=/; samesite=lax`;
+  document.cookie = `${name}=${encodeURIComponent(value)}; path=/; samesite=lax${typeof location !== "undefined" && location.protocol === "https:" ? "; secure" : ""}`;
 }
 
 export function getThemeMode(): ThemeMode {

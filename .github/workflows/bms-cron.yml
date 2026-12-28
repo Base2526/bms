@@ -1,0 +1,223 @@
+name: BMS scheduled jobs
+
+# Docker scheduler is available via --profile scheduler. To use GitHub instead,
+# explicitly set repository variable BMS_CRON_RUNNER=github. Do not run both.
+# Manual dispatch remains available unless BMS_CRON_RUNNER=docker.
+
+# ยิง cron endpoint ที่แอปเตรียมไว้แล้วแต่ไม่เคยมีตัวเรียก
+#
+# ก่อนหน้านี้ทุก endpoint ในนี้ "พร้อมแต่ไม่มีคนยิง" — ผลจริงคือ order ที่จองสต็อก
+# ค้างไม่ถูกปล่อย, follow-up ไม่ถูกส่ง, และแต้มสะสมไม่หมดอายุ (7.96) จนกว่าจะมีคน
+# กดปุ่มในหน้าแอดมินเอง ซึ่งไม่มีใครทำทุกวัน
+#
+# ตั้งค่าที่ต้องมี (Settings → Secrets and variables → Actions):
+#   secrets.BMS_APP_BASE_URL  — URL ของ deployment จริง เช่น https://bms.example.com
+#   secrets.BMS_CRON_SECRET   — ต้องตรงกับ env BMS_CRON_SECRET ของแอป
+#
+# An enabled job fails if its credentials are missing. Run history is available at
+# /admin/operations-schedule; a configured schedule alone does not prove execution.
+#
+# ทุก endpoint idempotent (บางตัวใช้ unique index กันซ้ำ เช่นแต้มสะสม) รันซ้ำไม่เสียหาย
+# แต่ถ้ารอบก่อนยังไม่จบก็ไม่ควรทับ — จึงตั้ง concurrency ต่อกลุ่ม
+
+on:
+  schedule:
+    # ทุก 15 นาที: งานที่ค้างไว้นานแล้วลูกค้าเห็นผลทันที
+    - cron: "*/15 * * * *"
+    # ทุกต้นชั่วโมง: รายงานสรุปยอดมีชั่วโมงส่งให้แต่ละร้านเลือกเอง
+    - cron: "0 * * * *"
+    # ทุกวัน 20:00 UTC (~03:00 ตามเวลาไทย): งานกวาดข้อมูล/สรุป
+    - cron: "0 20 * * *"
+  workflow_dispatch:
+    inputs:
+      group:
+        description: "กลุ่มที่จะยิง (frequent | hourly | daily | all)"
+        required: false
+        default: "all"
+
+concurrency:
+  group: bms-cron-${{ github.event.schedule || github.event.inputs.group || 'manual' }}
+  cancel-in-progress: false
+
+jobs:
+  frequent:
+    # ยิงเฉพาะรอบ 15 นาที หรือกดเอง
+    if: >-
+      (vars.BMS_CRON_RUNNER == 'github' && github.event.schedule == '*/15 * * * *') ||
+      (vars.BMS_CRON_RUNNER != 'docker' && github.event_name == 'workflow_dispatch' &&
+       (github.event.inputs.group == 'all' || github.event.inputs.group == 'frequent'))
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        job:
+          - name: operation-checklists
+            path: /api/bms/operations/run
+          - name: tax-request-email
+            path: /api/bms/tax-invoice-requests/send-pending
+          - name: order-status-email
+            path: /api/bms/orders/status-emails/send-pending
+          - name: release-expired
+            path: /api/bms/orders/release-expired?minutes=30
+          - name: followups-run
+            path: /api/bms/followups/run
+          - name: carrier-tracking-sync
+            path: /api/bms/shipping/sync-carriers
+          # Rows carry their own tenant-local resets_at. Polling every 15 minutes honours
+          # custom reset times instead of assuming every shop resets at 04:00 Bangkok.
+          - name: menu-availability-reset
+            path: /api/bms/menu-availability/reset
+          # Recovery polling for delivery platform inbox/outbox. Production should run these
+          # continuously; this schedule prevents a stopped worker from becoming invisible.
+          - name: delivery-events-process
+            path: /api/bms/delivery/events/process
+          # Recovery for a Meta webhook request interrupted after its durable enqueue.
+          # Normal chat replies are processed immediately by the webhook route.
+          - name: meta-inbound-process
+            path: /api/bms/meta/inbound/process
+          # Bounded cached display-profile refresh for existing LINE/Facebook conversations.
+          - name: channel-profile-sync
+            path: /api/bms/channels/sync-profiles
+          - name: delivery-commands-process
+            path: /api/bms/delivery/commands/process
+          - name: delivery-intake-auto-resume
+            path: /api/bms/delivery/intake/auto-resume
+          - name: delivery-scheduled-preparation
+            path: /api/bms/delivery/scheduled-preparation
+          - name: delivery-acceptance-timeout
+            path: /api/bms/delivery/acceptance-timeout
+          # Confirmed bookings that never arrived stop occupying the operations board after their
+          # six-hour arrival window. Checked-in parties remain staff-managed WAITING/CALLED rows.
+          - name: board-game-reservation-expiry
+            path: /api/bms/board-game/reservations/expire
+          - name: board-game-reservation-reminders
+            path: /api/bms/board-game/reservations/remind
+          # Renewal uses customer-bound store credit and is transactionally idempotent per cycle.
+          - name: board-game-pass-renewals
+            path: /api/bms/board-game/pass-renewals/run
+    steps:
+      - name: POST ${{ matrix.job.name }}
+        env:
+          BASE_URL: ${{ secrets.BMS_APP_BASE_URL }}
+          CRON_SECRET: ${{ secrets.BMS_CRON_SECRET }}
+        run: |
+          if [ -z "$BASE_URL" ] || [ -z "$CRON_SECRET" ]; then
+            echo "::error::Missing BMS_APP_BASE_URL / BMS_CRON_SECRET"
+            exit 1
+          fi
+          # --fail-with-body: ให้ body ที่แอปตอบมาโผล่ใน log ด้วยตอน 4xx/5xx
+          # ไม่ใช่เห็นแค่ exit code แล้วต้องไปเดาว่าพังเพราะอะไร
+          curl --silent --show-error --fail-with-body \
+               --max-time 300 --retry 2 --retry-delay 15 \
+               -X POST "$BASE_URL${{ matrix.job.path }}" \
+               -H "x-cron-secret: $CRON_SECRET"
+
+  hourly:
+    if: >-
+      (vars.BMS_CRON_RUNNER == 'github' && github.event.schedule == '0 * * * *') ||
+      (vars.BMS_CRON_RUNNER != 'docker' && github.event_name == 'workflow_dispatch' &&
+       (github.event.inputs.group == 'all' || github.event.inputs.group == 'hourly'))
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        job:
+          - name: report-digest
+            path: /api/bms/reports/send-digest
+    steps:
+      - name: POST ${{ matrix.job.name }}
+        env:
+          BASE_URL: ${{ secrets.BMS_APP_BASE_URL }}
+          CRON_SECRET: ${{ secrets.BMS_CRON_SECRET }}
+        run: |
+          if [ -z "$BASE_URL" ] || [ -z "$CRON_SECRET" ]; then
+            echo "::error::Missing BMS_APP_BASE_URL / BMS_CRON_SECRET"
+            exit 1
+          fi
+          curl --silent --show-error --fail-with-body \
+               --max-time 300 --retry 2 --retry-delay 15 \
+               -X POST "$BASE_URL${{ matrix.job.path }}" \
+               -H "x-cron-secret: $CRON_SECRET"
+
+  daily:
+    if: >-
+      (vars.BMS_CRON_RUNNER == 'github' && github.event.schedule == '0 20 * * *') ||
+      (vars.BMS_CRON_RUNNER != 'docker' && github.event_name == 'workflow_dispatch' &&
+       (github.event.inputs.group == 'all' || github.event.inputs.group == 'daily'))
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        job:
+          # แต้มหมดอายุ (FIFO) + ทบทวนชั้นสมาชิกทุกร้านที่เปิดโปรแกรม — 7.96
+          - name: loyalty-maintenance
+            path: /api/bms/loyalty/maintenance
+          - name: channel-health
+            path: /api/bms/channels/check-health
+          - name: ai-health
+            path: /api/bms/ai/check-health
+          - name: inventory-intelligence-maintenance
+            path: /api/bms/inventory-intelligence/maintain
+          - name: ai-answer-evidence-retention
+            path: /api/bms/ai/evidence/purge-expired
+          - name: ai-request-history-retention
+            path: /api/bms/ai/history/purge-expired
+          # Private support bundles are promised to be gone after 90 days; the route deletes them.
+          - name: support-diagnostics-retention
+            path: /api/bms/support-diagnostics/purge-expired
+          # Counts expired logs only; deletes nothing until BMS_LOG_RETENTION_ENABLED=true on `web`.
+          - name: log-retention
+            path: /api/bms/log-retention/purge-expired
+          # Answers "skipped" and changes nothing while PHARMACY_INTAKE_ENABLED is false.
+          - name: pharmacy-expire-stale
+            path: /api/bms/pharmacy/assessments/expire-stale
+    steps:
+      - uses: actions/checkout@v4
+        if: matrix.job.name == 'ai-answer-evidence-retention' || matrix.job.name == 'ai-request-history-retention' || matrix.job.name == 'inventory-intelligence-maintenance'
+      - name: Purge expired AI answer evidence
+        if: matrix.job.name == 'ai-answer-evidence-retention'
+        env:
+          BASE_URL: ${{ secrets.BMS_APP_BASE_URL }}
+          BMS_CRON_SECRET: ${{ secrets.BMS_CRON_SECRET }}
+        run: |
+          if [ -z "$BASE_URL" ] || [ -z "$BMS_CRON_SECRET" ]; then
+            echo "::error::Evidence retention requires BMS_APP_BASE_URL / BMS_CRON_SECRET"
+            exit 1
+          fi
+          node --input-type=module -e 'import { runEvidenceRetention } from "./apps/web/answer-evidence-retention.mjs"; await runEvidenceRetention(process.env.BASE_URL, process.env.BMS_CRON_SECRET);'
+      - name: Purge expired AI request history
+        if: matrix.job.name == 'ai-request-history-retention'
+        env:
+          BASE_URL: ${{ secrets.BMS_APP_BASE_URL }}
+          BMS_CRON_SECRET: ${{ secrets.BMS_CRON_SECRET }}
+        run: |
+          if [ -z "$BASE_URL" ] || [ -z "$BMS_CRON_SECRET" ]; then
+            echo "::error::AI request history retention requires BMS_APP_BASE_URL / BMS_CRON_SECRET"
+            exit 1
+          fi
+          node --input-type=module -e 'import { runAiRequestHistoryRetention } from "./apps/web/answer-evidence-retention.mjs"; await runAiRequestHistoryRetention(process.env.BASE_URL, process.env.BMS_CRON_SECRET);'
+      - name: POST ${{ matrix.job.name }}
+        if: matrix.job.name != 'ai-answer-evidence-retention' && matrix.job.name != 'ai-request-history-retention' && matrix.job.name != 'inventory-intelligence-maintenance'
+        env:
+          BASE_URL: ${{ secrets.BMS_APP_BASE_URL }}
+          CRON_SECRET: ${{ secrets.BMS_CRON_SECRET }}
+        run: |
+          if [ -z "$BASE_URL" ] || [ -z "$CRON_SECRET" ]; then
+            echo "::error::Missing BMS_APP_BASE_URL / BMS_CRON_SECRET"
+            exit 1
+          fi
+          curl --silent --show-error --fail-with-body \
+               --max-time 600 --retry 2 --retry-delay 30 \
+               -X POST "$BASE_URL${{ matrix.job.path }}" \
+               -H "x-cron-secret: $CRON_SECRET"
+      - name: Evaluate inventory forecasts
+        if: matrix.job.name == 'inventory-intelligence-maintenance'
+        env:
+          BASE_URL: ${{ secrets.BMS_APP_BASE_URL }}
+          BMS_CRON_SECRET: ${{ secrets.BMS_CRON_SECRET }}
+        run: |
+          if [ -z "$BASE_URL" ] || [ -z "$BMS_CRON_SECRET" ]; then
+            echo "::error::Inventory intelligence requires BMS_APP_BASE_URL / BMS_CRON_SECRET"
+            exit 1
+          fi
+          node --input-type=module -e 'let c=null,failed=0; for(let p=0;p<100;p++){const u=new URL("/api/bms/inventory-intelligence/maintain",process.env.BASE_URL);if(c)u.searchParams.set("afterTenant",c);const r=await fetch(u,{method:"POST",headers:{"x-cron-secret":process.env.BMS_CRON_SECRET},signal:AbortSignal.timeout(600000)});if(!r.ok)throw new Error(`inventory maintenance HTTP ${r.status}`);const j=await r.json();failed+=Number(j.failed)||0;c=j.nextTenant;if(!c){if(failed)throw new Error(`inventory maintenance failed for ${failed} shop(s); see the job history`);process.exit(0)}}throw new Error("inventory maintenance exceeded bounded fleet pages")'

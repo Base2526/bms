@@ -9,6 +9,7 @@
 // =============================================================
 
 import { NextResponse } from "next/server";
+import { posPermissionDeniedMessage } from "@/lib/bms/posApprovals";
 import type { NextRequest } from "next/server";
 import {
   authenticatePosDevice,
@@ -18,17 +19,21 @@ import {
   openPosShift,
   verifyCashierPin,
 } from "@/lib/bms/pos";
+import { drawerAmountInput } from "@/lib/bms/posRouteHelpers";
+import { withRouteErrorLog } from "@/lib/log/routeError";
+import { readSmallJson } from "@/lib/bms/webhookBody";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function POST(req: NextRequest) {
+async function handlePOST(req: NextRequest) {
   const device = await authenticatePosDevice(req.headers.get("x-pos-device-token") ?? "");
   if (!device) {
     return NextResponse.json({ error: "device token ไม่ถูกต้องหรือถูกยกเลิกแล้ว" }, { status: 401 });
   }
 
-  const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+  const body = await readSmallJson(req);
+  if (!body) return NextResponse.json({ error: "ข้อมูลที่ส่งมามีขนาดใหญ่เกินไป" }, { status: 413 });
   const action = String(body.action ?? "");
   const userId = typeof body.userId === "string" ? body.userId.trim() : "";
   const pin = typeof body.pin === "string" ? body.pin : "";
@@ -45,13 +50,13 @@ export async function POST(req: NextRequest) {
 
   if (action === "open") {
     if (!(await cashierHasPermission(device.tenantId, auth.userId, "pos.shift.open"))) {
-      return NextResponse.json({ error: "พนักงานคนนี้ไม่มีสิทธิ์เปิดกะ" }, { status: 403 });
+      return NextResponse.json({ error: await posPermissionDeniedMessage(device.tenantId, "pos.shift.open") }, { status: 403 });
     }
     const result = await openPosShift({
       tenantId: device.tenantId,
       deviceId: device.id,
       openedBy: auth.userId,
-      openingFloat: Number(body.openingFloat ?? 0),
+      openingFloat: drawerAmountInput(body.openingFloat, 0),
       // บันทึกได้เฉพาะคนที่ยืนยัน PIN ในคำขอนี้ ห้ามรับ UUID เภสัชกรคนอื่นจาก body
       // จนกว่าจะมี flow ยืนยัน PIN ของเภสัชกรเวรแยกต่างหาก
       pharmacistUserId: auth.isPharmacist ? auth.userId : null,
@@ -59,19 +64,19 @@ export async function POST(req: NextRequest) {
     const status =
       result.status === "OPENED" || result.status === "ALREADY_OPEN" ? 200
       : result.status === "DEVICE_NOT_FOUND" ? 404
-      : result.status === "POLICY_NOT_READY" ? 409
+      : result.status === "POLICY_NOT_READY" || result.status === "SHOP_SUSPENDED" ? 409
       : 400;
     return NextResponse.json(result, { status });
   }
 
   if (action === "close") {
     if (!(await cashierHasPermission(device.tenantId, auth.userId, "pos.shift.close"))) {
-      return NextResponse.json({ error: "พนักงานคนนี้ไม่มีสิทธิ์ปิดกะ" }, { status: 403 });
+      return NextResponse.json({ error: await posPermissionDeniedMessage(device.tenantId, "pos.shift.close") }, { status: 403 });
     }
     const open = await getOpenPosShift(device.tenantId, device.id);
     if (!open) return NextResponse.json({ status: "NOT_OPEN" }, { status: 409 });
 
-    const counted = Number(body.countedCash);
+    const counted = drawerAmountInput(body.countedCash);
     if (!Number.isFinite(counted) || counted < 0) {
       return NextResponse.json({ error: "ต้องระบุยอดเงินที่นับได้" }, { status: 400 });
     }
@@ -87,3 +92,5 @@ export async function POST(req: NextRequest) {
 
   return NextResponse.json({ error: "action ต้องเป็น open หรือ close" }, { status: 400 });
 }
+
+export const POST = withRouteErrorLog("POST /api/pos/shift", handlePOST);

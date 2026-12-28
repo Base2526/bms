@@ -17,7 +17,7 @@
 //   เพราะเคสจริงเกิดห่างกันหลายชั่วโมง จะไม่เข้าเงื่อนไข threshold เลย
 //
 // ต้องไม่ throw เด็ดขาด — เรียกจาก catch block ของ path ที่ยังต้องตอบลูกค้าต่อ
-//   (best-effort เหมือน notifyOrderStatusEmail / publishInboxChanged)
+//   (best-effort เหมือน publishInboxChanged)
 // =============================================================
 
 import { query } from "@/lib/db";
@@ -35,6 +35,12 @@ export type BmsFailureCode =
   | "ai.loop_failed"
   /** วนเกิน MAX_ROUNDS → ลูกค้าได้ข้อความ "ประมวลผลนานเกินไป" */
   | "ai.loop_timeout"
+  /**
+   * โมเดลคืนเทิร์นที่ไม่มี text block เลย (เช่นถูกตัดที่ max_tokens กลาง tool_use)
+   * เดิมเคสนี้เงียบสนิท: usage ถูกปิดเป็น "completed" และลูกค้าได้ข้อความ
+   * "ช่วยพิมพ์ใหม่" ทั้งที่พิมพ์ถูก — ตะกร้าทั้งใบหายโดยไม่มีใครรู้
+   */
+  | "ai.empty_reply"
   /** webhook handler พังทั้งก้อน → ลูกค้าได้ข้อความขอโทษ */
   | "channel.reply_failed"
   /** ส่งข้อความออกช่องทางไม่สำเร็จ → ลูกค้าไม่ได้รับอะไรเลย */
@@ -46,12 +52,38 @@ export type BmsFailureCode =
   | "ai.context_load_failed"
   /** บันทึก state ของบทสนทนาไม่สำเร็จ → ความจำหาย ถามซ้ำ */
   | "ai.state_persist_failed"
+  | "ai.evidence_persist_failed"
+  /**
+   * ปิด usage event ไม่สำเร็จ → แถวค้างที่ status 'started' และ token เป็น NULL
+   *
+   * เดิมเคสนี้มีแต่ console.error ผลคือ **ทุกแถวใน BMS-LIVE ค้างที่ 'started'**
+   * โดยไม่มีใครรู้ (ตัวกวาด stale ไปติดป้าย 'failed' ทีหลัง ภาพจึงดูสมเหตุสมผล)
+   * แปลว่า quota/cost/รายงานทั้งชุดตาบอด และการไล่ปัญหา AI ไม่มีข้อมูลตั้งต้นเลย
+   */
+  | "ai.usage_finalize_failed"
+  /**
+   * บันทึก "เริ่มเรียก provider" ไม่สำเร็จ → `provider_calls` ค้างที่ 0
+   *
+   * ⚠️ ร้ายกว่าที่ชื่อฟัง: ตัวกวาด reservation คืน credit ให้แถวที่ `provider_calls = 0`
+   * เพราะตีความว่า "ยังไม่ได้เรียก provider" → request ที่เรียกไปแล้วจริงและเสียเงินไปแล้วจริง
+   * จะถูกคืนโควตาให้ฟรี แล้วตัวนับเดินถอยหลังโดยไม่มีใครเห็นเหตุผล
+   * incident นี้คือหลักฐานเดียวที่แยก "abort ก่อนถึง provider จริง" ออกจาก "บันทึกพลาด"
+   */
+  | "ai.provider_attempt_unrecorded"
   /** AI Pharmacy Intake: ไม่มี credentials/เกิน quota/validation retry หมด → ส่งเคสให้เภสัชกรตรวจเอง */
   | "pharmacy_ai.unavailable"
   /** AI Pharmacy Intake: ผลลัพธ์จาก AI validate ไม่ผ่านซ้ำจนครบจำนวน retry */
   | "pharmacy_ai.validation_exhausted"
   /** AI Pharmacy Intake: บันทึกสถานะ emergency ไม่สำเร็จ แต่ยังส่งคำเตือนฉุกเฉินให้ลูกค้า */
-  | "pharmacy_intake.persistence_failed";
+  | "pharmacy_intake.persistence_failed"
+  /**
+   * รับคืนสินค้าสำเร็จแล้ว แต่ออกใบลดหนี้ไม่สำเร็จ
+   *
+   * ใบลดหนี้อยู่นอกทรานแซกชันการคืนโดยตั้งใจ (ของกลับเข้าคลังและเงินคืนไปแล้วจริง)
+   * เดิมความล้มเหลวมีแค่ console.error → VAT ขายที่รายงานสูงเกินจริงเท่ายอดคืน
+   * โดยไม่มีใครรู้ · incident นี้คือสัญญาณเดียวว่าต้องไปออกใบลดหนี้ให้บิลนั้น
+   */
+  | "tax.credit_note_failed";
 
 type CatalogEntry = {
   tier: FailureTier;
@@ -78,6 +110,12 @@ const FAILURE_CATALOG: Readonly<Record<BmsFailureCode, CatalogEntry>> = {
     shopTitle: "⚠️ ผู้ช่วย AI ใช้เวลานานเกินกำหนด",
     shopMessage:
       "ระบบประมวลผลคำถามลูกค้านานเกินกำหนดจึงตอบไม่สำเร็จ รบกวนเปิดแชทตอบลูกค้าด้วยตนเอง",
+  },
+  "ai.empty_reply": {
+    tier: "A",
+    shopTitle: "⚠️ ผู้ช่วย AI ไม่ได้ตอบอะไรเลย ลูกค้าได้ข้อความขอโทษ",
+    shopMessage:
+      "ระบบ AI ประมวลผลแล้วแต่ไม่ได้ข้อความตอบกลับ (มักเกิดกับรายการสั่งซื้อหลายรายการที่คำตอบยาว) ลูกค้าพิมพ์ถูกแล้วแต่ยังไม่ได้รับคำตอบ รบกวนเปิดแชทตอบลูกค้าด้วยตนเอง",
   },
   "channel.reply_failed": {
     tier: "A",
@@ -107,6 +145,23 @@ const FAILURE_CATALOG: Readonly<Record<BmsFailureCode, CatalogEntry>> = {
     shopTitle: "ผู้ช่วย AI บันทึกความจำบทสนทนาไม่สำเร็จ",
     shopMessage: "ระบบบันทึกสถานะบทสนทนาไม่สำเร็จ AI อาจถามข้อมูลเดิมซ้ำ",
   },
+  "ai.evidence_persist_failed": {
+    tier: "B",
+    shopTitle: "บันทึกหลักฐานคำตอบ AI ไม่สำเร็จ",
+    shopMessage: "ข้อความยังถูกบันทึก แต่ข้อมูลสำหรับตรวจสอบคำตอบไม่ครบ กรุณาตรวจ schema และสถานะ AI Quality",
+  },
+  "ai.usage_finalize_failed": {
+    tier: "B",
+    shopTitle: "ระบบบันทึกการใช้งาน AI ไม่สำเร็จ",
+    shopMessage:
+      "คำตอบถูกส่งให้ลูกค้าเรียบร้อยแล้ว แต่ระบบปิดรายการบันทึกการใช้งาน AI ไม่สำเร็จ ทำให้ยอดโทเคน/ค่าใช้จ่ายของรายการนี้หายไปจากรายงาน",
+  },
+  "ai.provider_attempt_unrecorded": {
+    tier: "B",
+    shopTitle: "ระบบบันทึกจำนวนครั้งที่เรียก AI ไม่สำเร็จ",
+    shopMessage:
+      "คำตอบถูกส่งให้ลูกค้าเรียบร้อยแล้ว แต่ระบบบันทึกไม่ได้ว่ารายการนี้เรียกผู้ให้บริการ AI ไปแล้ว ยอดโควตาที่แสดงอาจต่ำกว่าที่ใช้จริง",
+  },
   "pharmacy_ai.unavailable": {
     tier: "A",
     shopTitle: "⚠️ AI Pharmacy Intake ไม่พร้อมใช้งาน — ส่งเคสให้เภสัชกรตรวจเองแล้ว",
@@ -123,6 +178,12 @@ const FAILURE_CATALOG: Readonly<Record<BmsFailureCode, CatalogEntry>> = {
     shopTitle: "⚠️ บันทึกเคสฉุกเฉินของลูกค้าไม่สำเร็จ",
     shopMessage:
       "ลูกค้าได้รับคำแนะนำให้ติดต่อฉุกเฉินแล้ว แต่ระบบบันทึกสถานะเคสไม่สำเร็จ รบกวนเปิดแชทและติดตามลูกค้าทันที",
+  },
+  "tax.credit_note_failed": {
+    tier: "B",
+    shopTitle: "รับคืนสินค้าแล้ว แต่ออกใบลดหนี้ไม่สำเร็จ",
+    shopMessage:
+      "ของกลับเข้าคลังและคืนเงินลูกค้าเรียบร้อยแล้ว แต่ระบบออกใบลดหนี้ไม่สำเร็จ ภาษีขายของเดือนนี้จะสูงกว่าความจริงเท่ายอดที่คืน รบกวนเปิดรายงานภาษีขายแล้วตรวจรายการคืนที่ไม่มีใบลดหนี้",
   },
 };
 

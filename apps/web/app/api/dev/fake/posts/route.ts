@@ -5,6 +5,7 @@ import { query } from "@/lib/db";
 import { nanoid } from "nanoid";
 import { persistWebFile } from "@/lib/storage";
 import dayjs from "dayjs";
+import { withRouteErrorLog } from "@/lib/log/routeError";
 
 export const runtime = "nodejs";
 
@@ -56,19 +57,19 @@ function makeWebFileFromBuffer(buf: Buffer, filename: string, mime: string) {
   } as unknown as File;
 }
 
-export async function POST(req: NextRequest) {
+async function handlePOST(req: NextRequest) {
   console.log("[POST] - dev fake posts with images + new fields");
 
   if (process.env.NODE_ENV === "production") {
     return NextResponse.json({ error: "Disabled in production" }, { status: 403 });
   }
 
-  const body = await req.json();
-  const { count = 5 } = body;
-
   // Admin only
   const guard = await requirePlatformAdminSeeder();
   if (!guard.ok) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+
+  const body = await req.json();
+  const { count = 5 } = body;
 
   // =============================
   // 🟦 NEW: Random author from users
@@ -184,7 +185,8 @@ export async function POST(req: NextRequest) {
       );
       const filename = `fake_${nanoid(8)}.${ext}`;
       const webFile = makeWebFileFromBuffer(buf, filename, mime);
-      const fileRow = await persistWebFile(webFile);
+      // โพสต์ปลอมของ seeder แสดงบนหน้าเว็บสาธารณะ — public เหมือนของจริง
+      const fileRow = await persistWebFile(webFile, undefined, "public");
       fileRows.push(fileRow);
     }
 
@@ -203,3 +205,5 @@ export async function POST(req: NextRequest) {
     created,
   });
 }
+
+export const POST = withRouteErrorLog("POST /api/dev/fake/posts", handlePOST);

@@ -4,12 +4,12 @@ import { cookies } from "next/headers";
 // Tab title/description only — low-visibility enough that a static Metadata export
 // wasn't worth converting to an async generateMetadata() until this pass.
 export async function generateMetadata(): Promise<Metadata> {
-  const lang = cookies().get("lang")?.value === "en" ? "en" : "th";
+  const lang = (await cookies()).get("lang")?.value === "en" ? "en" : "th";
   return {
     title:
       lang === "en"
-        ? "Review your order & submit payment | BMS"
-        : "ตรวจสอบออร์เดอร์และชำระเงิน | BMS",
+        ? "Review your order & submit payment | BMS POS+"
+        : "ตรวจสอบออร์เดอร์และชำระเงิน | BMS POS+",
     description:
       lang === "en"
         ? "Review your delivery details and submit payment for your order."

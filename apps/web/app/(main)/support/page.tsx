@@ -5,8 +5,9 @@ import { Card, Col, Form, Input, Row, Select, Typography, Button, message, Colla
 import { gql, useMutation } from "@apollo/client";
 import { useI18n } from "@/lib/i18nContext";
 import { resolveBilingual } from "@/lib/static-page-i18n";
+import { supportEmail } from "@/lib/supportEmail";
 
-const { Title, Text } = Typography;
+const { Title, Text, Link } = Typography;
 const { TextArea } = Input;
 
 const CREATE_SUPPORT_TICKET = gql`
@@ -62,7 +63,6 @@ type SupportContent = {
   contact: {
     title: string;
     emailLabel: string;
-    emailValue: string;
     hoursLabel: string;
     hoursValue: string;
     tipLabel: string;
@@ -103,7 +103,7 @@ const SUPPORT: { en: SupportContent; th: SupportContent } = {
         phone: "+66...",
         subject: "Short summary, e.g. LINE webhook is not receiving messages",
         ref: "e.g. shop slug, order id, conversation id, log id",
-        message: "Explain the BMS workflow, what you expected, and what happened.",
+        message: "Explain the BMS POS+ workflow, what you expected, and what happened.",
       },
       validation: {
         nameRequired: "Please enter your name",
@@ -114,6 +114,7 @@ const SUPPORT: { en: SupportContent; th: SupportContent } = {
         messageRequired: "Please describe your issue",
       },
       topics: [
+        { value: "account_privacy", label: "Account / privacy / data deletion" },
         { value: "channel_setup", label: "Channel setup / Webhook" },
         { value: "ai_inbox", label: "AI assistant / Inbox" },
         { value: "orders_inventory", label: "Orders / Inventory / Restock" },
@@ -126,7 +127,6 @@ const SUPPORT: { en: SupportContent; th: SupportContent } = {
     contact: {
       title: "Contact",
       emailLabel: "Email:",
-      emailValue: "support@yourdomain.com",
       hoursLabel: "Hours:",
       hoursValue: "Mon–Fri (9:00–18:00)",
       tipLabel: "Tip:",
@@ -187,7 +187,7 @@ const SUPPORT: { en: SupportContent; th: SupportContent } = {
         phone: "+66...",
         subject: "สรุปสั้น ๆ เช่น LINE webhook ไม่รับข้อความ",
         ref: "เช่น slug ร้าน, เลขออเดอร์, conversation id, log id",
-        message: "อธิบาย workflow ใน BMS, สิ่งที่คาดหวัง, และสิ่งที่เกิดขึ้นจริง",
+        message: "อธิบาย workflow ใน BMS POS+, สิ่งที่คาดหวัง, และสิ่งที่เกิดขึ้นจริง",
       },
       validation: {
         nameRequired: "กรุณากรอกชื่อ",
@@ -198,6 +198,7 @@ const SUPPORT: { en: SupportContent; th: SupportContent } = {
         messageRequired: "กรุณาอธิบายปัญหาที่พบ",
       },
       topics: [
+        { value: "account_privacy", label: "บัญชี / ความเป็นส่วนตัว / การลบข้อมูล" },
         { value: "channel_setup", label: "ตั้งค่าช่องทาง / Webhook" },
         { value: "ai_inbox", label: "ผู้ช่วย AI / Inbox" },
         { value: "orders_inventory", label: "ออเดอร์ / สต๊อก / Restock" },
@@ -210,7 +211,6 @@ const SUPPORT: { en: SupportContent; th: SupportContent } = {
     contact: {
       title: "ติดต่อ",
       emailLabel: "อีเมล:",
-      emailValue: "support@yourdomain.com",
       hoursLabel: "เวลาให้บริการ:",
       hoursValue: "จันทร์–ศุกร์ (9:00–18:00)",
       tipLabel: "ทิป:",
@@ -258,6 +258,7 @@ const SUPPORT: { en: SupportContent; th: SupportContent } = {
 export default function SupportPage() {
   const { lang } = useI18n();
   const content = resolveBilingual(SUPPORT, lang);
+  const email = supportEmail();
 
   const [form] = Form.useForm<SupportFormValues>();
   const [mutate] = useMutation(CREATE_SUPPORT_TICKET);
@@ -321,7 +322,7 @@ export default function SupportPage() {
       <Row gutter={[16, 16]}>
         <Col xs={24} md={16}>
           <Card style={{ borderRadius: 14 }}>
-            <Title level={3} style={{ marginTop: 0 }}>
+            <Title level={1} style={{ marginTop: 0, fontSize: 24 }}>
               {content.title}
             </Title>
             <Text type="secondary">
@@ -414,9 +415,9 @@ export default function SupportPage() {
             <Title level={5} style={{ marginTop: 0 }}>
               {content.contact.title}
             </Title>
-            <div style={{ marginBottom: 8 }}>
-              <Text type="secondary">{content.contact.emailLabel}</Text> <Text>{content.contact.emailValue}</Text>
-            </div>
+            {email && <div style={{ marginBottom: 8 }}>
+              <Text type="secondary">{content.contact.emailLabel}</Text> <Link href={`mailto:${email}`}>{email}</Link>
+            </div>}
             <div style={{ marginBottom: 8 }}>
               <Text type="secondary">{content.contact.hoursLabel}</Text> <Text>{content.contact.hoursValue}</Text>
             </div>
