@@ -27,12 +27,14 @@ test("the server never builds, migrates, prunes or touches other containers", ()
   const ups = remote.match(/compose up .*/g) ?? [];
   assert.equal(ups.length, 1);
   assert.match(ups[0], /^compose up -d --no-build --no-deps web ws /);
-  assert.doesNotMatch(remote, /compose build|docker build|remove-orphans|docker image rm|docker rmi -|prune|compose (?:down|restart|stop)|db\/migrations/);
-  assert.deepEqual(remote.match(/\brm -\S+ .*?(?=;|$)/gm), ['rm -f "$STATE"/*.dump.partial', 'rm -f "$ARCHIVE"', 'rm -f "$STATE/prepared"', 'rm -f "$ARCHIVE"', 'rm -f "$ARCHIVE"']);
+  assert.doesNotMatch(remote, /compose build|docker build|remove-orphans|docker image rm|docker rmi -|prune|compose (?:down|restart|stop)|psql[^\n]*db\/migrations/);
+  assert.match(remote, /stage_migrations_now\(\)/);
+  assert.doesNotMatch(remote, /git fetch|git merge|update_code/);
+  assert.doesNotMatch(remote, /rm -rf -- "\$DIR"(?:["\s;]|$)/);
 });
 
 test("nothing can be switched before the running images are kept and a backup is verified", () => {
-  inOrder(body("prepare_now"), "docker image inspect", "docker tag \"$image\"", "sha256sum -c", "docker load", 'rm -f "$ARCHIVE"', "revision_of", "\n  backup\n", "/prepared");
+  inOrder(body("prepare_now"), "stage_runtime_bundle", "docker image inspect", "docker tag \"$image\"", "sha256sum -c", "docker load", 'rm -f "$ARCHIVE"', "revision_of", "\n  backup\n", "/prepared");
   inOrder(body("backup"), "pg_dump", "die", "pg_restore -l", "bms_orders", "pg_restore -f /dev/null", "die", "mv ");
 });
 
@@ -63,8 +65,8 @@ test("a Mac can deploy: no GNU-only command, and never an image for another proc
 
 test("an upload never outlives a failed round, on the server or on this machine", () => {
   // Every way prepare can fail: before the detached half starts, and inside it.
-  inOrder(body("start"), "flock -n 9 || die", "! (update_code)", 'rm -f "$ARCHIVE"', "exit 1", "setsid nohup");
-  inOrder(body("ended"), '[ "$ACTION" != prepare-now ] || rm -f "$ARCHIVE"', "last-result");
+  inOrder(body("start"), "flock -n 9 || die", "echo running", 'setsid nohup bash "$SCRIPT_PATH"', '"$NOTE64" >', "exec 9>&-");
+  inOrder(body("ended"), 'if [ "$ACTION" = prepare-now ]; then rm -f "$ARCHIVE" "$BUNDLE_ARCHIVE"; fi', "last-result");
   assert.match(remote, /\*-now\) trap 'ended \$\?' EXIT/);
   // Never completed: the server removes it alone, and the next round clears what a reboot left behind.
   assert.match(local, /setsid sh -c 'while sleep 60 && \[ -f \$2 \]; do find \$2 -mmin \+30 -delete; done'/);
@@ -87,7 +89,7 @@ test("every result gets one dated line, and success only after the new release a
 
 test("typed text in the history cannot become a command, a second field or a second line", () => {
   // Names and reasons cross the SSH command line only as base64, and both halves check that.
-  assert.match(local, /bash -s -- [^\n]*\$\{FROM:-unknown\} \$WHO64 \$NOTE64\}"/);
+  assert.match(local, /bash -s -- \$action \$DIR \$commit \$image_sha \$bundle_sha \$id \$\{FROM:-unknown\} \$WHO64 \$NOTE64/);
   assert.match(local, /^encoded\(\) .*base64/m);
   assert.ok(body("main").includes('[[ "$WHO64$NOTE64" =~ ^[A-Za-z0-9+/=-]+$ ]] || die'));
   assert.match(body("plain"), /base64 -d .*tr -d '\\000-\\037\\177\|' \| tr -s ' '/);
@@ -105,8 +107,8 @@ test("the copy of the history on this machine only grows, and works without the 
 });
 
 test("a dropped connection stops neither the backup nor the switch, and never starts them twice", () => {
-  inOrder(body("start"), "flock -n 9 || die", "(update_code) 9>&-", 'setsid nohup bash deploy/cloud/remote.sh "$ACTION-now"', '"$JOB" "$FROM" "$WHO64" "$NOTE64" >', "exec 9>&-");
-  assert.ok(body("main").includes('prepare|switch|rollback) [ -f "$STATE/$JOB.log" ] || start; follow ;;'));
+  inOrder(body("start"), "flock -n 9 || die", "echo running", 'setsid nohup bash "$SCRIPT_PATH" "$ACTION-now"', '"$JOB" "$FROM" "$WHO64" "$NOTE64" >', "exec 9>&-");
+  assert.ok(body("main").includes('prepare|switch|rollback|trim) [ -f "$STATE/$JOB.log" ] || start; follow ;;'));
   // Only ssh's own failure (255) is asked again, always with the same job name.
   const job = /^job\(\) \{.*\n([\s\S]*?)^\}/m.exec(local)?.[1] ?? "";
   inOrder(job, 'id="$1-', "for try in", '"$id" | tee "$log" || code=$?', '[ "$code" = 255 ] || return "$code"');
@@ -167,14 +169,14 @@ ${steps}`], { encoding: "utf8" });
   // The server skips the upload only for the same digest, and checks it again after loading.
   assert.match(local, /if \[ "\$\(value HAS_IMAGES\)" = yes \] && \[ "\$\(value IMAGE_PUBLIC\)" = "\$PUBLIC" \]; then/);
   assert.match(body("status"), /echo "IMAGE_PUBLIC=\$\(public_of "myapp-web:\$SHORT"\)"/);
-  inOrder(body("prepare_now"), "docker load", '[ "$(public_of "myapp-web:$SHORT")" = "$(public_args | sha256sum | cut -c1-16)" ]', "|| die", "\n  backup\n");
+  inOrder(body("prepare_now"), "docker load", '[ "$(public_of "myapp-web:$SHORT")" = "$(public_args "$RUNTIME/releases/$SHORT" | sha256sum | cut -c1-16)" ]', "|| die", "\n  backup\n");
   // Both halves digest the same lines in the same order, and neither prints one.
   const lines = "grep -E '^ {8}NEXT_PUBLIC_[A-Z0-9_]+:'";
-  assert.ok(local.includes(`compose config web 2>/dev/null | ${lines}`) && remote.includes(`compose config web </dev/null | ${lines} | LC_ALL=C sort`));
+  assert.ok(local.includes(`compose config web 2>/dev/null | ${lines}`) && remote.includes(`compose_at "$files" config web </dev/null | ${lines} | LC_ALL=C sort`));
   assert.match(local, /^PUBLIC=\$\(printf '%s\\n' "\$LOCAL_ARGS" \| LC_ALL=C sort \| sha256 \| cut -c1-16\)$/m);
   const uses = (text: string, name: string) => text.split("\n").filter((line) => line.includes(name)).length;
   assert.equal(uses(local, "$LOCAL_ARGS"), 3, "digest, per-name check and the site address: a new use may print a value");
-  assert.equal(uses(remote, "public_args"), 3, "definition, per-name digest and the image check");
+  assert.equal(uses(remote, "public_args"), 3, "definition, active digest and release image check");
   assert.match(body("status"), /public_args \| while IFS= read -r line; do\n\s+name=\$\{line%%:\*\}; echo "ARG \$\{name\/\/ \/\} \$\(printf '%s' "\$line" \| sha256sum \| cut -c1-16\)"\n\s+done/);
   // The label reaches the image, and only the web image embeds these values.
   assert.match(read("docker-compose.prod.yml"), /^ {8}BMS_PUBLIC_CONFIG_DIGEST: \$\{BMS_PUBLIC_CONFIG_DIGEST:-unknown\}$/m);
@@ -198,7 +200,7 @@ echo READY`], { encoding: "utf8" }).stdout;
 });
 
 test("nothing is sent before the checks pass, and the switch needs a typed yes", () => {
-  inOrder(local, "remote status", "READINESS_DONE", "MISSING=", "--migrations-done", '[ -z "$BLOCKED" ] || stop', "compose build", 'upload "$ARCHIVE"', "job prepare", "confirm ", "job switch");
+  inOrder(local, "remote status", "READINESS_DONE", "MISSING=", "--migrations-done", '[ -z "$BLOCKED" ] || stop', "compose build", 'upload "$ARCHIVE"', 'upload "$BUNDLE_ARCHIVE"', "job prepare", "confirm ", "job switch", "job trim");
   // Anything but a plain yes is asked again; no answer, "no" and five wrong answers all stop.
   const confirm = /^confirm\(\) \{.*\n([\s\S]*?)^\}/m.exec(local)?.[1] ?? "";
   inOrder(confirm, "for try in 1 2 3 4 5", 'read -r answer || return 1', "in yes) return 0 ;; no) return 1 ;; esac", "done", "return 1");
@@ -213,6 +215,8 @@ test("a dropped upload continues, and both halves name the archive by its checks
   assert.doesNotMatch(local, /\bprogress\b/);
   assert.ok(local.includes('"bms-$SHORT-${ARCHIVE_SHA:0:12}.tar.gz"'));
   assert.ok(remote.includes('"$HOME/bms-$SHORT-${ARCHIVE_SHA:0:12}.tar.gz"'));
+  assert.ok(local.includes('"bms-bundle-$SHORT-${BUNDLE_SHA:0:12}.tar.gz"'));
+  assert.ok(remote.includes('"$HOME/bms-bundle-$SHORT-${RUNTIME_SHA:0:12}.tar.gz"'));
 });
 
 test("every SSH connection waits its turn, so the network does not take a deployment for a scan", () => {
@@ -233,8 +237,8 @@ test("Windows and Mac each have a complete guide, and its examples quote the rea
   const windows = read("docs/manual/cloud-deploy-windows.md");
   const mac = read("docs/manual/cloud-deploy-mac.md");
   const shared = read("docs/architecture/cloud-deploy.md");
-  for (const option of ["", " -Check", " -Rollback", " -History", " -MigrationsDone"]) assert.match(windows, new RegExp(`deploy\\.ps1${option}$`, "m"));
-  for (const option of ["", " --check", " --rollback", " --history", " --migrations-done"]) assert.match(mac, new RegExp(`deploy\\.sh${option}$`, "m"));
+  for (const option of ["", " -Check", " -Rollback", " -History", " -StageMigrations", " -MigrationsDone"]) assert.match(windows, new RegExp(`deploy\\.ps1${option}$`, "m"));
+  for (const option of ["", " --check", " --rollback", " --history", " --stage-migrations", " --migrations-done"]) assert.match(mac, new RegExp(`deploy\\.sh${option}$`, "m"));
   assert.doesNotMatch(windows, /deploy\.sh|```bash/);
   assert.doesNotMatch(mac, /deploy\.ps1|```powershell/);
   // Every Thai phrase shown as script output, or listed as an error message, must still be in the scripts.

@@ -13,11 +13,18 @@ It owns timing and dispatch only: all SQL, tenant selection, permissions, busine
 idempotency and `recordJobRun()` remain in the Web services. It receives no database,
 AI-provider or GitHub credentials and has no host ports or Docker socket.
 
-The service builds the `scheduler` target in `apps/web/Dockerfile`. This target uses Node 22,
+The service builds the `scheduler` target in `apps/web/Dockerfile`. This target uses Node 24,
 the committed Web dependency lock, the existing `sharedRedisClient`, and the scheduler files;
 it does not compile Next.js. The final/default Dockerfile target is still the Web application.
 
-## Enable on an existing Cloud/self-hosted Compose deployment
+## Cloud deployment boundary
+
+The Cloud deploy script currently publishes `web` and `ws`; it does not publish the optional scheduler image.
+The inspected Cloud server does not have a running `scheduler` container. Do not build this image on that production host:
+the server has too little memory for application builds, and the source checkout is removed after the runtime image switch.
+Before enabling the Docker scheduler on Cloud, add a local-build/image-transfer/rollback path for this target.
+
+## Enable on a self-hosted Compose checkout
 
 1. Select one scheduler owner. Set GitHub repository **variable** `BMS_CRON_RUNNER=docker`
    before starting this service and wait for any existing BMS scheduled jobs to finish.

@@ -274,10 +274,10 @@ deploy/cloud/deploy.sh --check
 **ตัวอย่างเมื่อพร้อม:**
 
 ```text
-== 1/6 ตรวจโค้ดบนเครื่องนี้
+== 1/8 ตรวจโค้ดบนเครื่องนี้
 commit a1b2c3d4e: Merge pull request #530 from Base2526/fix/example
 
-== 2/6 ตรวจเซิร์ฟเวอร์และ migration (อ่านอย่างเดียว)
+== 2/8 ตรวจเซิร์ฟเวอร์และ migration (อ่านอย่างเดียว)
 กำลังรัน web 4f2af9087 · ws 4f2af9087 · ผล deploy ล่าสุด OK-4f2af9087
 ดิสก์ว่าง: ที่เก็บไฟล์สำรอง 12240 MB · Docker 15800 MB
 ประวัติ deploy ล่าสุด:
@@ -332,10 +332,10 @@ deploy/cloud/deploy.sh
 **ช่วง build และส่งไฟล์:**
 
 ```text
-== 3/6 build บนเครื่องนี้
+== 3/8 build บนเครื่องนี้
 [+] Building ...
 
-== 4/6 ส่งไปเซิร์ฟเวอร์
+== 4/8 ส่ง image ไปเซิร์ฟเวอร์
 เว้นช่วงก่อนต่อ SSH ครั้งถัดไป 42 วินาที
   ส่งแล้ว 45 จาก 203 MB
   ส่งแล้ว 128 จาก 203 MB
@@ -349,7 +349,9 @@ deploy/cloud/deploy.sh
 **ช่วงสำรองฐาน:**
 
 ```text
-== 5/6 สำรองฐานและเตรียมรุ่นใหม่ (เว็บยังเป็นรุ่นเดิม)
+== 5/8 เตรียม runtime config
+
+== 6/8 สำรองฐานและเตรียมรุ่นใหม่ (เว็บยังเป็นรุ่นเดิม)
 ROLLBACK=rollback-20270105-211502
 BACKUP=/root/bms-deploy/bms-before-a1b2c3d4e-20270105-211502.dump (48M)
 RESULT=PREPARED-a1b2c3d4e
@@ -371,7 +373,7 @@ RESULT=PREPARED-a1b2c3d4e
 **ตัวอย่างเมื่อสำเร็จ:**
 
 ```text
-== 6/6 สลับรุ่นและตรวจผล (ถ้ารุ่นใหม่ไม่ตอบ จะย้อนกลับเอง)
+== 7/8 สลับรุ่นและตรวจผล (ถ้ารุ่นใหม่ไม่ตอบ จะย้อนกลับเอง)
  Container bms-web-1 Recreate
  Container bms-ws-1 Recreate
  Container bms-ws-1 Started
@@ -381,6 +383,10 @@ RESULT=OK-a1b2c3d4e
 ลบ image เก่า myapp-web:2d142e25d
 ลบ image เก่า myapp-ws:2d142e25d
 ลบ image เก่าบนเครื่องนี้ myapp-web:4f2af9087
+
+== 8/8 เก็บ source checkout ที่ไม่จำเป็นบนเซิร์ฟเวอร์
+SOURCE_TRACKED_FILES_REMOVED=NNN
+GIT_CHECKOUT_REMOVED=yes
 
 == เสร็จแล้ว: production ใช้ a1b2c3d4e
 ลอง login และขายหนึ่งบิล ถ้ามีปัญหาย้อนกลับด้วย --rollback
@@ -433,8 +439,13 @@ migration ที่ใหม่กว่ารุ่นที่รันอย�
 หยุด: ยัง deploy ไม่ได้ แก้รายการ ✗ ก่อน
 ```
 
-1. ทำตาม[ตัวอย่างรัน migration](../architecture/cloud-deploy.md#ตัวอย่างรัน-migration) บนเซิร์ฟเวอร์
-2. กลับมาที่เครื่องนี้แล้ว deploy ด้วย:
+1. จาก Mac ส่งไฟล์ migration ไปยังเซิร์ฟเวอร์ก่อน (ไม่เปลี่ยนฐานหรือเว็บ):
+
+   ```bash
+   deploy/cloud/deploy.sh --stage-migrations
+   ```
+
+2. ทำตาม[ตัวอย่างรัน migration](../architecture/cloud-deploy.md#ตัวอย่างรัน-migration) บนเซิร์ฟเวอร์ แล้วกลับมาที่เครื่องนี้ deploy ด้วย:
 
    ```bash
    deploy/cloud/deploy.sh --migrations-done

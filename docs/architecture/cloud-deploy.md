@@ -3,7 +3,10 @@
 เซิร์ฟเวอร์ production มีแรม 1.9 GB แต่ build ของ `web` ต้องใช้มากกว่า 5 GB **ห้าม build บนเซิร์ฟเวอร์** (`up --build`):
 2026-12-24 build ล้มด้วย exit 137 และการ build ซ้ำทำให้ image ของ `ws` ที่กำลังรันหายไปจนต้องกู้จาก container
 
-สคริปต์ build บนเครื่องนักพัฒนา ส่ง image ขึ้นไป แล้วสลับเฉพาะ `web` กับ `ws`
+สคริปต์ build บนเครื่องนักพัฒนา ส่ง image และ runtime Compose config ขึ้นไป แล้วสลับเฉพาะ `web` กับ `ws`.
+Production ไม่ต้องมี Git checkout หรือ application source tree เพื่อรันหรือ deploy ต่อไป: เก็บ image, Compose release ปัจจุบัน/ย้อนกลับ,
+`.env.prod`, migration SQL, `db/init.sql`, Dockerfiles สำหรับ Compose, Caddy config, `storage/` และ `releases/` ไว้. Runtime deploy script อยู่ใน `~/bms-deploy/`.
+ไฟล์ `.env*`, custom Caddyfile, dump ฐาน และข้อมูล `storage/` ไม่ถูก cleanup script แตะต้อง.
 
 ## เลือกคู่มือตามเครื่องที่ใช้
 
@@ -24,21 +27,22 @@
 ## ลำดับและจุดที่หยุด
 
 1. **โค้ด:** ต้องอยู่ที่ `develop` ตรงกับ `origin/develop` และไม่มีไฟล์ค้าง
-2. **เซิร์ฟเวอร์ (อ่านอย่างเดียว):** หยุดเมื่อฐานขาด migration ตาม `db/checks/schema-readiness.sql`, มีไฟล์ migration ใหม่กว่ารุ่นที่รัน
-   แต่ยังไม่ยืนยัน, ค่า `NEXT_PUBLIC_*` สองเครื่องไม่ตรงกัน, ดิสก์ไม่พอ หรือมี build/deploy อื่นค้าง
+2. **เซิร์ฟเวอร์ (อ่านอย่างเดียว):** หยุดเมื่อฐานขาด migration ตาม `db/checks/schema-readiness.sql`, มี migration ใหม่ที่ยังไม่ยืนยันว่าใช้แล้ว,
+   ค่า `NEXT_PUBLIC_*` สองเครื่องไม่ตรงกัน, ดิสก์ไม่พอ หรือมี deploy อื่นค้าง
 3. **Build** `ws` แล้ว `web` ทีละตัว ใช้ image เดิมต่อเมื่อ commit และค่า `NEXT_PUBLIC_*` ตรงกับตอน build เท่านั้น
-   (image เก็บ digest ของค่า ไม่เก็บค่า) · 4. **ส่ง** พร้อม checksum ถ้าเน็ตหลุดจะส่งต่อจากที่ค้างเอง
+   (image เก็บ digest ของค่า ไม่เก็บค่า) · 4. **ส่ง** image พร้อม checksum ถ้าเน็ตหลุดจะส่งต่อจากที่ค้างเอง
    (อย่าเปิดตัวแสดงเปอร์เซ็นต์ของ `sftp`: บน Git for Windows ทำให้ไฟล์เพี้ยนและหลุดกลางทาง พบ 2026-12-24)
-5. **เตรียม:** ติดแท็ก `rollback-<เวลา>` ให้ image ที่รันอยู่ โหลด image ใหม่แล้วลบไฟล์ที่ส่งมา เทียบค่า `NEXT_PUBLIC_*` ใน image กับเซิร์ฟเวอร์อีกครั้ง สำรองฐาน และอ่านไฟล์สำรองจนจบ ถ้าไม่ผ่านจะหยุด เว็บยังเป็นรุ่นเดิม
-6. **พิมพ์ `yes`** จึงสลับ (`no` คือหยุด อย่างอื่นจะถามใหม่ไม่เกิน 5 ครั้ง) เว็บและ POS หลุดช่วงสั้น ๆ ถ้ารุ่นใหม่ไม่ตอบใน 2 นาทีจะย้อนกลับเอง
+5. **ส่งและตรวจ runtime config** ที่ผูกกับ commit แล้ว จากนั้นติดแท็ก `rollback-<เวลา>` ให้ image ที่รันอยู่ โหลด image ใหม่, เทียบค่า `NEXT_PUBLIC_*`, สำรองฐาน และอ่านไฟล์สำรองจนจบ ถ้าไม่ผ่านจะหยุด เว็บยังเป็นรุ่นเดิม
+6. **พิมพ์ `yes`** จึงสลับ Compose release และ `web`/`ws` (`no` คือหยุด อย่างอื่นจะถามใหม่ไม่เกิน 5 ครั้ง). เว็บและ POS หลุดช่วงสั้น ๆ; ถ้ารุ่นใหม่ไม่ตอบใน 2 นาทีจะย้อนทั้ง image และ Compose release กลับเอง
+7. หลังเว็บผ่าน health check สคริปต์ลบเฉพาะไฟล์ที่ Git ติดตามและไม่อยู่ใน runtime allowlist แล้วลบ `.git`. ข้อมูล ignored/untracked ไม่ถูกลบ. ขั้นนี้ทำครั้งเดียว.
 
 ขั้น 5, 6 และการย้อนกลับทำงานต่อบนเซิร์ฟเวอร์แม้ SSH หลุด สคริปต์จะต่อกลับไปดูผลเองสูงสุด 10 ครั้ง และไม่เริ่มงานเดิมซ้ำ
 ถ้ายังต่อไม่ได้ ดูผลภายหลังด้วยคำสั่งตรวจ (บรรทัด "ผล deploy ล่าสุด") log อยู่ใน `~/bms-deploy/`
 
 ## ตารางแก้ปัญหา
 
-ข้อความหลัง `หยุด:` หรือ `✗` บอกสาเหตุ เรียกคำสั่งเดิมซ้ำได้เสมอหลังแก้ ชื่อตัวเลือกบน Windows คือ `-Check`, `-Rollback`, `-History`, `-MigrationsDone`
-ส่วน Mac คือ `--check`, `--rollback`, `--history`, `--migrations-done`
+ข้อความหลัง `หยุด:` หรือ `✗` บอกสาเหตุ เรียกคำสั่งเดิมซ้ำได้เสมอหลังแก้ ชื่อตัวเลือกบน Windows คือ `-Check`, `-Rollback`, `-History`, `-StageMigrations`, `-MigrationsDone`
+ส่วน Mac คือ `--check`, `--rollback`, `--history`, `--stage-migrations`, `--migrations-done`
 
 | ข้อความ | สาเหตุ | ทำอย่างไร |
 | --- | --- | --- |
@@ -58,7 +62,6 @@
 | `ส่งไฟล์ไม่สำเร็จ` | เน็ตหลุดหลายครั้ง | เรียกคำสั่งเดิมเมื่อเน็ตปกติ ไฟล์ที่ค้างบนเซิร์ฟเวอร์จะถูกลบเอง |
 | `โหลด image ไม่สำเร็จ` | มักเป็นเพราะดิสก์ของ Docker เต็ม | ดู `df -h` บนเซิร์ฟเวอร์ ไฟล์ที่ส่งถูกลบแล้ว เว็บยังเป็นรุ่นเดิม |
 | `ไฟล์ image ที่ส่งมาไม่ถูกต้อง` | ไฟล์เสียระหว่างส่ง | เรียกคำสั่งเดิม สคริปต์ส่งใหม่ เว็บยังเป็นรุ่นเดิม |
-| `ไฟล์ที่ git ติดตามบนเซิร์ฟเวอร์ถูกแก้ไว้` | มีคนแก้โค้ดบนเซิร์ฟเวอร์ตรง ๆ | ดู `git diff` บนเซิร์ฟเวอร์ และถามก่อนทิ้ง |
 | `ไม่ใช่ yes หรือ no` | มีตัวอักษรอื่นติดมา บางตัวมองไม่เห็น | เปลี่ยนแป้นพิมพ์เป็นภาษาอังกฤษแล้วพิมพ์ใหม่ |
 | `ไม่ตรงกับประวัติล่าสุด` | มีคนเปลี่ยน container โดยไม่ผ่านสคริปต์ | ถามคนที่ดูแลเซิร์ฟเวอร์ก่อน deploy ทับ |
 | `รุ่นใหม่ไม่พร้อมใช้งาน` แล้ว `กำลังย้อนกลับไปรุ่นเดิม` | รุ่นใหม่เปิดไม่ขึ้น | สคริปต์ย้อนให้เอง เก็บ log ที่แสดงส่งให้ผู้พัฒนา |
@@ -73,12 +76,12 @@
 1. หยุดทุกอย่างที่ต่อ SSH จากเครื่องนี้ แล้วรอ 15 นาที การลองซ้ำอาจทำให้ถูกบล็อกนานขึ้น
 2. ลองคำสั่งตรวจครั้งเดียว ถ้าใช้ได้จึง deploy
 3. ถ้ายังเป็นซ้ำ ให้ IT อนุญาต SSH จากเครื่องนี้ไปยังเซิร์ฟเวอร์ อย่าปิดโปรแกรมความปลอดภัยเอง
-4. ถ้าต้องย้อนรุ่นด่วนขณะต่อ SSH ไม่ได้ ใช้ Console บนเว็บ DigitalOcean ในโฟลเดอร์โปรเจกต์:
-   `bash deploy/cloud/remote.sh rollback "$PWD" none`
+4. ถ้าต้องย้อนรุ่นด่วนขณะต่อ SSH ไม่ได้ ใช้ Console บนเว็บ DigitalOcean:
+   `bash ~/bms-deploy/remote.sh rollback /var/www/ftp/bms none none none`
 
 ## เมื่อเซิร์ฟเวอร์ reboot
 
-- `postgres`, `redis`, `ws`, `web` ตั้ง `restart: unless-stopped` ใน `docker-compose.prod.yml` ค่านี้มีผลเมื่อ container ถูกสร้างใหม่
+- `postgres`, `redis`, `ws`, `web` ตั้ง `restart: unless-stopped` ใน `runtime/current/docker-compose.prod.yml` ค่านี้มีผลเมื่อ container ถูกสร้างใหม่
   container ที่รันอยู่ก่อนหน้าให้ตั้งด้วย `docker update --restart unless-stopped <ชื่อ>` (ไม่ restart) · ตัวที่สั่งหยุดเองจะไม่กลับมา
 - Caddy ที่รับเว็บอยู่ในโปรเจกต์ `whosscam2` ต้องตั้งแยก
 - พอร์ตฐานข้อมูลถูกปิดจากอินเทอร์เน็ตด้วย `bms-block-db-ports.service` ซึ่งทำงานก่อน Docker (ufw กันพอร์ตที่ Docker เปิดไม่ได้)
@@ -88,7 +91,7 @@
 | ที่ไหน | ลบ | เก็บ |
 | --- | --- | --- |
 | เครื่องที่ deploy (Windows หรือ Mac) | `.test-output/deploy/bms-*.tar.gz` (ทุกครั้งที่สคริปต์จบ) และ image `myapp-*` รุ่นเก่า | รุ่นล่าสุดและ build cache |
-| เซิร์ฟเวอร์ | image ที่ชื่อเป็นเลข commit 9 ตัวหรือ `rollback-<วันที่>-<เวลา>` | รุ่นที่รันอยู่ รุ่นย้อนกลับล่าสุด image ที่ตั้งชื่อเอง และไฟล์สำรองฐานทุกไฟล์ |
+| เซิร์ฟเวอร์ | หลังสลับครั้งแรกสำเร็จ: source/docs/test ที่ Git ติดตามและ `.git`; หลังสลับครั้งต่อไป: runtime config release กับ image รุ่นเก่า | Compose ปัจจุบัน/รุ่นย้อนกลับ, Docker images, `.env*`, Caddy config/certs, migrations, database dump, `storage/`, `releases/`, ไฟล์ผู้ใช้ และไฟล์สำรองฐาน |
 
 ย้อนกลับได้หนึ่งรุ่น ถ้าต้องการรุ่นที่เก่ากว่านั้นต้อง build ใหม่จาก git · ถ้าสลับไม่สำเร็จจะไม่ลบ image · ห้ามใช้ `docker system prune`
 
@@ -130,7 +133,7 @@
 | --- | --- |
 | ผล | **สำเร็จ** เขียนหลังรุ่นใหม่รันและตอบแล้วเท่านั้น ไม่ได้แปลว่าทดสอบขายแล้ว · **เตรียมแล้ว** คือสำรองฐานและโหลด image แล้วแต่ยังไม่สลับ คำสั่งดูประวัติซ่อนบรรทัดนี้เมื่อรุ่นเดียวกันมีผลตามมา |
 | version | เลข commit 9 ตัว ดูรายละเอียดด้วย `git show <commit>` |
-| ล้มเหลว ขั้นเตรียม | ในวงเล็บคือจุดที่หยุด: ดึงโค้ด, เก็บรุ่นเดิม, โหลด image หรือสำรองฐาน |
+| ล้มเหลว ขั้นเตรียม | ในวงเล็บคือจุดที่หยุด: ตรวจ runtime bundle, เก็บรุ่นเดิม, โหลด image หรือสำรองฐาน |
 | โดย | `git config user.name` ของเครื่องที่สั่ง ตั้งเองได้ จึงใช้ดูย้อนหลัง ไม่ใช่หลักฐานยืนยันตัว |
 | key | ลายนิ้วมือ SSH key ที่ `sshd` เห็นจริง เทียบกับ `ssh-keygen -lf ~/.ssh/id_ed25519.pub` ของแต่ละเครื่อง แต่ละเครื่องต้องใช้ key ของตัวเอง |
 | สลับใน | เวลาตั้งแต่เริ่มเปลี่ยน container จนรุ่นใหม่ตอบ เว็บหลุดไม่เกินช่วงนี้ |
@@ -180,15 +183,18 @@ ssh -N -L 15433:127.0.0.1:5433 <user>@<server>
 ## ตัวอย่างรัน migration
 
 migration เปลี่ยนฐานข้อมูลจริง และการย้อนรุ่นเว็บไม่ย้อนฐานให้ ทำนอกช่วงขาย ทีละไฟล์ตามเลข ตัวอย่างใช้ `10.186__bms_example.sql`
-ทุกคำสั่งในหัวข้อนี้รัน**บนเซิร์ฟเวอร์** ในโฟลเดอร์โปรเจกต์
+คำสั่ง stage รันจากเครื่องนักพัฒนา; คำสั่งอ่านและรัน SQL รันบนเซิร์ฟเวอร์ใน `/var/www/ftp/bms`.
 
-1. ดึงไฟล์ migration ลงเซิร์ฟเวอร์ ขั้นนี้ไม่เปลี่ยนเว็บที่รันอยู่:
+1. จากเครื่องนักพัฒนา ส่งไฟล์ migration ที่ commit แล้วไปยังเซิร์ฟเวอร์. ขั้นนี้ไม่แตะฐานหรือเว็บ:
 
    ```bash
-   git pull --ff-only
+   deploy/cloud/deploy.sh --stage-migrations
    ```
 
-2. อ่านหัวไฟล์ ดูว่าต้องมีอะไรก่อน แก้หรือลบข้อมูลไหม และรันซ้ำได้หรือไม่:
+   Windows ใช้ `powershell -ExecutionPolicy Bypass -File deploy/cloud/deploy.ps1 -StageMigrations`.
+   คำสั่งนี้ส่งไฟล์ที่ยังไม่มีเท่านั้น และปฏิเสธการแก้ migration ที่มีอยู่แล้ว.
+
+2. บนเซิร์ฟเวอร์ อ่านหัวไฟล์ ดูว่าต้องมีอะไรก่อน แก้หรือลบข้อมูลไหม และรันซ้ำได้หรือไม่:
 
    ```bash
    head -40 db/migrations/10.186__bms_example.sql
@@ -197,28 +203,28 @@ migration เปลี่ยนฐานข้อมูลจริง และ
 3. สำรองฐาน:
 
    ```bash
-   (umask 077; docker compose --env-file .env.prod -f docker-compose.yml -f docker-compose.prod.yml exec -T postgres \
+   (umask 077; docker compose --project-directory /var/www/ftp/bms --env-file .env.prod -f runtime/current/docker-compose.yml -f runtime/current/docker-compose.prod.yml exec -T postgres \
      sh -c 'exec pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > ~/bms-before-10.186.dump)
    ```
 
 4. อ่านไฟล์สำรองจนจบ ต้องขึ้น `BACKUP-OK` ถ้าไม่ขึ้นหรือมี error **ห้ามทำต่อ**:
 
    ```bash
-   docker compose --env-file .env.prod -f docker-compose.yml -f docker-compose.prod.yml exec -T postgres \
+   docker compose --project-directory /var/www/ftp/bms --env-file .env.prod -f runtime/current/docker-compose.yml -f runtime/current/docker-compose.prod.yml exec -T postgres \
      pg_restore -f /dev/null < ~/bms-before-10.186.dump && echo BACKUP-OK
    ```
 
 5. ถ้าหัวไฟล์มีคำสั่ง `BEFORE (read-only)` ให้รันใน `psql` เพื่อดูค่าก่อนเปลี่ยน ออกด้วย `\q`:
 
    ```bash
-   docker compose --env-file .env.prod -f docker-compose.yml -f docker-compose.prod.yml exec postgres \
+   docker compose --project-directory /var/www/ftp/bms --env-file .env.prod -f runtime/current/docker-compose.yml -f runtime/current/docker-compose.prod.yml exec postgres \
      sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
    ```
 
 6. รัน migration หนึ่งไฟล์:
 
    ```bash
-   docker compose --env-file .env.prod -f docker-compose.yml -f docker-compose.prod.yml exec -T postgres \
+   docker compose --project-directory /var/www/ftp/bms --env-file .env.prod -f runtime/current/docker-compose.yml -f runtime/current/docker-compose.prod.yml exec -T postgres \
      sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < db/migrations/10.186__bms_example.sql
    ```
 
@@ -234,7 +240,7 @@ migration เปลี่ยนฐานข้อมูลจริง และ
 - ไม่ลบไฟล์สำรอง ให้ลบเองเมื่อแน่ใจ ไฟล์สำรองมีข้อมูลลูกค้าและอยู่เครื่องเดียวกับฐาน จึงต้องคัดลอกออกไปเก็บที่ปลอดภัยด้วย
 - ไม่ทดสอบ login หรือการขาย ต้องลองเองทุกครั้งหลัง deploy
 - เปลี่ยนแค่ `.env.prod` บนเซิร์ฟเวอร์ ไม่ต้องใช้สคริปต์ (ยกเว้น `NEXT_PUBLIC_*` ซึ่งฝังตอน build):
-  `docker compose --env-file .env.prod -f docker-compose.yml -f docker-compose.prod.yml up -d --no-build --no-deps web ws`
+  `docker compose --project-directory /var/www/ftp/bms --env-file .env.prod -f runtime/current/docker-compose.yml -f runtime/current/docker-compose.prod.yml up -d --no-build --no-deps web ws`
 
 ## หลักฐาน
 
