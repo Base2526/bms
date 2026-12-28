@@ -5,6 +5,7 @@
 #   deploy.sh --check            read-only: compare this commit with the server and its database
 #   deploy.sh --migrations-done  confirm that the listed migrations were applied by hand
 #   deploy.sh --stage-migrations upload migrations only; never runs SQL
+#   deploy.sh --cleanup-source remove the production checkout without rebuilding or restarting apps
 #   deploy.sh --rollback         go back to the images that ran before the last switch
 #   deploy.sh --history          read-only: every deployment so far, also from the copy on this machine
 #
@@ -21,6 +22,7 @@ for arg in "$@"; do case "$arg" in
   --history) MODE=history ;;
   --migrations-done) MIGRATIONS_DONE=yes ;;
   --stage-migrations) MODE=stage-migrations ;;
+  --cleanup-source) MODE=cleanup-source ;;
   *) echo "ไม่รู้จักตัวเลือก $arg" >&2; exit 2 ;;
 esac; done
 
@@ -181,6 +183,28 @@ if [ "$MODE" = rollback ]; then
   [ -z "$REASON" ] || NOTE64=$(encoded "เหตุผล: ${REASON:0:200}")
   job rollback || stop "ย้อนกลับไม่สำเร็จ หรือต่อ SSH ไม่ได้ ตรวจด้วย --check"
   say "ย้อนกลับแล้ว ลอง login และ POS"; exit 0
+fi
+
+if [ "$MODE" = cleanup-source ]; then
+  say "เก็บ source checkout บน production (ไม่ build และไม่ restart web/ws)"
+  [ "$(git branch --show-current)" = develop ] || stop "ต้องอยู่ที่ branch develop"
+  [ -z "$(git status --porcelain)" ] || stop "มีไฟล์ที่ยังไม่ commit ตรวจด้วย git status"
+  git fetch -q origin develop || stop "ดึงข้อมูลจาก git ไม่ได้"
+  COMMIT=$(git rev-parse HEAD)
+  [ "$COMMIT" = "$(git rev-parse origin/develop)" ] || stop "develop ในเครื่องไม่ตรงกับ origin/develop"
+  STATUS=$(remote status "$COMMIT") || stop "ตรวจเซิร์ฟเวอร์ไม่ได้ ดู docs/architecture/cloud-deploy.md"
+  grep -qx READINESS_DONE <<<"$STATUS" || stop "ตรวจฐานข้อมูล production ไม่ครบ"
+  RUNNING=$(sed -n 's/^RUNNING_WEB=//p' <<<"$STATUS" | tail -1)
+  RUNNING_WS=$(sed -n 's/^RUNNING_WS=//p' <<<"$STATUS" | tail -1)
+  [[ "$RUNNING" =~ ^[0-9a-f]{40}$ ]] || stop "ไม่พบ commit ของ web ที่รันอยู่"
+  [ "$RUNNING" = "$RUNNING_WS" ] || stop "web กับ ws เป็นคนละรุ่น ให้ตรวจสถานะก่อน cleanup"
+  [ "$(sed -n 's/^LAST_RESULT=//p' <<<"$STATUS" | tail -1)" != running ] || stop "มี deploy กำลังทำงานอยู่"
+  [ "$(sed -n 's/^BUILDING=//p' <<<"$STATUS" | tail -1)" = no ] || stop "มี build บนเซิร์ฟเวอร์กำลังทำงานอยู่"
+  confirm "ลบ Git checkout และ source ที่ไม่จำเป็นบนเซิร์ฟเวอร์ โดยเก็บ runtime files และข้อมูลไว้" \
+    || stop "ยกเลิกแล้ว ไม่มีอะไรเปลี่ยน"
+  job trim "$RUNNING" || stop "cleanup ไม่สำเร็จ หรือต่อ SSH ไม่ได้ ตรวจอีกครั้งด้วย -Check"
+  say "เสร็จแล้ว: ลบ Git checkout และ source บนเซิร์ฟเวอร์ โดย web/ws ไม่ได้ restart"
+  exit 0
 fi
 
 if [ "$MODE" = stage-migrations ]; then

@@ -237,8 +237,25 @@ cleanup_runtime() {
 }
 
 trim_server_checkout() {
-  [ -f "$RUNTIME/current/docker-compose.yml" ] && [ -f "$RUNTIME/current/docker-compose.prod.yml" ] \
-    || die "ยังไม่มี runtime release ที่พร้อมใช้"
+  if [ ! -f "$RUNTIME/current/docker-compose.yml" ] || [ ! -f "$RUNTIME/current/docker-compose.prod.yml" ]; then
+    [ -f "$DIR/docker-compose.yml" ] && [ -f "$DIR/docker-compose.prod.yml" ] && [ -f "$DIR/db/init.sql" ] \
+      || die "ยังไม่มี runtime release หรือไฟล์ Compose บนเซิร์ฟเวอร์ไม่ครบ"
+    mkdir -p "$RUNTIME/releases"
+    local adopted="legacy-$SHORT" release="$RUNTIME/releases/legacy-$SHORT"
+    if [ -e "$release" ]; then
+      cmp -s "$DIR/docker-compose.yml" "$release/docker-compose.yml" \
+        && cmp -s "$DIR/docker-compose.prod.yml" "$release/docker-compose.prod.yml" \
+        && cmp -s "$DIR/db/init.sql" "$release/db/init.sql" \
+        || die "runtime release $adopted มีอยู่แล้วแต่เนื้อหาไม่ตรงกัน"
+    else
+      mkdir -m 700 "$release"
+      cp "$DIR/docker-compose.yml" "$DIR/docker-compose.prod.yml" "$release/"
+      mkdir -p "$release/db"
+      cp "$DIR/db/init.sql" "$release/db/init.sql"
+    fi
+    set_runtime_link "$RUNTIME/current" "$adopted"
+    set_runtime_link "$RUNTIME/previous" "$adopted"
+  fi
   healthy || die "เว็บกับ ws ยังไม่ healthy จึงยังไม่ cleanup checkout"
   local manifest="$STATE/source-cleanup.list" temp file line tracked removed=0
   if [ -d "$DIR/.git" ] && [ ! -f "$manifest" ]; then
@@ -442,7 +459,7 @@ rollback_now() {
 start() {
   exec 9>"$STATE/lock"; flock -n 9 || die "มีการ deploy อื่นทำงานอยู่"
   export DEPLOY_KEY; DEPLOY_KEY=$(key_of_connection)
-  echo running >"$STATE/last-result"
+  [ "$ACTION" = trim ] || echo running >"$STATE/last-result"
   setsid nohup bash "$SCRIPT_PATH" "$ACTION-now" "$DIR" "$COMMIT" "$ARCHIVE_SHA" "$RUNTIME_SHA" "$JOB" "$FROM" "$WHO64" "$NOTE64" >"$STATE/$JOB.log" 2>&1 </dev/null &
   exec 9>&-
 }
@@ -462,7 +479,7 @@ ended() { # exit code of the detached half
     rm -f "$ARCHIVE" "$BUNDLE_ARCHIVE" "$DIR/db/init.sql.new"
     rm -rf -- "$RUNTIME/releases/.$SHORT-$JOB"
   fi
-  if [ "$(cat "$STATE/last-result")" = running ]; then
+  if [ "$ACTION" != trim-now ] && [ "$(cat "$STATE/last-result")" = running ]; then
     echo "FAILED-${ACTION%-now}" >"$STATE/last-result" || true
     case "$ACTION" in
       prepare-now) record ล้มเหลว "$SHORT  ขั้นเตรียม (${STEP:-เริ่มงาน}) เว็บยังเป็นรุ่นเดิม" ;;

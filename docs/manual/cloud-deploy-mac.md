@@ -230,6 +230,16 @@ git status --short
 
 ## ส่วนที่ 2: deploy ทุกครั้ง
 
+### เก็บ source checkout เดิมบน production (ทำครั้งเดียว)
+
+ใช้ขั้นนี้ถ้า production ยังมี Git checkout ใต้ `/var/www/ftp/bms`. คำสั่งตรวจ web/ws และฐานก่อน แล้วถามยืนยันด้วย `yes`; จะสร้าง runtime Compose config และลบเฉพาะ source ที่ Git ติดตาม โดยไม่ build หรือ restart web/ws.
+
+```bash
+deploy/cloud/deploy.sh --cleanup-source
+```
+
+ไฟล์ `.env*`, Caddy config/certs, migrations, database dump, `storage/` และ `releases/` จะคงอยู่.
+
 ### ก่อนเริ่ม
 
 - [ ] งานถูก merge เข้า `develop` และ Gate บน GitHub เขียวครบ

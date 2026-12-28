@@ -237,8 +237,8 @@ test("Windows and Mac each have a complete guide, and its examples quote the rea
   const windows = read("docs/manual/cloud-deploy-windows.md");
   const mac = read("docs/manual/cloud-deploy-mac.md");
   const shared = read("docs/architecture/cloud-deploy.md");
-  for (const option of ["", " -Check", " -Rollback", " -History", " -StageMigrations", " -MigrationsDone"]) assert.match(windows, new RegExp(`deploy\\.ps1${option}$`, "m"));
-  for (const option of ["", " --check", " --rollback", " --history", " --stage-migrations", " --migrations-done"]) assert.match(mac, new RegExp(`deploy\\.sh${option}$`, "m"));
+  for (const option of ["", " -Check", " -Rollback", " -History", " -StageMigrations", " -CleanupSource", " -MigrationsDone"]) assert.match(windows, new RegExp(`deploy\\.ps1${option}$`, "m"));
+  for (const option of ["", " --check", " --rollback", " --history", " --stage-migrations", " --cleanup-source", " --migrations-done"]) assert.match(mac, new RegExp(`deploy\\.sh${option}$`, "m"));
   assert.doesNotMatch(windows, /deploy\.sh|```bash/);
   assert.doesNotMatch(mac, /deploy\.ps1|```powershell/);
   // Every Thai phrase shown as script output, or listed as an error message, must still be in the scripts.

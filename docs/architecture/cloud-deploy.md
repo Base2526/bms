@@ -36,13 +36,15 @@ Production ไม่ต้องมี Git checkout หรือ application sou
 6. **พิมพ์ `yes`** จึงสลับ Compose release และ `web`/`ws` (`no` คือหยุด อย่างอื่นจะถามใหม่ไม่เกิน 5 ครั้ง). เว็บและ POS หลุดช่วงสั้น ๆ; ถ้ารุ่นใหม่ไม่ตอบใน 2 นาทีจะย้อนทั้ง image และ Compose release กลับเอง
 7. หลังเว็บผ่าน health check สคริปต์ลบเฉพาะไฟล์ที่ Git ติดตามและไม่อยู่ใน runtime allowlist แล้วลบ `.git`. ข้อมูล ignored/untracked ไม่ถูกลบ. ขั้นนี้ทำครั้งเดียว.
 
+เครื่องที่ production ยังมี checkout เก่าให้ใช้ `--cleanup-source` หนึ่งครั้งได้เลย. คำสั่งตรวจสถานะและ health ก่อน จากนั้นเก็บ Compose config ปัจจุบันไว้ใต้ `runtime/` และลบ checkout โดยไม่ build หรือ restart `web`/`ws`.
+
 ขั้น 5, 6 และการย้อนกลับทำงานต่อบนเซิร์ฟเวอร์แม้ SSH หลุด สคริปต์จะต่อกลับไปดูผลเองสูงสุด 10 ครั้ง และไม่เริ่มงานเดิมซ้ำ
 ถ้ายังต่อไม่ได้ ดูผลภายหลังด้วยคำสั่งตรวจ (บรรทัด "ผล deploy ล่าสุด") log อยู่ใน `~/bms-deploy/`
 
 ## ตารางแก้ปัญหา
 
-ข้อความหลัง `หยุด:` หรือ `✗` บอกสาเหตุ เรียกคำสั่งเดิมซ้ำได้เสมอหลังแก้ ชื่อตัวเลือกบน Windows คือ `-Check`, `-Rollback`, `-History`, `-StageMigrations`, `-MigrationsDone`
-ส่วน Mac คือ `--check`, `--rollback`, `--history`, `--stage-migrations`, `--migrations-done`
+ข้อความหลัง `หยุด:` หรือ `✗` บอกสาเหตุ เรียกคำสั่งเดิมซ้ำได้เสมอหลังแก้ ชื่อตัวเลือกบน Windows คือ `-Check`, `-Rollback`, `-History`, `-StageMigrations`, `-CleanupSource`, `-MigrationsDone`
+ส่วน Mac คือ `--check`, `--rollback`, `--history`, `--stage-migrations`, `--cleanup-source`, `--migrations-done`
 
 | ข้อความ | สาเหตุ | ทำอย่างไร |
 | --- | --- | --- |
