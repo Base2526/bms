@@ -59,6 +59,7 @@ const Q_PLANS = gql`
       ai_credits_next_monthly
       ai_credits_change_at
       feature_keys
+      unavailable_feature_keys
     }
   }
 `;
@@ -110,6 +111,7 @@ type PublicPlan = {
   ai_credits_next_monthly?: number | null;
   ai_credits_change_at?: string | null;
   feature_keys?: string[];
+  unavailable_feature_keys?: string[] | null;
 };
 
 function PricingData({ initialPlans, t, lang, ctaHref, ctaLabel }: {
@@ -168,7 +170,7 @@ function PlanComparison({
     { label: t("admin_billing.features_core"), key: null },
     { label: t("admin_billing.feature_report_schedule"), key: "REPORT_SCHEDULE" },
     { label: t("admin_billing.feature_retention_engine"), key: "RETENTION_ENGINE" },
-  ];
+  ].filter(({ key }) => key === null || !plans.some(plan => plan.unavailable_feature_keys?.includes(key)));
   const highlight = (plan: PublicPlan) => plan.code === "pro" ? styles.planRecommended : undefined;
   const pendingChanges = plans.filter(plan => plan.ai_credits_next_monthly != null && plan.ai_credits_change_at);
   return (

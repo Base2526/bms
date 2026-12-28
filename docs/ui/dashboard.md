@@ -271,7 +271,12 @@ at `/admin/report-schedule`.
   (hour/weekday/day-of-month match), and skips any tenant whose `last_period_key` already matches
   the current period. This means the cron can be invoked at any frequency (hourly, or more often)
   without ever double-sending; it does not need to run exactly once per period.
-- **Dispatch**: the selected Docker or GitHub scheduler now calls the endpoint at the top of
+- **Advertised only when it works**: `BMS_REPORT_SCHEDULE_AVAILABLE` (default `false`) says whether this deployment
+  really sends on schedule. While it is off, the homepage, package PDF and presales assistant do not offer the feature,
+  and Billing, Settings and `/admin/report-schedule` say that nothing is sent yet. It is not an entitlement: plan
+  rights, saved schedules and test sends stay the same (`lib/bms/featureAvailability.ts`). Turn it on only after a
+  scheduled report reached a test shop ([scheduler.md](../architecture/scheduler.md)).
+- **Dispatch**: the selected Docker or GitHub scheduler calls the endpoint at the top of
   every UTC hour. The service evaluates each shop's local send hour; a daily 03:00 Bangkok-only
   dispatch would miss every shop configured for another hour. Inspect job and delivery history
   to confirm a configured schedule actually ran.

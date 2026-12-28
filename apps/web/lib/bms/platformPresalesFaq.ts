@@ -1,3 +1,4 @@
+import { reportScheduleAvailable } from "./featureAvailability";
 import type { PresalesKnowledgeEntry } from "./platformPresales";
 
 // Public explanations only. Reviewed against product-overview-th.md, the named domain docs
@@ -9,6 +10,20 @@ const faq = (
   id, title: { th, en }, aliases: { th: thAliases, en: enAliases },
   answer: { th: thAnswer, en: enAnswer }, availability: "REQUIRES_SETUP", requiresPlans,
 });
+
+/** Read when asked, not at import: the answer must follow the deployment switch. */
+const withLiveAnswer = (entry: PresalesKnowledgeEntry, answer: () => PresalesKnowledgeEntry["answer"]): PresalesKnowledgeEntry =>
+  ({ ...entry, get answer() { return answer(); } });
+
+const REPORTS_TH = "มีรายงานยอดขาย สต็อก กำไร การรับเงิน จัดซื้อ ลูกค้า และการดำเนินงาน พร้อมส่งออกตามรายงานค่ะ กำไรต้องดูหลักฐานต้นทุนและค่าใช้จ่าย ถ้าข้อมูลไม่ครบต้องแสดงว่ายังไม่ทราบ ไม่ใช้ศูนย์แทน";
+const REPORTS_EN = "Sales, inventory, profit, payments, purchasing, customer and operational reports offer supported exports. Profit requires cost and expense evidence; missing costs remain unknown rather than zero.";
+const reportsAnswer = () => reportScheduleAvailable() ? {
+  th: `${REPORTS_TH} สำหรับร้านใหม่ ตั้งเวลารายงานเริ่มที่ Pro และสร้าง Retention analysis ใหม่ต้อง Business; ร้านเดิมมีเงื่อนไขสิทธิ์ต่างกัน งานติดตามลูกค้ายังต้องให้พนักงานพิจารณา ไม่รับรองยอดขายหรือกำไรในอนาคตค่ะ`,
+  en: `${REPORTS_EN} For new shops, scheduled reports require Pro or above and new Retention analyses require Business; legacy entitlements differ. Customer follow-up needs staff review and does not guarantee future revenue or profit.`,
+} : {
+  th: `${REPORTS_TH} การส่งรายงานให้เองตามเวลายังไม่เปิดให้ใช้ ตอนนี้พนักงานสร้างและส่งออกรายงานเองได้ค่ะ สำหรับร้านใหม่ การสร้าง Retention analysis ใหม่ต้อง Business; ร้านเดิมมีเงื่อนไขสิทธิ์ต่างกัน งานติดตามลูกค้ายังต้องให้พนักงานพิจารณา ไม่รับรองยอดขายหรือกำไรในอนาคตค่ะ`,
+  en: `${REPORTS_EN} Scheduled report delivery is not open yet; staff can create and export reports themselves today. For new shops, new Retention analyses require Business; legacy entitlements differ. Customer follow-up needs staff review and does not guarantee future revenue or profit.`,
+};
 
 export const BMS_PRESALES_FAQ: readonly PresalesKnowledgeEntry[] = [
   faq("billing-basis", "แพ็กเกจคิดตามอะไรและเลือกอย่างไร", "Subscription basis and choosing a plan",
@@ -171,11 +186,10 @@ export const BMS_PRESALES_FAQ: readonly PresalesKnowledgeEntry[] = [
     ["shipping fee", "shipping weight", "tracking number", "platform outage"],
     "ค่าส่งใช้กติกาพื้นที่และน้ำหนักที่ร้านตั้งและข้อมูลสินค้าจริงค่ะ บันทึกและแจ้งหมายเลขติดตามได้ตามช่องทางที่ส่งข้อความได้ การเรียก provider ขนส่งมีเงื่อนไขและสถานะเชื่อมต่อแยกกัน หาก provider ล่มต้องตรวจสถานะก่อนลองใหม่ ไม่ถือว่าการกดส่งคำขอคือขนส่งรับงานสำเร็จค่ะ",
     "Shipping estimates use configured zone/weight rules and actual product data. Tracking numbers can be recorded and communicated over supported outbound channels. Carrier calls have separate integration conditions and delivery status. During an outage, verify the recorded outcome before retrying; submitting a request is not proof of carrier acceptance."),
-  faq("reports", "รายงาน ยอดขาย และต้นทุน", "Reports, sales and actual costs",
+  withLiveAnswer(faq("reports", "รายงาน ยอดขาย และต้นทุน", "Reports, sales and actual costs",
     ["ยอดขายวันนี้", "เมื่อวาน", "ยอดขายแยก", "กำไรจริง", "ต้นทุนสินค้า", "ค่าใช้จ่ายร้าน", "สินค้าค้าง", "สินค้าขายดี", "ส่งออก excel", "csv ให้บัญชี", "ตั้งเวลาส่งรายงาน", "ลูกค้าที่หาย"],
     ["daily sales", "sales by branch", "actual profit", "operating expenses", "best sellers", "report export", "scheduled reports", "customer retention"],
-    "มีรายงานยอดขาย สต็อก กำไร การรับเงิน จัดซื้อ ลูกค้า และการดำเนินงาน พร้อมส่งออกตามรายงานค่ะ กำไรต้องดูหลักฐานต้นทุนและค่าใช้จ่าย ถ้าข้อมูลไม่ครบต้องแสดงว่ายังไม่ทราบ ไม่ใช้ศูนย์แทน สำหรับร้านใหม่ ตั้งเวลารายงานเริ่มที่ Pro และสร้าง Retention analysis ใหม่ต้อง Business; ร้านเดิมมีเงื่อนไขสิทธิ์ต่างกัน งานติดตามลูกค้ายังต้องให้พนักงานพิจารณา ไม่รับรองยอดขายหรือกำไรในอนาคตค่ะ",
-    "Sales, inventory, profit, payments, purchasing, customer and operational reports offer supported exports. Profit requires cost and expense evidence; missing costs remain unknown rather than zero. For new shops, scheduled reports require Pro or above and new Retention analyses require Business; legacy entitlements differ. Customer follow-up needs staff review and does not guarantee future revenue or profit."),
+    REPORTS_TH, REPORTS_EN), reportsAnswer),
   faq("setup-migration", "เริ่มร้าน ข้อมูลตัวอย่าง และนำเข้า", "Setup, sample data and migration",
     ["สมัครใช้งาน", "เตรียมข้อมูล", "เดโม", "ทดลองโดย", "ข้อมูลตัวอย่าง", "ตั้งค่าร้านครั้งแรก", "เริ่มขายวันนี้", "เปลี่ยนประเภทร้าน", "นำเข้าสินค้า", "ย้ายลูกค้า", "ย้ายข้อมูล", "ช่วยย้าย"],
     ["sign up", "sample data", "demo data", "first setup", "change business type", "import products", "data migration", "go live today"],

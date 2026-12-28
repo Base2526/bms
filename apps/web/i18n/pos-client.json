@@ -3627,6 +3627,13 @@
   "เลิกจับคู่แล้ว แต่ล้างข้อมูลหน้าขายไม่สำเร็จ กรุณาปิดแอปแล้วเปิดใหม่": "Unpaired, but the register data could not be cleared. Close and reopen the app.",
   "เลิกจับคู่เครื่องไม่สำเร็จ กรุณาลองใหม่ ข้อมูลหน้าขายยังอยู่": "Could not unpair the device. Try again. Register data is still retained.",
   "พิมพ์ทดสอบไม่สำเร็จ": "Test print failed",
+  "ใบทดสอบเครื่องพิมพ์ ไม่ใช่ใบเสร็จ": "Printer test page, not a receipt",
+  "เครื่องขาย: {v0}": "Register: {v0}",
+  "ภาษาไทย: กขค น้ำ ที่นี่ ผู้ใหญ่": "Thai text: กขค น้ำ ที่นี่ ผู้ใหญ่",
+  "ไม่มีการขาย ไม่ตัดสต็อก และไม่นับในยอดกะ": "No sale, no stock change, not counted in the shift",
+  "เปิดหน้าต่างพิมพ์ใบทดสอบแล้ว เลือกเครื่องพิมพ์ แล้วดูว่ากระดาษออกครบและอ่านได้": "The print window for the test page is open. Choose a printer, then check that the paper comes out complete and readable.",
+  "ส่งใบทดสอบไปที่เครื่องพิมพ์แล้ว ดูว่ากระดาษออกครบและอ่านได้": "The test page was sent to the printer. Check that the paper comes out complete and readable.",
+  "พิมพ์ใบทดสอบไม่สำเร็จ: {v0}": "Could not print the test page: {v0}",
   "เดสก์ท็อปเวอร์ชันนี้ยังไม่รองรับเครื่องพิมพ์ครัว": "This desktop version does not support kitchen printers",
   "ยังต้องเลือก: {v0}": "Still required: {v0}",
   "ต้องระบุช่องทางชำระเงิน": "Specify a payment method",
@@ -3878,5 +3885,11 @@
   "บิลยอด ฿{v0} ยังไม่ทราบผล ห้ามเก็บเงินซ้ำจนกว่าจะตรวจเสร็จ": "The result of the ฿{v0} bill is still unknown. Do not take payment again until it is checked.",
   "หน้าจอขายขัดข้อง": "The sales screen stopped working",
   "เปิดหน้าจอใหม่": "Open the screen again",
-  "หากกำลังรับเงิน ห้ามรับเงินซ้ำ ตรวจบิลล่าสุดในประวัติการขายก่อนสร้างบิลใหม่": "If you were taking payment, do not take it again. Check the latest bill in the sales history before creating a new one."
+  "หากกำลังรับเงิน ห้ามรับเงินซ้ำ ตรวจบิลล่าสุดในประวัติการขายก่อนสร้างบิลใหม่": "If you were taking payment, do not take it again. Check the latest bill in the sales history before creating a new one.",
+  "บิลนี้มีค่าเล่นบอร์ดเกม พักไม่ได้ — รับชำระหรือล้างบิลก่อน": "This bill includes board game play time and cannot be parked — take payment or clear the bill first",
+  "พักบิลไม่สำเร็จ — ดูรายการบิลที่พักไว้ก่อนกดอีกครั้ง": "Could not park the bill — check the parked bills before trying again",
+  "ชื่อที่ใช้เรียกบิลกลับ": "Name to find this bill again",
+  "เช่น ชื่อลูกค้า หรือสีเสื้อ": "e.g. customer name or shirt colour",
+  "ยังไม่ใช่การขาย ไม่จองสต็อก และบิลที่พักไว้จะหายไปเมื่อปิดกะ": "This is not a sale yet and holds no stock. Parked bills are cleared when the shift closes",
+  "พักบิลนี้": "Park this bill"
 }

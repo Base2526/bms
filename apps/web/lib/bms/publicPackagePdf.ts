@@ -106,7 +106,9 @@ export async function renderPublicPackagePdf(
     [c.branches, plan => plan.max_branches < 0 ? c.unlimited : number(plan.max_branches)],
     [c.devices, plan => plan.max_devices < 0 ? c.unlimited : number(plan.max_devices)],
     [c.channels, plan => plan.max_channels < 0 ? c.unlimited : number(plan.max_channels)],
-    [c.reports, plan => plan.feature_keys.includes("REPORT_SCHEDULE") ? c.included : c.excluded],
+    ...(plans.some(plan => plan.unavailable_feature_keys?.includes("REPORT_SCHEDULE")) ? [] : [
+      [c.reports, plan => plan.feature_keys.includes("REPORT_SCHEDULE") ? c.included : c.excluded],
+    ] as Array<[string, (plan: PackagePdfPlan) => string]>),
     [c.retention, plan => plan.feature_keys.includes("RETENTION_ENGINE") ? c.included : c.excluded],
   ];
   const tableHeight = headerHeight + rows.length * rowHeight;

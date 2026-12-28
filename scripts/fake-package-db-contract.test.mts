@@ -20,7 +20,7 @@ test('fake seeders obey the real package in disposable PostgreSQL', async t => {
         ('pro','Pro',599,-1,5,3,1,3,-1,1000,2),('business','Business',1990,-1,20,-1,5,10,-1,5000,3);
       CREATE TABLE bms_tenants(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),name text,slug text,plan text,
         capacity_policy_version int DEFAULT 2,feature_policy_version int DEFAULT 2);
-      CREATE TABLE bms_store_profile(tenant_id uuid,business_type text,business_archetype text);
+      CREATE TABLE bms_store_profile(tenant_id uuid,business_type text,business_archetype text,currency text);
       CREATE TABLE bms_role_permissions(tenant_id uuid,role_id uuid,permission text);
       CREATE TABLE roles(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),name text);
       INSERT INTO roles(name) VALUES ('Administrator'),('Manager'),('Sales'),('Warehouse'),('Cashier'),('Pharmacist');

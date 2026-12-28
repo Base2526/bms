@@ -309,6 +309,8 @@ before changing that domain.
 - Cloud feature gates (`10.74`): Pro+ scheduled reports, Business new Retention analyses. Legacy
   tenant version 1 permanently keeps both; new tenants default to 2. Never revoke existing work,
   gate core data/POS or Retail Local, reset legacy status on rerun, or bypass existing RBAC.
+- A plan right is not proof that the deployment delivers it. Customer-facing text reads
+  `lib/bms/featureAvailability.ts` (`BMS_REPORT_SCHEDULE_AVAILABLE`, default off); never use it as a permission check.
 - A REST route mirrors the permission of the GraphQL resolver doing the same job (`order.pay`,
   `purchase.receive`, `report.view`, `inbox.reply`, …) — do not invent a second, looser rule for the
   same action. "Logged in" is not a permission: an upload endpoint gates on the permission the step

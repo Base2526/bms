@@ -23,6 +23,7 @@ import test from "node:test";
 
 import { query } from "../apps/web/lib/db.ts";
 import { createOrder } from "../apps/web/lib/bms/orders.ts";
+import { getPharmacyPolicyReadiness, setPharmacyCounterSettings } from "../apps/web/lib/bms/pharmacy/policyReadiness.ts";
 import { listPharmacistCounterAuthorizations } from "../apps/web/lib/bms/pharmacy/counterAuthorizations.ts";
 import { DECLARE_FAKE_SALES_SURFACES_SQL } from "./testing/salesSurfaces.mts";
 import { recordPosSale } from "../apps/web/lib/bms/pos.ts";
@@ -473,6 +474,22 @@ test("pharmacy POS earns only on a settled member bill; replay and customer hist
   const detail = await customerOrderDetail(tenantId, memberId, sold.orderId);
   assert.equal(detail.lines[0].sku, RX_SKU);
   assert.deepEqual(detail.points, [{ kind: "EARN", points: 100 }]);
+});
+
+test("the two counter switches save, keep the other value, and leave an audit row", async () => {
+  const pick = (r: { counterAuthorization: boolean; blockShiftOnUnreviewed: boolean }) => [r.counterAuthorization, r.blockShiftOnUnreviewed];
+  assert.deepEqual(pick(await setPharmacyCounterSettings(tenantId, { counterAuthorization: false }, "FAKE owner")), [false, false]);
+  assert.deepEqual(pick(await setPharmacyCounterSettings(tenantId, { blockShiftOnUnreviewed: true }, "FAKE owner")), [false, true]);
+  assert.deepEqual(pick(await getPharmacyPolicyReadiness(tenantId)), [false, true]);
+  const audit = await query<{ actor: string; target: string; meta: unknown }>(
+    `SELECT actor, target, meta FROM bms_audit_log
+      WHERE tenant_id = $1 AND action = 'pharmacy.counter_settings_set' ORDER BY id`, [tenantId]);
+  assert.equal(audit.rowCount, 2);
+  assert.ok(audit.rows.every((row) => row.actor === "FAKE owner" && row.target === tenantId));
+  assert.deepEqual(audit.rows.map((row) => row.meta).sort((a: any, b: any) => Number(a.blockShiftOnUnreviewed) - Number(b.blockShiftOnUnreviewed)), [
+    { counterAuthorization: false, blockShiftOnUnreviewed: false },
+    { counterAuthorization: false, blockShiftOnUnreviewed: true },
+  ]);
 });
 
 test("teardown: drop the throwaway tenant and everything under it", async () => {

@@ -75,7 +75,8 @@ export async function refreshRetentionCases(tenantId:string, existingOnly = fals
   }catch(e){await client.query("ROLLBACK").catch(()=>undefined);throw e;}finally{client.release();}
 }
 
-export async function listRetentionCases(tenantId:string,limit=100){const r=await query<any>(`SELECT rc.*,c.name customer_name FROM bms_retention_cases rc JOIN bms_customers c ON c.id=rc.customer_id AND c.tenant_id=rc.tenant_id WHERE rc.tenant_id=$1 ORDER BY CASE rc.status WHEN 'NEW' THEN 0 WHEN 'ACCEPTED' THEN 1 ELSE 2 END,rc.risk_score DESC,rc.monetary DESC LIMIT $2`,[tenantId,Math.min(Math.max(limit,1),200)]);return r.rows.map(shape);}
+// ACCEPTED ต้องมาก่อน NEW: รายการมีเพดานจำนวน ถ้า NEW มาก่อน คนที่พนักงานรับทำแล้วจะหลุดจากจอและปิดงานไม่ได้
+export async function listRetentionCases(tenantId:string,limit=100){const r=await query<any>(`SELECT rc.*,c.name customer_name FROM bms_retention_cases rc JOIN bms_customers c ON c.id=rc.customer_id AND c.tenant_id=rc.tenant_id WHERE rc.tenant_id=$1 ORDER BY CASE rc.status WHEN 'ACCEPTED' THEN 0 WHEN 'NEW' THEN 1 ELSE 2 END,rc.risk_score DESC,rc.monetary DESC,rc.id LIMIT $2`,[tenantId,Math.min(Math.max(limit,1),200)]);return r.rows.map(shape);}
 
 export async function getRetentionAnalytics(tenantId:string){const r=await query<any>(`SELECT cohort,COUNT(*)::int total,COUNT(*) FILTER(WHERE status='CONVERTED')::int converted,COALESCE(SUM(converted_revenue),0) revenue FROM bms_retention_cases WHERE tenant_id=$1 GROUP BY cohort`,[tenantId]);const by=Object.fromEntries(r.rows.map(x=>[x.cohort,x]));const t=by.TREATMENT||{total:0,converted:0,revenue:0},h=by.HOLDOUT||{total:0,converted:0,revenue:0};const tr=t.total?t.converted/t.total:0,hr=h.total?h.converted/h.total:0;return{treatmentTotal:t.total,holdoutTotal:h.total,treatmentConverted:t.converted,holdoutConverted:h.converted,treatmentRate:tr,holdoutRate:hr,incrementalLift:tr-hr,retentionRevenue:Number(t.revenue)};}
 

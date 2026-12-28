@@ -9,6 +9,7 @@ import { recordPackageEventInTx } from "./packageMetrics";
 import { isRetailLocalDeployment } from "./deploymentMode";
 import { resolvePlanAiAllowance } from "./planPolicy";
 import { planFeatureKeys, FeatureAccessError, resolveFeatureAccess, type PackageFeature } from "./featurePolicy";
+import { unavailablePlanFeatures } from "./featureAvailability";
 
 export type Plan = {
   code: string; name: string; price_monthly: number; price_yearly: number;
@@ -17,6 +18,8 @@ export type Plan = {
   max_ai_messages_month: number; ai_credits_monthly: number; sort: number;
   ai_credits_next_monthly?: number | null; ai_credits_change_at?: string | null;
   feature_keys: PackageFeature[];
+  /** Included on paper but not delivered by this deployment yet; never an entitlement check. */
+  unavailable_feature_keys: PackageFeature[];
   version: number;
 };
 
@@ -31,7 +34,9 @@ export async function getTenantFeatureAccess(tenantId: string, client?: PoolClie
   const result = await run(client, sql, [tenantId]);
   const row = result.rows[0];
   if (!row) throw new Error("Tenant not found");
-  return resolveFeatureAccess(row.plan, row.version, isRetailLocalDeployment(), row.has_report_schedule, row.feature_keys);
+  const unavailable = unavailablePlanFeatures();
+  return resolveFeatureAccess(row.plan, row.version, isRetailLocalDeployment(), row.has_report_schedule, row.feature_keys)
+    .map(access => ({ ...access, available: !unavailable.includes(access.feature) }));
 }
 
 export async function requirePackageFeature(tenantId: string, feature: PackageFeature, client: PoolClient) {
@@ -120,6 +125,7 @@ function shapePlan(r: any, at: number): Plan {
     feature_keys: Array.isArray(r.feature_keys)
       ? r.feature_keys.filter((feature: string): feature is PackageFeature => feature in { REPORT_SCHEDULE: true, RETENTION_ENGINE: true })
       : planFeatureKeys(r.code),
+    unavailable_feature_keys: unavailablePlanFeatures(),
     version: Number(r.version ?? 1),
     sort: r.sort,
   };

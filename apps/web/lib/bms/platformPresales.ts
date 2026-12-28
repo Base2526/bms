@@ -1,4 +1,5 @@
 import { listPlans, type Plan } from "./entitlements";
+import { reportScheduleAvailable } from "./featureAvailability";
 import { BMS_PRESALES_FAQ } from "./platformPresalesFaq";
 import { retailLocalPricingSummary } from "./retailLocalPricing";
 export { extractPresalesNeeds, composePresalesRecommendation, presalesContact } from "./presalesAdvisor";
@@ -329,7 +330,7 @@ export function composePresalesKnowledgeReply(
 
 export type PublicPlan = Pick<Plan,
   "code" | "name" | "price_monthly" | "price_yearly" | "max_products" | "max_channels" | "max_orders_month" |
-  "max_users" | "max_branches" | "max_devices" | "ai_credits_monthly" | "feature_keys"
+  "max_users" | "max_branches" | "max_devices" | "ai_credits_monthly" | "feature_keys" | "unavailable_feature_keys"
 > & { verifiedAt: string };
 
 export async function listBmsPublicPlans(): Promise<PublicPlan[]> {
@@ -347,7 +348,9 @@ export async function listBmsPublicPlans(): Promise<PublicPlan[]> {
     max_branches: plan.max_branches,
     max_devices: plan.max_devices,
     ai_credits_monthly: plan.ai_credits_monthly,
-    feature_keys: plan.feature_keys,
+    // The assistant reads this list as facts to repeat, so a paused feature is not listed as included.
+    feature_keys: plan.feature_keys.filter(feature => !plan.unavailable_feature_keys.includes(feature)),
+    unavailable_feature_keys: plan.unavailable_feature_keys,
     verifiedAt,
   }));
 }
@@ -368,7 +371,7 @@ export function composeBmsPlanReply(plans: readonly PublicPlan[], locale: Presal
     : `• ${plan.name}: ${plan.price_monthly > 0 ? `${plan.code === "enterprise" ? "เริ่ม " : ""}${plan.price_monthly.toLocaleString("th-TH")} บาท/เดือน · ${plan.code === "enterprise" ? "สัญญารายปีเริ่ม " : "รายปี "}${plan.price_yearly.toLocaleString("th-TH")} บาท` : "ฟรี"}\n  สินค้า ${limit(plan.max_products, locale)} · ผู้ใช้ ${limit(plan.max_users, locale)} · สาขา ${limit(plan.max_branches, locale)} · เครื่อง POS ${limit(plan.max_devices, locale)} · ช่องทาง ${limit(plan.max_channels, locale)} · ออร์เดอร์ ${limit(plan.max_orders_month, locale)}/เดือน · AI ${limit(plan.ai_credits_monthly, locale)} แต้ม/เดือน${plan.code === "enterprise" ? " · ต้องให้ฝ่ายขายประเมินการใช้งาน" : ""}`
   );
   const note = locale === "en"
-    ? "These are public new-signup limits, not verified entitlements for your shop; legacy shops and Retail Local have different rules. Core POS, CRM, inventory, payments, tax and data export remain available across plans. Scheduled reports start at Pro and new Retention analyses require Business or Enterprise for new shops. Enterprise is not self-serve and requires an annual contract and workload assessment. There is currently no automatic recurring subscription charge or Pro trial."
-    : "นี่คือขีดจำกัดสาธารณะสำหรับการสมัครใหม่ ไม่ใช่ผลตรวจสิทธิ์ของร้านคุณ ร้านเดิมและ Retail Local มีเงื่อนไขต่างกัน งานหลัก POS, CRM, สต็อก รับเงิน ภาษี และส่งออกข้อมูลใช้ได้ทุกแพ็กเกจค่ะ สำหรับร้านใหม่ การตั้งเวลารายงานเริ่มที่ Pro และการสร้าง Retention analysis ใหม่ต้องใช้ Business หรือ Enterprise โดย Enterprise ไม่เปิดสมัครเองและต้องประเมิน workload พร้อมทำสัญญารายปี ปัจจุบันยังไม่มีการตัดค่าสมาชิกรายเดือนอัตโนมัติหรือ Pro trial";
+    ? `These are public new-signup limits, not verified entitlements for your shop; legacy shops and Retail Local have different rules. Core POS, CRM, inventory, payments, tax and data export remain available across plans. ${reportScheduleAvailable() ? "Scheduled reports start at Pro and new" : "Scheduled report delivery is not open yet; staff create reports themselves. New"} Retention analyses require Business or Enterprise for new shops. Enterprise is not self-serve and requires an annual contract and workload assessment. There is currently no automatic recurring subscription charge or Pro trial.`
+    : `นี่คือขีดจำกัดสาธารณะสำหรับการสมัครใหม่ ไม่ใช่ผลตรวจสิทธิ์ของร้านคุณ ร้านเดิมและ Retail Local มีเงื่อนไขต่างกัน งานหลัก POS, CRM, สต็อก รับเงิน ภาษี และส่งออกข้อมูลใช้ได้ทุกแพ็กเกจค่ะ ${reportScheduleAvailable() ? "สำหรับร้านใหม่ การตั้งเวลารายงานเริ่มที่ Pro และการสร้าง" : "การส่งรายงานตามเวลายังไม่เปิดให้ใช้ ตอนนี้สร้างรายงานเองได้ สำหรับร้านใหม่ การสร้าง"} Retention analysis ใหม่ต้องใช้ Business หรือ Enterprise โดย Enterprise ไม่เปิดสมัครเองและต้องประเมิน workload พร้อมทำสัญญารายปี ปัจจุบันยังไม่มีการตัดค่าสมาชิกรายเดือนอัตโนมัติหรือ Pro trial`;
   return [locale === "en" ? "Current BMS plans" : "แพ็กเกจ BMS ปัจจุบัน", ...blocks, note, locale === "en" ? "How many branches and POS devices do you expect to use?" : "คาดว่าจะใช้กี่สาขาและกี่เครื่อง POS คะ?"].join("\n\n");
 }

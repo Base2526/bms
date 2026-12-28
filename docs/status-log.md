@@ -1800,3 +1800,18 @@ The staff assistant has a guide for it (`inventory.recipe-food-cost`), pinned by
 narration (Google AI Studio) and a worked example that a test recalculates.
 Rules: [inventory.md](business/inventory.md). Before rolling the web back past this change, read the Q-Factor note in
 [database.md](architecture/database.md).
+
+**Video readiness (2026-12-28; branch `claude/video-readiness-20261228`, no migration, not deployed).**
+- Scheduled reports are no longer advertised while nothing sends them: `BMS_REPORT_SCHEDULE_AVAILABLE` (default off) controls the
+  homepage, package PDF, presales assistant, Billing and Settings. Plan rights and saved schedules are unchanged.
+- Browser `/pos` can print a test page that is not a sale, and the pairing dialog explains pairing by code and copies it.
+- The scheduler runs only the jobs named in `BMS_SCHEDULER_JOBS`; production refuses to start without it. `deploy.sh --scheduler`
+  ships its image without starting it. The first-start plan, impact table and backlog SQL are ready; **the scheduler is still off**.
+- 38 clip scripts, the storyboard and the demo-shop sheet are in `docs/business/video-*`.
+- A shop created by `/shop-signup` (email or social) now gets its head office `MAIN`/`00000` in the signup transaction. Before,
+  it had no branch, could not enter stock, and any branch it added printed as "สาขา 00001". Existing shops are unchanged.
+- `/pos` can park a bill again: the button and F2 set a flag that no dialog ever read. The new dialog asks for a name, sends the
+  bill once even on a double press, and refuses a bill that includes board-game play time. F2 now works on the sell tab only.
+- New shops (signup, platform test shop, Retail Local) start with currency THB. Existing shops are unchanged.
+- The two pharmacist switches on `/admin/pos-readiness` save again; their audit insert used one parameter as both uuid and text.
+- The retention list puts accepted customers first, so they no longer fall outside its 100-row limit.

@@ -389,7 +389,7 @@ BMS **ไม่ใช่แชทบอท** — AI ไม่เคยเขี�
 | สร้างเอกสาร/ส่งออก XLSX · CSV · PDF สำหรับ Sales/Inventory/Profit/Products/Payments/Purchases/Customers/Operations/Specialized (สั่งจากจอ จาก GraphQL หรือให้ AI สั่ง) · PDF ทั่วไปฝัง Sarabun ให้แสดงข้อมูลไทยและปฏิเสธเมื่อเกิน 10,000 แถวแทนการตัดเงียบ ๆ; ชื่อหัวข้อยังเป็นอังกฤษ | ✅ | `7.53`, `9.95`, `9.97` · PDF ภาษาไทยตรวจภาพ/ข้อความบนตัวอย่าง 17 พ.ย. แต่ยังไม่ใช่ pilot ร้านจริง | `reports.export` |
 | สิทธิ์รายงานที่สร้างไว้: ประวัติ ดาวน์โหลด และส่งอีเมลต้องตรวจสาขาที่พนักงานมีสิทธิ์ในขณะอ่าน; รายงานเก่าแบบรวมร้านที่ไม่ระบุสาขาไม่เปิดให้บัญชีจำกัดสาขา | 🧪 | `reportEngine.ts` · pure contract ผ่าน; SQL/target DB ยังไม่ได้ทดสอบ | `reports.document-access` |
 | AI ช่วยเลือกข้อมูลสำคัญในรายงานที่สร้าง; backend ประกอบ summary จากหัวข้อ ช่วงเวลา สาขา และค่าที่รายงานยืนยันแล้วเท่านั้น | 🧪 | `reportSummaryFacts.ts` · pure contract ผ่าน; ยังไม่มี live-model/tenant pilot | `reports.grounded-summary` |
-| ส่งสรุปยอดเข้าอีเมล / Slack / LINE + ตารางเวลาส่ง | ⚙️ | `7.37` · `/admin/report-schedule` | `reports.email` `reports.schedule` |
+| ส่งสรุปยอดเข้าอีเมล / Slack / LINE + ตารางเวลาส่ง (ส่งเองตามเวลา**ยังไม่ทำงาน**จนกว่าจะเปิดตัวตั้งเวลา หน้าขายไม่โฆษณาจนกว่า `BMS_REPORT_SCHEDULE_AVAILABLE=true`) | ⚙️ | `7.37` · `/admin/report-schedule` | `reports.email` `reports.schedule` |
 | Live dashboard สาธารณะ (เฟส 1 ข้อมูลจริง) | ✅ | `/live-dashboard` | `reports.public-live-dashboard` |
 | รายงานภาษีขาย + บัญชีสินค้า/วัตถุดิบ + ภาษีซื้อรายเดือน ส่งออก XLSX/CSV และตรวจสิทธิ์/ขอบเขตสาขา | ✅ | `/admin/tax-documents` · `/admin/expenses` | `tax.sales-report` |
 | Q4 Profit/Growth Simulation | 📋 | มีเฉพาะแนวคิดบน Roadmap ยังไม่มี service/data model/หน้าปฏิบัติงาน | — |

@@ -100,6 +100,23 @@ test('phase two migration and real services on an isolated PostgreSQL schema', a
       assert.equal((await listRetentionCases(free)).length,0);
       await assert.rejects(transitionRetentionCase(free,item.id,actor,'ACCEPTED'),/case not found/);
     });
+    await t.test('a case staff accepted stays on the list however many new cases outrank it',async()=>{
+      const accepted=randomUUID();
+      await pool.query(`INSERT INTO bms_customers(id,tenant_id,name) SELECT gen_random_uuid(),$1,'FAKE new '||n FROM generate_series(1,120) n`,[pro]);
+      await pool.query("INSERT INTO bms_customers(id,tenant_id,name) VALUES($1,$2,'FAKE accepted')",[accepted,pro]);
+      await pool.query(`INSERT INTO bms_retention_cases(tenant_id,customer_id,period_key,cohort,rfm_segment,recency_days,frequency,monetary,risk_score,
+          recommended_message_th,recommended_message_en,recommended_offer,recommendation_reason_th,recommendation_reason_en)
+        SELECT tenant_id,id,'2026-12','TREATMENT','LOYAL',10,3,1000,CASE WHEN id=$2 THEN 1 ELSE 99 END,'FAKE','FAKE','PERSONAL_SERVICE_NO_DISCOUNT','FAKE','FAKE'
+          FROM bms_customers WHERE tenant_id=$1`,[pro,accepted]);
+      assert.ok(!(await listRetentionCases(pro)).some(c=>c.customerId===accepted),'the low-risk case starts outside the first 100');
+      const id=(await pool.query('SELECT id FROM bms_retention_cases WHERE customer_id=$1',[accepted])).rows[0].id;
+      await transitionRetentionCase(pro,id,actor,'ACCEPTED');
+      const listed=await listRetentionCases(pro);
+      assert.equal(listed.length,100);
+      assert.equal(listed[0].id,id);
+      await transitionRetentionCase(pro,id,actor,'CONTACTED');
+      assert.ok((await listRetentionCases(pro)).every(c=>c.status==='NEW'),'finished work gives its place to the next customer');
+    });
     await t.test('tenant transaction locks plan admission and RLS still denies foreign schedule writes',async()=>{
       const client=await pool.connect(), other=await pool.connect();
       try {

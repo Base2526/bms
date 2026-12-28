@@ -6,6 +6,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 import { getClient, query } from "../apps/web/lib/db.ts";
+import { listLocations, resolveDefaultLocationId, upsertLocation } from "../apps/web/lib/bms/locations.ts";
 import { verifyPendingShopSignup } from "../apps/web/lib/bms/signup.ts";
 
 test("a verified shop signup creates an Administrator owner and auditable tenant", async () => {
@@ -52,6 +53,35 @@ test("a verified shop signup creates an Administrator owner and auditable tenant
       [tenantId, owner.rows[0].id]
     );
     assert.equal(audit.rows[0].n, 1);
+
+    // Buffet issue, stock valuation and net profit all refuse a shop without a currency.
+    assert.deepEqual((await query(`SELECT currency, currency_code FROM bms_store_profile WHERE tenant_id = $1`, [tenantId])).rows,
+      [{ currency: "THB", currency_code: "THB" }]);
+
+    // Without a branch the shop cannot hold stock, and the branch form refuses 00000 on purpose,
+    // so signup is the only place a self-serve shop can get its head office.
+    const branches = await query<{
+      id: string; code: string; name: string; branch_code: string; is_head_office: boolean; active: boolean;
+    }>(
+      `SELECT id, code, name, branch_code, is_head_office, active FROM bms_locations WHERE tenant_id = $1`,
+      [tenantId]
+    );
+    assert.equal(branches.rowCount, 1);
+    const { id: headOfficeId, ...headOffice } = branches.rows[0];
+    assert.deepEqual(headOffice, {
+      code: "MAIN", name: `${shopName} สาขาหลัก`, branch_code: "00000", is_head_office: true, active: true,
+    });
+    assert.equal(await resolveDefaultLocationId(tenantId), headOfficeId);
+
+    // The owner can rename it and add an address without losing the head-office number or flag.
+    const ownerId = owner.rows[0].id;
+    await upsertLocation(tenantId,
+      { id: headOfficeId, code: "MAIN", name: "FAKE renamed", branchCode: "00000", address: "FAKE address" }, ownerId);
+    const renamed = await listLocations(tenantId);
+    assert.deepEqual(renamed.map((l) => [l.id, l.name, l.branchCode, l.isHeadOffice]),
+      [[headOfficeId, "FAKE renamed", "00000", true]]);
+    await assert.rejects(
+      upsertLocation(tenantId, { code: "BR02", name: "FAKE second", branchCode: "00000" }, ownerId), /00000/);
   } finally {
     if (tenantId) {
       await query(`DELETE FROM bms_audit_log WHERE tenant_id = $1`, [tenantId]);

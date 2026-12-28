@@ -75,7 +75,7 @@ test("first-run provisioning is single-tenant, atomic, and never persists the ra
   assert.match(service, /await client\.query\("COMMIT"\)/);
   assert.match(service, /hashToken\(deviceToken\)/);
   assert.match(service, /normalizeShopArchetype\(input\.businessArchetype \?\? DEFAULT_SHOP_ARCHETYPE\)/);
-  assert.match(service, /VALUES \(\$1, \$2, \$3\)/);
+  assert.match(service, /INSERT INTO bms_store_profile\(tenant_id, business_type, business_archetype, currency\)\s+VALUES \(\$1, \$2, \$3, 'THB'\)/);
   assert.doesNotMatch(service, /VALUES \(\$1, 'general', 'mini_mart'\)/);
   assert.match(runner, /status: "PENDING"/);
   assert.match(runner, /status: "SKIPPED"/);

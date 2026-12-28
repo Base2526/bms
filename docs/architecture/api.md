@@ -330,7 +330,9 @@ one scheduler owner should call them: the opt-in Docker `scheduler` service (reg
   LINE) to every enabled tenant subscription whose scheduled hour/weekday/day-of-month matches now
   and whose current period hasn't already been sent. `lib/bms/reportDigest.ts` `runScheduledDigests()`.
   Idempotency comes from `last_period_key`, not cron frequency — safe to invoke hourly or more often
-  without double-sending; recommended schedule is hourly.
+  without double-sending; recommended schedule is hourly. `bmsPublicPlans`/`bmsBillingInfo` plans carry
+  `unavailable_feature_keys` and `BmsFeatureAccess` carries `available`: whether this deployment really delivers a
+  feature (`BMS_REPORT_SCHEDULE_AVAILABLE`), separate from whether the plan includes it.
 - `POST /api/bms/jobs/report-run` — lets a job that runs *outside* this app (currently only the
   `daily-log-triage` GitHub Action) record its own outcome into the same run-history table as the
   four endpoints above. Not itself a job to schedule — it's the write-back path for one.

@@ -12,6 +12,7 @@ const { Text } = Typography;
 const Q = gql`
   query {
     bmsIsPlatformAdmin
+    bmsPublicPlans { code unavailable_feature_keys }
     bmsReportSubscriptions {
       tenantId tenantName tenantSlug
       frequency sendHour sendWeekday sendDayOfMonth
@@ -142,6 +143,10 @@ export default function ReportSchedulePage() {
         type="info" showIcon closable style={{ marginBottom: 16 }}
         message={t("admin_report_schedule.platform_notice")}
       />
+      {data?.bmsPublicPlans?.some((plan: any) => plan.unavailable_feature_keys?.includes("REPORT_SCHEDULE")) && (
+        <Alert type="warning" showIcon closable style={{ marginBottom: 16 }} data-testid="report-schedule-paused"
+          message={t("admin_billing.report_schedule_paused")} description={t("admin_report_schedule.paused_hint")} />
+      )}
 
       <Table
         rowKey="tenantId" size="middle" loading={loading}

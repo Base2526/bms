@@ -461,6 +461,28 @@ html.dark .ant-drawer-mask {
   body[data-pos-print-target="shift"] [data-pos-print-only] {
     display: block !important;
   }
+
+  /* Printer test: one short sheet mounted on the body, so nothing else may take up paper. */
+  body[data-pos-print-target="test"] > :not(#pos-printer-test) {
+    display: none !important;
+  }
+  body[data-pos-print-target="test"] #pos-printer-test,
+  body[data-pos-print-target="test"] #pos-printer-test * {
+    visibility: visible;
+  }
+  body[data-pos-print-target="test"] #pos-printer-test {
+    display: block;
+    width: 72mm;
+    padding: 0 2mm 6mm;
+    background: #fff;
+    color: #111;
+    font-size: 12px;
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+  }
+}
+@media screen {
+  #pos-printer-test { display: none; }
 }
 
 /* The public restaurant guide mounts its paginated print surface at body level.

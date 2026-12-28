@@ -16,7 +16,7 @@ const { Text } = Typography;
 
 const Q = gql`
   query {
-    bmsFeatureAccess { feature minimumPlan allowed source }
+    bmsFeatureAccess { feature minimumPlan allowed source available }
     bmsReportSubscription {
       frequency sendHour sendWeekday sendDayOfMonth
       emailEnabled recipientEmail
@@ -171,7 +171,7 @@ export default function ReportSubscriptionCard() {
     <Card title={<Space><MailOutlined /> {t("admin_report_subscription.card_title")}</Space>} loading={loading} style={{ marginTop: 16 }}>
       <Alert closable
         type="info" showIcon style={{ marginBottom: 16 }}
-        message={t("admin_report_subscription.intro_alert")}
+        message={t(featureAccess?.available === false ? "admin_report_subscription.intro_alert_paused" : "admin_report_subscription.intro_alert")}
         description={t("admin_report_subscription.intro_alert_desc")}
       />
       <FeatureAccessNotice access={featureAccess} />

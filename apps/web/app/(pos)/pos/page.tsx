@@ -30,6 +30,7 @@ import KitchenPrinterSettings from "@/components/pos-desktop/KitchenPrinterSetti
 import { hasDesktopKitchenPrinterBridge } from "@/lib/pos/kitchenPrinterClient";
 import ReceiptPrinterSettings from "@/components/pos-desktop/ReceiptPrinterSettings";
 import ReceiptPrinterStatus from "@/components/pos-desktop/ReceiptPrinterStatus";
+import PrinterTestSheet from "@/components/pos/PrinterTestSheet";
 import DesktopUpdateMenu from "@/components/pos-desktop/DesktopUpdateMenu";
 import { useReceiptPrinter } from "@/components/pos-desktop/useReceiptPrinter";
 import { hasDesktopPrinterBridge, printDesktopReceipt } from "@/lib/pos/desktopPrinterClient";
@@ -61,7 +62,7 @@ import {
   type ScanContext,
   type ScanSource,
 } from "@/lib/pos/scanManager";
-import { buildDrawerKick, buildReceipt, type ReceiptLine, type ReceiptPayload } from "@/lib/pos/escpos";
+import { buildDrawerKick, buildPrinterTestPage, buildReceipt, type PrinterTestPage, type ReceiptLine, type ReceiptPayload } from "@/lib/pos/escpos";
 import ReceiptPaper from "@/components/pos/ReceiptPaper";
 import { PickupQueueSettings, PickupQueueStrip, readPickupQueueEnabled, writePickupQueueEnabled } from "@/components/pos/PickupQueuePanel";
 import { PickupQueueRetryButton } from "@/components/pos/PickupQueueManager";
@@ -1783,6 +1784,9 @@ export default function PosPage() {
   const [parked, setParked] = useState<ParkedSale[]>([]);
   const [parkLabel, setParkLabel] = useState("");
   const [parkOpen, setParkOpen] = useState(false);
+  const [parkError, setParkError] = useState<string | null>(null);
+  const [parkBusy, setParkBusy] = useState(false);
+  const parkBusyRef = useRef(false);
   const [pharmacyReviewLink, setPharmacyReviewLink] = useState<PharmacyReviewLink | null>(null);
   // หลักฐานทางคลินิก (9.25) — เคาน์เตอร์ "เขียนได้ อ่านไม่ได้" โดยตั้งใจ:
   // แคชเชียร์ถ่ายใบสั่งยาที่ลูกค้ายื่นให้เข้าระบบได้ แต่การเปิดดูย้อนหลังต้องมี
@@ -2027,7 +2031,7 @@ export default function PosPage() {
    * กล้องไม่อยู่ในนี้เพราะมันบล็อกเฉพาะการยิงจากเครื่องสแกน (source hid) ไม่ใช่
    * ทุกทาง — ตัวกล้องเองก็ป้อนโค้ดเข้ามาทางนี้
    */
-  const blockingOverlayOpen = receiptModalOpen || enrollOpen || imagePreview !== null || modifierHit !== null;
+  const blockingOverlayOpen = receiptModalOpen || enrollOpen || parkOpen || imagePreview !== null || modifierHit !== null;
   const currentScanContext = resolveScanContext({
     tab,
     lookupMode,
@@ -3322,13 +3326,25 @@ export default function PosPage() {
     } catch { /* รายการบิลพักหายชั่วคราวไม่ควรทำให้จอขายพัง */ }
   }
 
+  function closeParkDialog() {
+    if (parkBusyRef.current) return;
+    setParkOpen(false);
+    setParkLabel("");
+    setParkError(null);
+    window.setTimeout(() => scanRef.current?.focus(), 0);
+  }
+
   async function doParkSale() {
-    if (cart.length === 0 && openItems.length === 0) { setNotice({ type: "error", text: posText("ตะกร้าว่าง") }); return; }
-    if (!parkLabel.trim()) {
-      setNotice({ type: "error", text: posText("ตั้งชื่อบิลก่อน เช่น ชื่อลูกค้า") });
-      return;
-    }
-    if (!cashierId) { setNotice({ type: "error", text: posText("เลือกผู้ขายก่อน") }); focusLater(cashierSelectRef); return; }
+    // กดซ้ำระหว่างรอคำตอบ = บิลพักซ้ำสองใบ จึงกันด้วย ref ไม่ใช่ state ที่อัปเดตช้ากว่านิ้ว
+    if (parkBusyRef.current) return;
+    if (cart.length === 0 && openItems.length === 0) { setParkError(posText("ตะกร้าว่าง")); return; }
+    // ค่าเล่นไม่ได้อยู่ในตะกร้าที่พัก — พักไปแล้วค่าเล่นจะค้างไปรวมกับบิลของลูกค้าคนถัดไป
+    if (boardGameCheckout) { setParkError(posText("บิลนี้มีค่าเล่นบอร์ดเกม พักไม่ได้ — รับชำระหรือล้างบิลก่อน")); return; }
+    if (!parkLabel.trim()) { setParkError(posText("ตั้งชื่อบิลก่อน เช่น ชื่อลูกค้า")); return; }
+    if (!cashierId) { setParkError(posText("เลือกผู้ขายก่อน")); return; }
+    parkBusyRef.current = true;
+    setParkBusy(true);
+    setParkError(null);
     try {
       const res = await fetch("/api/pos/park", {
         method: "POST",
@@ -3338,11 +3354,11 @@ export default function PosPage() {
           cart: buildParkedCartSnapshot(), itemCount: itemCount, subtotalHint: total + openItemTotal,
         }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setNotice({ type: "error", text: data.status === "TOO_MANY"
+        setParkError(data.status === "TOO_MANY"
           ? posText("พักได้สูงสุด {v0} บิลต่อกะ — เคลียร์บิลเก่าก่อน", { v0: data.limit })
-          : data.error ?? posText("พักบิลไม่สำเร็จ") });
+          : data.error ?? posText("พักบิลไม่สำเร็จ"));
         return;
       }
       // ล้างตะกร้าและบริบทลูกค้าทั้งหมด — บิลถัดไปต้องเริ่มจากศูนย์จริง ๆ
@@ -3354,8 +3370,14 @@ export default function PosPage() {
       setParkOpen(false);
       void refreshParked();
       setNotice({ type: "ok", text: posText("พักบิลแล้ว") });
-    } catch (e: any) {
-      setNotice({ type: "error", text: String(e?.message ?? e) });
+      window.setTimeout(() => scanRef.current?.focus(), 0);
+    } catch {
+      // ไม่รู้ว่าคำขอไปถึงหรือไม่ — เก็บตะกร้าไว้ และโหลดรายการให้เห็นว่าพักไปแล้วหรือยัง
+      void refreshParked();
+      setParkError(posText("พักบิลไม่สำเร็จ — ดูรายการบิลที่พักไว้ก่อนกดอีกครั้ง"));
+    } finally {
+      parkBusyRef.current = false;
+      setParkBusy(false);
     }
   }
 
@@ -3495,10 +3517,9 @@ export default function PosPage() {
             });
             setPharmacyReviewOffer(null);
           }
-          setNotice({
-            type: "error",
-            text: posText("สร้างเคส {v0} ได้แล้ว แต่พักบิลไม่สำเร็จ{v1} — โปรดตั้งชื่อแล้วพักบิลเองหรือเคลียร์บิลพักเก่า", { v0: data.caseCode ?? "", v1: Number.isFinite(Number(data.limit)) ? posText(" (เต็ม {v0} บิล)", { v0: Number(data.limit) }) : "" }),
-          });
+          setParkError(
+            posText("สร้างเคส {v0} ได้แล้ว แต่พักบิลไม่สำเร็จ{v1} — โปรดตั้งชื่อแล้วพักบิลเองหรือเคลียร์บิลพักเก่า", { v0: data.caseCode ?? "", v1: Number.isFinite(Number(data.limit)) ? posText(" (เต็ม {v0} บิล)", { v0: Number(data.limit) }) : "" }),
+          );
           setParkLabel(label);
           setParkOpen(true);
           return;
@@ -5815,7 +5836,7 @@ export default function PosPage() {
    * print target ก่อนเปิด dialog ไม่เช่นนั้น stylesheet ของใบเสร็จจะซ่อนสรุปกะ
    * จนเหลือหน้าขาว หรือพิมพ์กระดาษสองชนิดทับกัน
    */
-  function printBrowserTarget(target: "receipt" | "shift", shiftRootId?: string) {
+  function printBrowserTarget(target: "receipt" | "shift" | "test", shiftRootId?: string) {
     document.querySelectorAll("[data-pos-shift-print-root]").forEach((node) => {
       node.removeAttribute("data-pos-shift-print-root");
     });
@@ -5899,7 +5920,8 @@ export default function PosPage() {
       if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
       if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
       if (event.key === "F2") {
-        if (tab === "boardgame" || (cart.length === 0 && openItems.length === 0) || hasPendingOrderWrite) return;
+        // แท็บคืนใช้ตะกร้าเดียวกันเก็บของที่ลูกค้านำมาคืน — F2 จึงทำงานเฉพาะแท็บขายที่มีปุ่มให้เห็น
+        if (tab !== "sell" || busy || (cart.length === 0 && openItems.length === 0) || hasPendingOrderWrite) return;
         event.preventDefault();
         setParkOpen(true);
         return;
@@ -5914,7 +5936,7 @@ export default function PosPage() {
     }
     window.addEventListener("keydown", onSaleShortcut, true);
     return () => window.removeEventListener("keydown", onSaleShortcut, true);
-  }, [cart.length, hasPendingOrderWrite, tab]);
+  }, [busy, cart.length, openItems.length, hasPendingOrderWrite, tab]);
 
   // แคชเชียร์คุมจอด้วยคีย์บอร์ดมือเดียว — Enter พิมพ์ / Esc ปิด
   // ดักแบบ capture เพราะช่องยิงบาร์โค้ดอาจยังโฟกัสค้างอยู่หลังบิล ถ้าปล่อยผ่าน
@@ -5947,6 +5969,20 @@ export default function PosPage() {
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, [enrollOpen]);
+
+  // Esc ปิดกล่องพักบิล โดยไม่แตะตะกร้า
+  useEffect(() => {
+    if (!parkOpen) return;
+    function onKey(e: KeyboardEvent) {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      closeParkDialog();
+    }
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [parkOpen]);
 
   // Esc ปิดรูปสินค้า — ต่างจากกล่องสมัครสมาชิกตรงที่แตะฉากหลังปิดได้ด้วย
   // เพราะรูปไม่มีอะไรที่พิมพ์ค้างให้เสีย และมีลูกค้ายืนรออยู่ตรงหน้า
@@ -6000,6 +6036,31 @@ export default function PosPage() {
       await sendToPrinter(buildDrawerKick());
     } catch (e: any) {
       setNotice({ type: "error", text: posText("เปิดลิ้นชักไม่สำเร็จ: {v0}", { v0: String(e?.message ?? e) }) });
+    }
+  }
+
+  const printerTestPage: PrinterTestPage = {
+    title: posText("ใบทดสอบเครื่องพิมพ์ ไม่ใช่ใบเสร็จ"),
+    lines: [
+      posText("เครื่องขาย: {v0}", { v0: session?.device.code ?? "-" }),
+      posText("ภาษาไทย: กขค น้ำ ที่นี่ ผู้ใหญ่"),
+      "English: ABC abc 0123456789",
+      posText("ไม่มีการขาย ไม่ตัดสต็อก และไม่นับในยอดกะ"),
+    ],
+  };
+
+  /** พิมพ์ทดสอบโดยไม่แตะบิล สต็อก กะ หรือลิ้นชัก — บอกได้แค่ว่าส่งคำสั่งแล้ว กระดาษออกหรือไม่ต้องดูที่เครื่อง */
+  async function printTestPage() {
+    if (!isWebUsbSupported() || !printerReady) {
+      printBrowserTarget("test");
+      setNotice({ type: "ok", text: posText("เปิดหน้าต่างพิมพ์ใบทดสอบแล้ว เลือกเครื่องพิมพ์ แล้วดูว่ากระดาษออกครบและอ่านได้") });
+      return;
+    }
+    try {
+      await sendToPrinter(buildPrinterTestPage(printerTestPage));
+      setNotice({ type: "ok", text: posText("ส่งใบทดสอบไปที่เครื่องพิมพ์แล้ว ดูว่ากระดาษออกครบและอ่านได้") });
+    } catch (e: any) {
+      setNotice({ type: "error", text: posText("พิมพ์ใบทดสอบไม่สำเร็จ: {v0}", { v0: String(e?.message ?? e) }) });
     }
   }
 
@@ -9483,6 +9544,12 @@ export default function PosPage() {
                 !hasDesktopPrinterBridge() && <span style={{ fontSize: 13, color: "var(--posx-muted, #888)" }}>
                   {posText("เบราว์เซอร์นี้ไม่รองรับ WebUSB — จะพิมพ์ผ่านหน้าต่างพิมพ์ของเบราว์เซอร์แทน") + " "}</span>
               )}
+              {/* แอป Desktop มีปุ่มพิมพ์ทดสอบของตัวเองใน ReceiptPrinterSettings แล้ว */}
+              {!hasDesktopPrinterBridge() && (
+                <button onClick={() => void printTestPage()} style={{ padding: "8px 14px", fontSize: 13 }}>
+                  {posText("พิมพ์ทดสอบ")}</button>
+              )}
+              {!hasDesktopPrinterBridge() && <PrinterTestSheet page={printerTestPage} />}
               {/* เดิมตรงนี้เป็นปุ่มเปิดลิ้นชักเปล่า ๆ ซึ่งเปิดได้โดยไม่มีบันทึกอะไรเลย —
                   เป็นรูที่ทำให้การนับปิดตากับบันทึก no-sale ไร้ความหมาย
                   ย้ายไปแท็บกะ ซึ่งบังคับเหตุผล + PIN ก่อนเปิด (8.0) */}
@@ -11196,6 +11263,53 @@ export default function PosPage() {
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* พักบิล (7.97) — ถามแค่ชื่อที่ใช้เรียกกลับ ไม่ถาม PIN เพราะไม่แตะเงินและสต็อก */}
+      {parkOpen && (
+        <div style={{
+          position: "fixed", inset: 0, background: "rgba(0,0,0,0.6)",
+          display: "flex", alignItems: "center", justifyContent: "center", padding: 16, zIndex: 60,
+        }}>
+          <form
+            role="dialog"
+            aria-modal="true"
+            aria-label={posText("พักบิล")}
+            onSubmit={(event) => { event.preventDefault(); void doParkSale(); }}
+            style={{
+              background: "var(--pos-surface)", color: "var(--pos-text)", borderRadius: 12, width: 420, maxWidth: "100%",
+              padding: 16, display: "flex", flexDirection: "column", gap: 10,
+            }}
+          >
+            <strong style={{ fontSize: 16 }}>{posText("พักบิล")} · {itemCount} {posText("ชิ้น")} · ฿{baht(amountDue)}</strong>
+            <label style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: 13 }}>
+              {posText("ชื่อที่ใช้เรียกบิลกลับ")}
+              <input
+                autoFocus
+                maxLength={60}
+                value={parkLabel}
+                disabled={parkBusy}
+                placeholder={posText("เช่น ชื่อลูกค้า หรือสีเสื้อ")}
+                onChange={(event) => setParkLabel(event.target.value)}
+                style={{ width: "100%" }}
+              />
+            </label>
+            <span style={{ fontSize: 12, color: "var(--pos-muted)" }}>
+              {posText("ยังไม่ใช่การขาย ไม่จองสต็อก และบิลที่พักไว้จะหายไปเมื่อปิดกะ")}
+            </span>
+            {parkError && <span role="alert" style={{ fontSize: 13, color: "var(--posx-danger-text, #c9455a)" }}>{parkError}</span>}
+            <div style={{ display: "flex", gap: 8 }}>
+              <button type="button" className="pos-btn-ghost" disabled={parkBusy} onClick={closeParkDialog}
+                style={{ padding: "10px 16px", fontSize: 14, minHeight: 44 }}>
+                {posText("ยกเลิก")}
+              </button>
+              <button type="submit" disabled={parkBusy}
+                style={{ flex: 1, minHeight: 44, background: "var(--posx-ok-bg, #176b52)", color: "#fff", border: 0, borderRadius: 7, fontWeight: 700 }}>
+                {parkBusy ? posText("กำลังบันทึก…") : posText("พักบิลนี้")}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 

@@ -21,6 +21,21 @@ export function readConfig(env) {
   return { origin, secret };
 }
 
+/**
+ * Jobs this scheduler may dispatch. Unset or "all" = every job. The production Compose file sends "none" when
+ * nobody chose, so the first start can never work through every shop's old records in one go.
+ */
+export function selectJobs(jobs, value) {
+  const names = (value ?? "").split(",").map((name) => name.trim()).filter(Boolean);
+  if (!names.length || (names.length === 1 && names[0] === "all")) return jobs;
+  if (names.length === 1 && names[0] === "none") {
+    throw new Error('BMS_SCHEDULER_JOBS is not set. Name the approved jobs, or "all" (docs/architecture/scheduler.md)');
+  }
+  const unknown = names.filter((name) => !jobs.some((job) => job.name === name));
+  if (unknown.length) throw new Error(`BMS_SCHEDULER_JOBS has unknown jobs: ${unknown.join(", ").slice(0, 200)}`);
+  return jobs.filter((job) => names.includes(job.name));
+}
+
 // Only the latest period is eligible after downtime; never replay a backlog.
 export function slotFor(job, now) {
   if (job.group === "frequent") return Math.floor(now / QUARTER_HOUR) * QUARTER_HOUR;

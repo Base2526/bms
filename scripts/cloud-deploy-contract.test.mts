@@ -66,7 +66,7 @@ test("a Mac can deploy: no GNU-only command, and never an image for another proc
 test("an upload never outlives a failed round, on the server or on this machine", () => {
   // Every way prepare can fail: before the detached half starts, and inside it.
   inOrder(body("start"), "flock -n 9 || die", "echo running", 'setsid nohup bash "$SCRIPT_PATH"', '"$NOTE64" >', "exec 9>&-");
-  inOrder(body("ended"), 'if [ "$ACTION" = prepare-now ]; then rm -f "$ARCHIVE" "$BUNDLE_ARCHIVE"; fi', "last-result");
+  inOrder(body("ended"), 'if [ "$ACTION" = prepare-now ]; then', 'rm -f "$ARCHIVE" "$BUNDLE_ARCHIVE"', "\n  fi", "last-result");
   assert.match(remote, /\*-now\) trap 'ended \$\?' EXIT/);
   // Never completed: the server removes it alone, and the next round clears what a reboot left behind.
   assert.match(local, /setsid sh -c 'while sleep 60 && \[ -f \$2 \]; do find \$2 -mmin \+30 -delete; done'/);
@@ -108,7 +108,7 @@ test("the copy of the history on this machine only grows, and works without the 
 
 test("a dropped connection stops neither the backup nor the switch, and never starts them twice", () => {
   inOrder(body("start"), "flock -n 9 || die", "echo running", 'setsid nohup bash "$SCRIPT_PATH" "$ACTION-now"', '"$JOB" "$FROM" "$WHO64" "$NOTE64" >', "exec 9>&-");
-  assert.ok(body("main").includes('prepare|switch|rollback|trim) [ -f "$STATE/$JOB.log" ] || start; follow ;;'));
+  assert.ok(body("main").includes('prepare|switch|rollback|scheduler|trim) [ -f "$STATE/$JOB.log" ] || start; follow ;;'));
   // Only ssh's own failure (255) is asked again, always with the same job name.
   const job = /^job\(\) \{.*\n([\s\S]*?)^\}/m.exec(local)?.[1] ?? "";
   inOrder(job, 'id="$1-', "for try in", '"$id" | tee "$log" || code=$?', '[ "$code" = 255 ] || return "$code"');
@@ -207,6 +207,23 @@ test("nothing is sent before the checks pass, and the switch needs a typed yes",
   assert.equal(confirm.match(/return 0/g)?.length, 1);
   // An archive that carried ":latest" would move the tag the live server starts from.
   assert.match(local, /docker save "myapp-web:\$SHORT" "myapp-ws:\$SHORT" \|/);
+});
+
+test("the scheduler image is shipped only on request, for the running release, and is never started", () => {
+  const start = local.indexOf('if [ "$MODE" = scheduler ]; then');
+  const branch = local.slice(start, local.indexOf("\nfi\n", start));
+  assert.ok(start > local.indexOf('[ -z "$BLOCKED" ] || stop'), "after every server check");
+  inOrder(branch, '[ "$RUNNING" = "$COMMIT" ] && [ "$RUNNING_WS" = "$COMMIT" ] || stop', "--profile scheduler build scheduler", '= "amd64 $COMMIT" ]',
+    'docker save "bms-scheduler:$SHORT" |', 'upload "$ARCHIVE"', "job scheduler", "exit 0");
+  assert.doesNotMatch(branch, /job (?:prepare|switch)|compose [^\n]*\bup\b/);
+  // An ordinary deployment neither builds nor mentions it.
+  assert.doesNotMatch(local.slice(0, start) + local.slice(start + branch.length), /bms-scheduler|build scheduler/);
+  const loaded = body("scheduler_now");
+  inOrder(loaded, "sha256sum -c", "docker load", 'revision_of "bms-scheduler:$SHORT"', "docker tag");
+  assert.doesNotMatch(loaded, /compose|recreate|docker (?:run|start)/);
+  assert.match(body("main"), /^\s+scheduler-now\) scheduler_now ;;/m);
+  assert.match(read("apps/web/Dockerfile"), /AS scheduler\n[\s\S]*?LABEL org\.opencontainers\.image\.revision=\$BMS_SOURCE_COMMIT[\s\S]*?AS runner/);
+  assert.match(read("deploy/cloud/deploy.ps1"), /if \(\$Scheduler\) \{ \$options \+= '--scheduler' \}/);
 });
 
 test("a dropped upload continues, and both halves name the archive by its checksum", () => {
