@@ -11,7 +11,7 @@ import { getPackageMetrics } from "@/lib/bms/packageMetrics";
 import { signupShop, signupShopWithSocial, verifyPendingShopSignup } from "@/lib/bms/signup";
 import { audit } from "@/lib/bms/audit";
 import { recordSecurityEvent, recordSecurityEventBestEffort } from "@/lib/bms/securityEvents";
-import { knownServerRelease } from "@/lib/bms/serverVersions";
+import { getServerAbout, knownServerRelease } from "@/lib/bms/serverVersions";
 import { isPlatformAdmin, requirePlatformAdmin, listTenants, setTenantActive, deleteTenant } from "@/lib/bms/platform";
 import { cookies } from "next/headers";
 import { signActTenant, ACT_TENANT_COOKIE } from "@/lib/auth/token";
@@ -116,6 +116,10 @@ export const bmsSaasResolvers = {
     async bmsServerRelease(_p: unknown, _a: unknown, ctx: any) {
       await requirePlatformAdmin(ctx);
       return knownServerRelease();
+    },
+    async bmsServerAbout(_p: unknown, _a: unknown, ctx: any) {
+      await requirePlatformAdmin(ctx);
+      return getServerAbout();
     },
     async bmsTenants(_p: unknown, _a: unknown, ctx: any) {
       await requirePlatformAdmin(ctx);

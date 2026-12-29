@@ -79,7 +79,9 @@ const nextConfig = {
 
   productionBrowserSourceMaps: false,
   env: {
-    NEXT_PUBLIC_BUILD_TIME: new Date().toISOString(),
+    // Next reads this file again in each build worker. The first reading is passed on through the
+    // environment, so the browser and server code of one build carry the same time.
+    NEXT_PUBLIC_BUILD_TIME: (process.env.NEXT_PUBLIC_BUILD_TIME ||= new Date().toISOString()),
   },
   
 };

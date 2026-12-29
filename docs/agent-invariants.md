@@ -3125,8 +3125,9 @@ A page that reads data on the server calls `requirePlatformAdminPage()` itself, 
 enough, because Next renders the page beside its layout (`system-health-boundary-contract`).
 
 The running commit (`lib/bms/serverVersions.ts`) is for platform admins only: never pass it through a shared layout. The account menu's
-About BMS POS+ dialog uses the protected `bmsServerRelease` query to show and copy the nine-character web build ID. `ws` reports its
-own through Redis (`packages/realtime/src/serviceRelease.ts`), and the card must not claim "latest". Keep `node` as the first process
+About BMS POS+ dialog asks the protected `bmsServerRelease` and `bmsServerAbout` queries when it opens. It tells a tab left open across a
+deploy by build time, not by commit, because the browser bundle is public; `next.config.js` hands one time to every build worker. Its
+copied text must name no person, shop or address. `ws` reports its own through Redis (`packages/realtime/src/serviceRelease.ts`), and the card must not claim "latest". Keep `node` as the first process
 of the `ws` image; under `npm run` the stop signal never arrives.
 
 What it does **not** answer yet, so don't assume it does:

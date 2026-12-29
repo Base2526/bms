@@ -1,6 +1,9 @@
 // The builds running now: this web process and every ws process that reported in. Read-only.
 import { sharedRedisClient } from "@/lib/cache";
+import { getBuildTime } from "@/lib/buildInfo";
+import { query } from "@/lib/db";
 import { serverRelease } from "@/lib/log/serverRelease";
+import { isRetailLocalDeployment } from "./deploymentMode";
 import { readServiceReleases, type ServiceRelease } from "../../../../packages/realtime/src/serviceRelease";
 
 /** Compares with the branch that deploys. It opens GitHub; the server itself never asks GitHub. */
@@ -40,4 +43,16 @@ export async function getServerVersions(): Promise<ServerVersions> {
   } catch (error) {
     return { web, ws: { ok: false, error: error instanceof Error ? error.message : String(error) }, state: versionState(web.release, null), compareUrl };
   }
+}
+
+export type ServerAbout = { builtAt: string | null; deployment: "CLOUD" | "RETAIL_LOCAL"; databaseOk: boolean };
+
+/** For the About dialog. States that the database answers, never why it does not. */
+export async function getServerAbout(): Promise<ServerAbout> {
+  const builtAt = getBuildTime();
+  return {
+    builtAt: Number.isFinite(Date.parse(builtAt)) ? builtAt : null,
+    deployment: isRetailLocalDeployment() ? "RETAIL_LOCAL" : "CLOUD",
+    databaseOk: await query("SELECT 1").then(() => true, () => false),
+  };
 }

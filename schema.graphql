@@ -9782,6 +9782,17 @@ type BmsSendResult {
   status: String!
 }
 
+type BmsServerAbout {
+  builtAt: String
+  databaseOk: Boolean!
+  deployment: BmsServerDeployment!
+}
+
+enum BmsServerDeployment {
+  CLOUD
+  RETAIL_LOCAL
+}
+
 type BmsShipment {
   carrier: BmsCarrier!
   carrierBookingAttemptedAt: String
@@ -12155,6 +12166,7 @@ type Query {
   bmsSalesEvidence(input: BmsSalesEvidenceInput!): BmsSalesEvidence!
   bmsSalesSummary(from: String, locationId: ID, to: String): BmsSalesSummary!
   bmsSalesTaxReport(input: BmsSalesTaxReportInput!): BmsSalesTaxReportSummary!
+  bmsServerAbout: BmsServerAbout!
   bmsServerRelease: String
   bmsShipment(id: ID!): BmsShipment
   bmsShipmentLabel(id: ID!): BmsShipmentLabel

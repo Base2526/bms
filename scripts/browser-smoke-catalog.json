@@ -3,6 +3,20 @@
   "notes": "A file is cataloged, not proven passing. PR entries use loopback Web or local renderer files, with synthetic browser fixtures where needed; isolated entries require dedicated disposable services. realBackendWrites describes the browser program's real server/DB/session effects, not mocked requests or fixture provisioning.",
   "smokes": [
     {
+      "file": "scripts/about-dialog-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://localhost:3217",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP fixture"
+    },
+    {
       "file": "scripts/admin-knowledge-search-browser-smoke.mjs",
       "group": "pr",
       "server": "web-next",

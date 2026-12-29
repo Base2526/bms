@@ -1804,6 +1804,7 @@ export const typeDefs = /* GraphQL */ `
     # ===== BMS platform admin (ข้ามร้าน) =====
     bmsIsPlatformAdmin: Boolean!          # ใช้ gate เมนู/หน้า
     bmsServerRelease: String              # commit ของเว็บที่รันอยู่ (platform admin เท่านั้น; null = build ไม่รู้ commit)
+    bmsServerAbout: BmsServerAbout!       # หน้าต่างเกี่ยวกับ BMS POS+ (platform admin เท่านั้น)
     bmsTenants: [BmsTenantRow!]!          # รายการทุกร้าน (platform admin เท่านั้น)
     bmsSocialAuthSettings: [BmsSocialAuthSetting!]!
     bmsActingTenant: BmsActingTenant      # ร้านที่กำลัง drill-down อยู่ (null = ไม่ได้เข้าดู)
@@ -3765,6 +3766,13 @@ export const typeDefs = /* GraphQL */ `
 
   # ===== BMS current-user profile (admin ที่ล็อกอินอยู่) =====
   type BmsMeTenant { id: ID!  name: String!  slug: String!  plan: String! }
+  enum BmsServerDeployment { CLOUD RETAIL_LOCAL }
+  type BmsServerAbout {
+    builtAt: String
+    deployment: BmsServerDeployment!
+    databaseOk: Boolean!
+  }
+
   type BmsMe {
     id: ID!  name: String  username: String  email: String  phone: String  avatar: String
     role: String!  language: String  gender: String   # 'male' | 'female' | null (ไม่ระบุ)

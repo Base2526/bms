@@ -1828,10 +1828,17 @@ already at `FALSE` need their owner's decision. Rules: [pos.md § Blind close](b
   include `docs/`. That file is the only source; changing a script needs a Web deploy.
 - Ticks stay in the browser that made them. A shop Administrator gets 403 from `/api/admin/video-guide` and is sent back to `/admin`.
 
-**Community posts closed (2026-12-29; branch `claude/close-community-posts`, no migration, not deployed).**
+**Community posts closed (2026-12-29; merged in #538 and deployed the same day as `d1502f6d5`, no migration).**
 - The owner asked to remove "บทความ", close the public pages and keep the data. The feature predates BMS and no shop flow uses it.
 - Gone: `/post`, `/my/posts`, `/admin/posts`, `/admin/post`, the menu, guides, manual links, the "new post" button, and the post and
   bookmark tabs in `/settings` and `/notification`. An old link gives a 404.
 - Closed on the server: every post, comment and bookmark query answers empty and every write is refused; search and the shared
   phone lists no longer carry a number that is known only from a post; post images open for a platform admin only.
 - No row was deleted. Undo by reverting the commit. A browser that already loaded an image may keep its own copy.
+
+**More detail in About BMS POS+ (2026-12-29; branch `claude/about-dialog-details`, no migration, not deployed).**
+- The dialog in the account menu, still for platform admins only, now shows the build ID, build time, Cloud or Retail Local, whether the
+  web, live updates and database answer, and the browser, window size and clock of the device. "Copy all" makes one message for support.
+- It says when the open tab is from another build than the server and offers a reload. Before, the ID always came from the server, so an old
+  tab showed the new ID.
+- New query `bmsServerAbout`, asked only when the dialog opens. It answers states, never an error text.
