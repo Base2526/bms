@@ -1682,6 +1682,13 @@ The tenant must resolve through `resolveExistingTenantId`; a client-provided ten
 without that server-side existence/authorization check. This API is for QA only and is not an AI
 tool.
 
+## Video storyboard
+
+`GET /api/admin/video-guide` returns `apps/web/content/video-guide.html` to a DB-verified platform admin
+only. It carries its own CSP (one nonce per response, no network access, `frame-ancestors 'self'`) and
+`no-store`; `/admin/video-guide` shows it in a same-origin frame. The page reads no shop data, and its
+ticks stay in the browser's `localStorage`. It is not an AI tool.
+
 ## UI journey reviews
 
 `GET /api/admin/ui-journeys` lists at most 100 published reviews. `POST` accepts a validated,

@@ -1820,3 +1820,10 @@ already at `FALSE` need their owner's decision. Rules: [pos.md § Blind close](b
 - New shops (signup, platform test shop, Retail Local) start with currency THB. Existing shops are unchanged.
 - The two pharmacist switches on `/admin/pos-readiness` save again; their audit insert used one parameter as both uuid and text.
 - The retention list puts accepted customers first, so they no longer fall outside its 100-row limit.
+
+**Video storyboard inside Admin (2026-12-29; branch `claude/video-one-page`, no migration, not deployed).**
+- `/admin/video-guide` shows the storyboard, script and demo shop prep for all 38 clips to platform admins, with a BMS sign-in only.
+  A clip has its own link, for example `/admin/video-guide#clip-7`. No migration.
+- The HTML moved from `docs/business/video-storyboard-th.html` to `apps/web/content/video-guide.html`, because the Web image does not
+  include `docs/`. That file is the only source; changing a script needs a Web deploy.
+- Ticks stay in the browser that made them. A shop Administrator gets 403 from `/api/admin/video-guide` and is sent back to `/admin`.

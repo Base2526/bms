@@ -480,6 +480,8 @@ export const WORK_ASSISTANT_QUESTION_CORPUS: readonly CorpusCase[] = [
   { q: "Super Admin เปิดหรือปิด Social Login ที่ไหน", locale: "th", context: GUIDES, expect: "answer", expectTop: "platform.auth-settings", origin: "coverage" },
   { q: "ตั้งค่าลิงก์ดาวน์โหลดแอป Android และ App Store ที่ไหน", locale: "th", context: GUIDES, expect: "answer", expectTop: "platform.app-downloads", origin: "coverage" },
   { q: "เช็กว่า env ตั้งค่าไว้หรือยัง", locale: "th", context: GUIDES, expect: "answer", expectTop: "platform.env", origin: "coverage" },
+  { q: "ดูสตอรี่บอร์ดและบทพูดวิดีโอที่ไหน", locale: "th", context: GUIDES, expect: "answer", expectTop: "platform.video-guide", origin: "coverage" },
+  { q: "Where is the video storyboard?", locale: "en", context: GUIDES, expect: "answer", expectTop: "platform.video-guide", origin: "coverage" },
   { q: "ดู UI Journey Review และหลักฐานหน้าจอที่ไหน", locale: "th", context: GUIDES, expect: "answer", expectTop: "platform.ui-journeys", origin: "coverage" },
   { q: "Where do I review UI journey screenshots?", locale: "en", context: GUIDES, expect: "answer", expectTop: "platform.ui-journeys", origin: "coverage" },
   { q: "รัน query ตรวจข้อมูลที่ไหน", locale: "th", context: GUIDES, expect: "answer", expectTop: "platform.sql-console", origin: "coverage" },

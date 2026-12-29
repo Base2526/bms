@@ -496,6 +496,7 @@ AI ซักประวัติได้ แต่**การตัดสิ�
 | คลินิกผู้ป่วยนอก (ข้อมูลสังเคราะห์เท่านั้น ปิดโดยค่าเริ่มต้น) | 🧪 | `10.141`–`10.143` · [ขอบเขต](business/clinic-pilot-technical-th.md) | `clinic.outpatient-pilot` |
 | ข้อมูลหลักของแพลตฟอร์ม | 🧪 | `10.76`–`10.86` | `platform.master-data` |
 | หลักฐานความผิดพลาดของ POS/Kiosk รายงานประจำวัน และอายุ log | 🧪 | [log diagnosis](architecture/ai-log-diagnosis-2026-12-23.md) | `platform.fault-diagnostics` |
+| สตอรี่บอร์ดวิดีโอและใบเตรียมร้านเดโมในหลังบ้าน (ผู้ดูแลแพลตฟอร์มเท่านั้น) | ✅ | `/admin/video-guide` | `platform.video-guide` |
 | รีวิวเส้นทางหน้าจอสำหรับผู้ดูแลแพลตฟอร์ม | 🧪 | `10.169` · `/admin/ui-journeys` | `platform.ui-journey-reviews` |
 | แจ้งหน้าจอให้โหลดใหม่ผ่าน realtime outbox | ⚙️ | `9.70`–`9.74` `9.84`–`9.86` · ต้องรัน `apps/ws` และ Redis | `platform.realtime-outbox` |
 | ศูนย์เรียนรู้สาธารณะ | ✅ | `/learn` | `platform.learning-center` |

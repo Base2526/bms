@@ -3295,6 +3295,11 @@ const th = {
     copy_079: "สิทธิ์/ประวัติ",
     copy_080: "ส่งต่อ/ตรวจเพิ่มเติม",
   },
+  video_guide: {
+    title: "สตอรี่บอร์ดและเตรียมร้านสำหรับถ่ายวิดีโอ",
+    note: "ช่องที่ติ๊กจะจำไว้เฉพาะเบราว์เซอร์นี้ เครื่องอื่นจะไม่เห็น",
+    full_page: "เปิดเต็มจอ",
+  },
   ui_journey: {
     title: "รีวิวเส้นทางใช้งาน",
     subtitle: "หลักฐานที่เผยแพร่หลังตรวจ สำหรับ Web, backend, POS และ Kiosk",
@@ -3338,6 +3343,7 @@ const th = {
     section_platform_content: "เนื้อหาและเอกสาร",
     section_platform_ops: "ระบบและปฏิบัติการ",
     ui_journeys: "รีวิวเส้นทางใช้งาน",
+    video_guide: "สตอรี่บอร์ดวิดีโอ",
     workspace_shop: "ร้าน",
     workspace_shop_full: "ดูแลร้าน — เมนูขายของ สต็อก ลูกค้า และตั้งค่าร้าน",
     workspace_platform: "แพลตฟอร์ม",

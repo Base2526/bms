@@ -3293,6 +3293,11 @@ const en = {
     copy_079: "Access/history",
     copy_080: "Referral/tests",
   },
+  video_guide: {
+    title: "Video storyboard and demo shop prep",
+    note: "Ticks are saved in this browser only; other devices do not see them. The content is in Thai.",
+    full_page: "Open full page",
+  },
   ui_journey: {
     title: "UI journey reviews",
     subtitle: "Published, reviewed evidence across Web, backend, POS and Kiosk",
@@ -3336,6 +3341,7 @@ const en = {
     section_platform_content: "Content & documents",
     section_platform_ops: "System & operations",
     ui_journeys: "UI journey reviews",
+    video_guide: "Video storyboard",
     workspace_shop: "Shop",
     workspace_shop_full: "Shop administration — sales, stock, customers and shop settings",
     workspace_platform: "Platform",
