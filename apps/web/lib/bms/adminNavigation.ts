@@ -531,6 +531,10 @@ export const ADMIN_NAV_ITEMS: readonly AdminNavItem[] = [
     section: "platform_content", workspace: "PLATFORM", visible: (ctx) => ctx.isPlatformAdmin,
   },
   {
+    id: "platform.video-guide", route: "/admin/video-guide", labelKey: "admin_nav.video_guide",
+    section: "platform_content", workspace: "PLATFORM", visible: (ctx) => ctx.isPlatformAdmin,
+  },
+  {
     id: "platform.architecture", route: "/admin/architecture", labelKey: "admin_nav.architecture",
     section: "platform_content", workspace: "PLATFORM", visible: (ctx) => ctx.isPlatformAdmin,
   },
