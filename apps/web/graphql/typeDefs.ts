@@ -1204,6 +1204,8 @@ export const typeDefs = /* GraphQL */ `
     abbreviatedApproved: Boolean!
     "NONE | 0.25 | 0.50 | 1.00 — ปัดเฉพาะบิลที่จ่ายสดล้วน"
     cashRounding: String!
+    "นับเงินปิดตา — true = ซ่อนยอดเงินสดที่ควรมีจนกว่าจะปิดกะ"
+    blindClose: Boolean!
   }
 
   input BmsTaxSettingsInput {
@@ -1214,6 +1216,8 @@ export const typeDefs = /* GraphQL */ `
     calendarEra: String!
     abbreviatedApproved: Boolean!
     cashRounding: String!
+    "ไม่ส่งหรือส่ง null = คงค่าเดิมของร้านไว้"
+    blindClose: Boolean
   }
 
   # ---- ขายเชื่อ / ลูกหนี้การค้า (9.30) ----

@@ -1634,7 +1634,7 @@ const TH: ManualContent = {
       desc: "ตรวจเงินและเอกสารให้จบก่อนส่งมอบกะ",
       steps: [
         "กด ดูสรุปกะ ระหว่างกะเป็น X report: ยอดสุทธิ บิล ส่วนลด void คืน แยกวิธีจ่าย/พนักงาน เงินเข้าออก ค่าใช้จ่าย no-sale และ refund ค้าง",
-        "ถ้าเปิด blind close ยอดเงินสดที่ควรมีจะถูกซ่อนจนปิดกะ ให้พนักงานนับเงินจริงก่อนกรอก counted cash",
+        "ถ้าเปิด blind close ยอดเงินสดที่ควรมีจะถูกซ่อนจนปิดกะ ให้พนักงานนับเงินจริงก่อนกรอก counted cash; ผู้ที่มี tax.setting.manage เปิดหรือปิดได้ที่ /admin/pos-readiness ในการ์ดค่าตั้งภาษี",
         "ปิดกะไม่ได้เมื่อมีสินค้าในตะกร้า เงินเบิกยังไม่ปิดยอด หรือ refund ไม่ใช่เงินสดยังค้าง; หลังปิดรายงานเดียวกันเป็น Z report และแสดง expected/counted/variance",
         "เมื่อยอดมีข้อสงสัย เปิด ประวัติกะของเครื่องนี้ แล้วกด ดาวน์โหลดรายละเอียดกะ เพื่อไล่จากบิล วิธีชำระ เงินเข้าออก คืนเงิน ค่าใช้จ่าย และ no-sale; การคืนบิลเก่าจะอยู่ในกะที่รับคืนจริง",
         "ผู้จัดการที่มี pos.shift.report.all ดูภาพรวมทุกลิ้นชักที่ /admin/pos-shifts ได้ โดยกรองวันที่เปิดกะ สาขา เครื่อง คนเกี่ยวข้อง และสัญญาณผิดปกติ; หน้านี้เป็น read-only ไม่ใช้ปิดกะหรือแก้ยอดแทนหน้า POS และกะเปิดที่ใช้ blind close ต้องปิด/นับเงินก่อนจึงดาวน์โหลด Excel ได้",
@@ -3019,7 +3019,7 @@ const EN: ManualContent = {
       desc: "Finish reconciliation and document checks before handing over the shift.",
       steps: [
         "View Shift summary mid-shift for the X report: sales, bills, discounts, voids, returns, method/cashier splits, drawer movements, expenses, no-sales, and pending refunds.",
-        "With blind close enabled, expected cash stays hidden until close. Count the physical drawer before entering counted cash.",
+        "With blind close enabled, expected cash stays hidden until close. Count the physical drawer before entering counted cash. Staff with tax.setting.manage turn it on or off in the tax settings card at /admin/pos-readiness.",
         "Close is blocked by cart items, open expense advances, or pending non-cash refunds. After close, the same report is the Z report with expected/count/variance.",
         "When a total is disputed, open this register's shift history and download the detailed workbook to trace bills, payment legs, drawer movements, refunds, expenses, and no-sales. An old receipt returned today belongs to today's receiving shift.",
         "Tax settings in POS Readiness affect new bills only. Issued documents are immutable, and e-Tax submission is a separate queue rather than an automatic sale action.",

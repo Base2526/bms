@@ -5390,6 +5390,10 @@ const en = {
     vat_included_only_reason: "Checkout charges the configured price without adding VAT, so VAT-inclusive pricing is required for payments and tax documents to reconcile.",
     vat_exclusive_blocker_title: "Sales blocked: prices are configured before VAT",
     vat_exclusive_blocker_description: "Change ‘Configured product prices’ to ‘VAT included’ and save. The system will not silently change an existing setting.",
+    blind_close: "Blind close when counting the drawer",
+    blind_close_on: "On",
+    blind_close_off: "Off",
+    blind_close_hint: "When on, nobody sees the expected cash until the shift is closed, managers included. It applies at once, including to shifts that are already open.",
   },
   admin_products: {
     reserved_who_hint: "See which bills reserved this size",

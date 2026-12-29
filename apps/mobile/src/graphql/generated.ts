@@ -10825,6 +10825,8 @@ export type SchemaBmsTaxInvoiceBuyerInput = {
 export type SchemaBmsTaxSettings = {
   __typename?: 'BmsTaxSettings';
   abbreviatedApproved: Scalars['Boolean']['output'];
+  /** นับเงินปิดตา — true = ซ่อนยอดเงินสดที่ควรมีจนกว่าจะปิดกะ */
+  blindClose: Scalars['Boolean']['output'];
   /** BE | CE — ปีบนเอกสาร */
   calendarEra: Scalars['String']['output'];
   /** NONE | 0.25 | 0.50 | 1.00 — ปัดเฉพาะบิลที่จ่ายสดล้วน */
@@ -10838,6 +10840,8 @@ export type SchemaBmsTaxSettings = {
 
 export type SchemaBmsTaxSettingsInput = {
   abbreviatedApproved: Scalars['Boolean']['input'];
+  /** ไม่ส่งหรือส่ง null = คงค่าเดิมของร้านไว้ */
+  blindClose: InputMaybe<Scalars['Boolean']['input']>;
   calendarEra: Scalars['String']['input'];
   cashRounding: Scalars['String']['input'];
   priceIncludesVat: Scalars['Boolean']['input'];

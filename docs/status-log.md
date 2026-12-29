@@ -1801,6 +1801,11 @@ narration (Google AI Studio) and a worked example that a test recalculates.
 Rules: [inventory.md](business/inventory.md). Before rolling the web back past this change, read the Q-Factor note in
 [database.md](architecture/database.md).
 
+**Blind close kept when tax settings are saved (2026-12-28; branch `claude/keep-blind-close-setting`, no migration, not deployed).**
+Saving the tax settings at `/admin/pos-readiness` always stored `pos_blind_close = FALSE`, because the page and the GraphQL input had
+no such field. An omitted value now keeps the stored one, and the page has a switch for it. Stored values are not changed: shops
+already at `FALSE` need their owner's decision. Rules: [pos.md § Blind close](business/pos.md#blind-close).
+
 **Video readiness (2026-12-28; branch `claude/video-readiness-20261228`, no migration, not deployed).**
 - Scheduled reports are no longer advertised while nothing sends them: `BMS_REPORT_SCHEDULE_AVAILABLE` (default off) controls the
   homepage, package PDF, presales assistant, Billing and Settings. Plan rights and saved schedules are unchanged.

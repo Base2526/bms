@@ -70,7 +70,7 @@ const M_PHARMACY_COUNTER_SETTINGS = gql`
 const Q_TAX_SETTINGS = gql`
   query PosTaxSettings {
     bmsTaxSettings {
-      vatRegistered priceIncludesVat vatRate vatRounding calendarEra abbreviatedApproved cashRounding
+      vatRegistered priceIncludesVat vatRate vatRounding calendarEra abbreviatedApproved cashRounding blindClose
     }
   }
 `;
@@ -78,7 +78,7 @@ const Q_TAX_SETTINGS = gql`
 const M_TAX_SETTINGS = gql`
   mutation UpdateTaxSettings($input: BmsTaxSettingsInput!) {
     bmsUpdateTaxSettings(input: $input) {
-      vatRegistered priceIncludesVat vatRate vatRounding calendarEra abbreviatedApproved cashRounding
+      vatRegistered priceIncludesVat vatRate vatRounding calendarEra abbreviatedApproved cashRounding blindClose
     }
   }
 `;
@@ -326,6 +326,18 @@ function TaxSettingsCard({ onSaved }: { onSaved: () => void }) {
                 { value: "0.50", label: uiText("admin_ui.round_to_0_50_a70f7") },
                 { value: "1.00", label: uiText("admin_ui.round_to_1_baht_2bb65") },
               ]}
+            />
+          </Form.Item>
+          <Form.Item
+            name="blindClose"
+            label={t("admin_pos_readiness.blind_close")}
+            valuePropName="checked"
+            help={t("admin_pos_readiness.blind_close_hint")}
+            style={{ maxWidth: 360 }}
+          >
+            <Switch
+              checkedChildren={t("admin_pos_readiness.blind_close_on")}
+              unCheckedChildren={t("admin_pos_readiness.blind_close_off")}
             />
           </Form.Item>
         </Space>
