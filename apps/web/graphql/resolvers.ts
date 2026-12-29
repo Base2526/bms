@@ -185,9 +185,6 @@ import {
   type MyBankBlockStatusChangedPayload,
 } from "../../../packages/graphql-core/src/blockSync";
 
-export const COMMENT_ADDED = 'COMMENT_ADDED';
-export const COMMENT_UPDATED = 'COMMENT_UPDATED';
-export const COMMENT_DELETED = 'COMMENT_DELETED';
 export const NOTI_CREATED   = 'NOTI_CREATED';
 
 export const INCOMING_MESSAGE  = 'INCOMING_MESSAGE';
