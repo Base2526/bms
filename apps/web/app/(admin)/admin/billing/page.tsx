@@ -17,11 +17,11 @@ const { Text, Paragraph } = Typography;
 const Q = gql`
   query {
     bmsIsPlatformAdmin
-    bmsFeatureAccess { feature minimumPlan allowed source }
+    bmsFeatureAccess { feature minimumPlan allowed source available }
     bmsBilling {
       plan { code name price_monthly price_yearly max_products max_channels max_orders_month max_users ai_credits_monthly ai_credits_next_monthly ai_credits_change_at }
       usage { products channels orders_month users }
-      plans { code name price_monthly price_yearly max_products max_channels max_branches max_devices max_orders_month max_users ai_credits_monthly ai_credits_next_monthly ai_credits_change_at feature_keys }
+      plans { code name price_monthly price_yearly max_products max_channels max_branches max_devices max_orders_month max_users ai_credits_monthly ai_credits_next_monthly ai_credits_change_at feature_keys unavailable_feature_keys }
     }
     bmsAiUsage {
       billingMode count limit remaining unlimited planCode planName
@@ -273,7 +273,7 @@ function CloudBilling() {
           <PlanAiChangeNotice plan={cur} />
           {(data?.bmsFeatureAccess ?? []).map((access:any) => <FeatureAccessNotice key={access.feature} access={access} />)}
           <CapacityNotice />
-          <Paragraph type="secondary">{t("admin_billing.feature_policy")}</Paragraph>
+          <Paragraph type="secondary">{t(plans.some((p: any) => p.unavailable_feature_keys?.includes("REPORT_SCHEDULE")) ? "admin_billing.feature_policy_schedule_paused" : "admin_billing.feature_policy")}</Paragraph>
           <Paragraph type="secondary" style={{ marginTop: 12, marginBottom: 0 }}>{t("admin_billing.capacity_policy")}</Paragraph>
         </Card>
       )}
@@ -640,7 +640,7 @@ function CloudBilling() {
                   <div>{t("package_metrics.branches")}: {lim(p.max_branches, t)} · {t("package_metrics.devices")}: {lim(p.max_devices, t)} · {t("package_metrics.channels")}: {lim(p.max_channels, t)}</div>
                   <div><CheckOutlined style={{ color: "#52c41a" }} /> {p.ai_credits_monthly < 0 ? t("admin.ai_unlimited") : t("admin_billing.points_per_month", { count: formatNumber(p.ai_credits_monthly) })}</div>
                   <PlanAiChangeNotice plan={p} />
-                  <PlanFeatureList features={p.feature_keys} />
+                  <PlanFeatureList features={p.feature_keys} unavailable={p.unavailable_feature_keys} />
                 </Space>
                 <Button type={isCurrent ? "default" : "primary"} block disabled={!canManageEntitlements || isCurrent || changing}
                   onClick={() => modal.confirm({

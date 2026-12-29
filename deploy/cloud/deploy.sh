@@ -1,14 +1,18 @@
 #!/usr/bin/env bash
 # Deploy develop to the cloud server with one command. Windows: deploy/cloud/deploy.ps1
 #
-#   deploy.sh                    check, build here, upload, back up, ask, switch, verify
+#   deploy.sh                    check, build here, upload images/config, back up, ask, switch, trim
 #   deploy.sh --check            read-only: compare this commit with the server and its database
 #   deploy.sh --migrations-done  confirm that the listed migrations were applied by hand
+#   deploy.sh --stage-migrations upload migrations only; never runs SQL
+#   deploy.sh --cleanup-source remove the production checkout without rebuilding or restarting apps
 #   deploy.sh --rollback         go back to the images that ran before the last switch
+#   deploy.sh --scheduler        build and send the scheduler image of the running release; never starts it
 #   deploy.sh --history          read-only: every deployment so far, also from the copy on this machine
 #
-# The server has too little memory to build, so images are built here. Nothing on the live site
-# changes before the typed confirmation. Settings: .env.deploy (see deploy.env.example).
+# The server has too little memory to build, so images are built here. Production needs no Git
+# checkout after the first successful deploy. Nothing on the live site changes before typed yes.
+# Settings: .env.deploy (see deploy.env.example).
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 
@@ -17,7 +21,10 @@ for arg in "$@"; do case "$arg" in
   --check) MODE=check ;;
   --rollback) MODE=rollback ;;
   --history) MODE=history ;;
+  --scheduler) MODE=scheduler ;;
   --migrations-done) MIGRATIONS_DONE=yes ;;
+  --stage-migrations) MODE=stage-migrations ;;
+  --cleanup-source) MODE=cleanup-source ;;
   *) echo "ไม่รู้จักตัวเลือก $arg" >&2; exit 2 ;;
 esac; done
 
@@ -92,21 +99,43 @@ show_history() { # short|full
     END { if (held != "") show(held) }' "$HISTORY_COPY" 2>/dev/null || true
 }
 
-remote() { # action commit [archive-sha] [job]
+REMOTE_SCRIPT_SHA=$(sha256 deploy/cloud/remote.sh | cut -c1-32)
+REMOTE_SCRIPT_NAME="remote-$REMOTE_SCRIPT_SHA.sh"
+remote() { # action [commit] [image-sha] [bundle-sha] [job]
+  local action=$1 commit=${2:-none} image_sha=${3:-none} bundle_sha=${4:-none} id=${5:-none}
+  local marker="BMS_REMOTE_SCRIPT_${REMOTE_SCRIPT_SHA}"
+  local readiness_marker="BMS_READINESS_SQL_${REMOTE_SCRIPT_SHA}"
   pace
-  { [ "$1" != status ] || echo "READINESS_B64='$(base64 <db/checks/schema-readiness.sql | tr -d '\n')'"
-    cat deploy/cloud/remote.sh; } | ssh "${SSH_OPTIONS[@]}" "$HOST" "bash -s -- $1 $DIR ${2:-none} ${3:-none} ${4:+$4 ${FROM:-unknown} $WHO64 $NOTE64}"
+  {
+    printf '%s\n' 'set -eu' 'umask 077' 'mkdir -p "$HOME/bms-deploy"'
+    printf 'script="$HOME/bms-deploy/%s"\ntmp="$script.tmp.$$"\n' "$REMOTE_SCRIPT_NAME"
+    printf 'cat >"$tmp" <<'\''%s'\''\n' "$marker"
+    cat deploy/cloud/remote.sh
+    printf '\n%s\n' "$marker"
+    printf '%s\n' 'if [ ! -f "$script" ] || ! cmp -s "$tmp" "$script"; then chmod 700 "$tmp"; mv -f "$tmp" "$script"; else rm -f "$tmp"; fi'
+    printf '%s\n' 'ln -sfn "$script" "$HOME/bms-deploy/remote.sh"'
+    if [ "$action" = status ]; then
+      printf '%s\n' 'readiness="$HOME/bms-deploy/readiness-${3}.b64"' 'readiness_tmp="$readiness.tmp.$$"'
+      printf 'cat >"$readiness_tmp" <<'\''%s'\''\n' "$readiness_marker"
+      base64 <db/checks/schema-readiness.sql | tr -d '\n'
+      printf '\n%s\n' "$readiness_marker"
+      printf '%s\n' 'chmod 600 "$readiness_tmp"' 'mv -f "$readiness_tmp" "$readiness"' \
+        'exec bash "$script" "$@" "$readiness"'
+    else
+      printf '%s\n' 'exec bash "$script" "$@"'
+    fi
+  } | ssh "${SSH_OPTIONS[@]}" "$HOST" "bash -s -- $action $DIR $commit $image_sha $bundle_sha $id ${FROM:-unknown} $WHO64 $NOTE64"
 }
 
 # The server finishes the work even if SSH drops (ssh then exits 255). Asking again with the same
 # job name shows the result, or starts the work if the first request never arrived.
-job() { # action [commit] [archive-sha]
+job() { # action [commit] [image-sha] [bundle-sha]
   local id try code log=.test-output/deploy/last-job.log
   mkdir -p "${log%/*}"
   id="$1-$(date +%Y%m%d-%H%M%S)-$$"
   for try in 1 2 3 4 5 6 7 8 9 10; do
     [ "$try" = 1 ] || echo "SSH หลุด งานที่เริ่มแล้วยังทำต่อบนเซิร์ฟเวอร์ จะต่อกลับไปดูผล (ครั้งที่ $try จาก 10)"
-    code=0; remote "$1" "${2:-none}" "${3:-none}" "$id" | tee "$log" || code=$?
+    code=0; remote "$1" "${2:-none}" "${3:-none}" "${4:-none}" "$id" | tee "$log" || code=$?
     sed -n 's/^บันทึก: //p' "$log" | keep_history
     [ "$code" = 255 ] || return "$code"
   done
@@ -158,7 +187,51 @@ if [ "$MODE" = rollback ]; then
   say "ย้อนกลับแล้ว ลอง login และ POS"; exit 0
 fi
 
-say "1/6 ตรวจโค้ดบนเครื่องนี้"
+if [ "$MODE" = cleanup-source ]; then
+  say "เก็บ source checkout บน production (ไม่ build และไม่ restart web/ws)"
+  [ "$(git branch --show-current)" = develop ] || stop "ต้องอยู่ที่ branch develop"
+  [ -z "$(git status --porcelain)" ] || stop "มีไฟล์ที่ยังไม่ commit ตรวจด้วย git status"
+  git fetch -q origin develop || stop "ดึงข้อมูลจาก git ไม่ได้"
+  COMMIT=$(git rev-parse HEAD)
+  [ "$COMMIT" = "$(git rev-parse origin/develop)" ] || stop "develop ในเครื่องไม่ตรงกับ origin/develop"
+  STATUS=$(remote status "$COMMIT") || stop "ตรวจเซิร์ฟเวอร์ไม่ได้ ดู docs/architecture/cloud-deploy.md"
+  grep -qx READINESS_DONE <<<"$STATUS" || stop "ตรวจฐานข้อมูล production ไม่ครบ"
+  RUNNING=$(sed -n 's/^RUNNING_WEB=//p' <<<"$STATUS" | tail -1)
+  RUNNING_WS=$(sed -n 's/^RUNNING_WS=//p' <<<"$STATUS" | tail -1)
+  [[ "$RUNNING" =~ ^[0-9a-f]{40}$ ]] || stop "ไม่พบ commit ของ web ที่รันอยู่"
+  [ "$RUNNING" = "$RUNNING_WS" ] || stop "web กับ ws เป็นคนละรุ่น ให้ตรวจสถานะก่อน cleanup"
+  [ "$(sed -n 's/^LAST_RESULT=//p' <<<"$STATUS" | tail -1)" != running ] || stop "มี deploy กำลังทำงานอยู่"
+  [ "$(sed -n 's/^BUILDING=//p' <<<"$STATUS" | tail -1)" = no ] || stop "มี build บนเซิร์ฟเวอร์กำลังทำงานอยู่"
+  confirm "ลบ Git checkout และ source ที่ไม่จำเป็นบนเซิร์ฟเวอร์ โดยเก็บ runtime files และข้อมูลไว้" \
+    || stop "ยกเลิกแล้ว ไม่มีอะไรเปลี่ยน"
+  job trim "$RUNNING" || stop "cleanup ไม่สำเร็จ หรือต่อ SSH ไม่ได้ ตรวจอีกครั้งด้วย -Check"
+  say "เสร็จแล้ว: ลบ Git checkout และ source บนเซิร์ฟเวอร์ โดย web/ws ไม่ได้ restart"
+  exit 0
+fi
+
+if [ "$MODE" = stage-migrations ]; then
+  say "เตรียม migration บนเซิร์ฟเวอร์ (ไม่เปลี่ยนฐานข้อมูลหรือเว็บ)"
+  [ "$(git branch --show-current)" = develop ] || stop "ต้องอยู่ที่ branch develop"
+  [ -z "$(git status --porcelain --untracked-files=no)" ] || stop "มีไฟล์ที่ git ติดตามถูกแก้ ตรวจด้วย git status"
+  git fetch -q origin develop || stop "ดึงข้อมูลจาก git ไม่ได้"
+  COMMIT=$(git rev-parse HEAD); SHORT=${COMMIT:0:9}
+  [ "$COMMIT" = "$(git rev-parse origin/develop)" ] || stop "develop ในเครื่องไม่ตรงกับ origin/develop"
+  ARCHIVE=.test-output/deploy/bms-migrations-$SHORT.tar.gz
+  mkdir -p .test-output/deploy
+  rm -f .test-output/deploy/bms-migrations-*.tar.gz || true
+  trap 'rm -f "$ARCHIVE"' EXIT
+  git archive --format=tar "$COMMIT" -- 'db/migrations/*.sql' | gzip -1 >"$ARCHIVE" \
+    || stop "แพ็ก migration ไม่สำเร็จ"
+  BUNDLE_SHA=$(sha256 "$ARCHIVE" | cut -c1-64)
+  say "ส่งไฟล์ migration ที่ยังไม่มีไปยังเซิร์ฟเวอร์"
+  upload "$ARCHIVE" "bms-bundle-$SHORT-${BUNDLE_SHA:0:12}.tar.gz" || stop "ส่ง migration ไม่สำเร็จ เรียกคำสั่งเดิมซ้ำได้"
+  job stage-migrations "$COMMIT" none "$BUNDLE_SHA" || stop "เตรียม migration ไม่สำเร็จ หรือต่อ SSH ไม่ได้"
+  rm -f "$ARCHIVE"
+  say "เสร็จแล้ว: migration ถูกวางไว้บนเซิร์ฟเวอร์ ยังไม่ได้รัน"
+  exit 0
+fi
+
+say "1/8 ตรวจโค้ดบนเครื่องนี้"
 [ "$(git branch --show-current)" = develop ] || stop "ต้องอยู่ที่ branch develop"
 [ -z "$(git status --porcelain)" ] || stop "มีไฟล์ที่ยังไม่ commit ตรวจด้วย git status"
 git fetch -q origin develop || stop "ดึงข้อมูลจาก git ไม่ได้"
@@ -166,7 +239,7 @@ COMMIT=$(git rev-parse HEAD); SHORT=${COMMIT:0:9}
 [ "$COMMIT" = "$(git rev-parse origin/develop)" ] || stop "develop ในเครื่องไม่ตรงกับ origin/develop"
 echo "commit $SHORT: $(git log -1 --format=%s)"
 
-say "2/6 ตรวจเซิร์ฟเวอร์และ migration (อ่านอย่างเดียว)"
+say "2/8 ตรวจเซิร์ฟเวอร์และ migration (อ่านอย่างเดียว)"
 STATUS=$(remote status "$COMMIT") || stop "ตรวจเซิร์ฟเวอร์ไม่ได้ ถ้าขึ้น Connection timed out ให้รอ 15 นาทีแล้วลองครั้งเดียว ดู docs/architecture/cloud-deploy.md"
 value() { sed -n "s/^$1=//p" <<<"$STATUS" | tail -1; }
 grep -qx READINESS_DONE <<<"$STATUS" || stop "ผลตรวจ migration ไม่ครบ"
@@ -224,6 +297,28 @@ case "$SEEN" in
   ?*) TROUBLE=$SEEN ;;
 esac
 RUNNING_WS=$(value RUNNING_WS)
+if [ "$MODE" = scheduler ]; then
+  # Its job list must match the routes of the Web release that answers them.
+  [ "$RUNNING" = "$COMMIT" ] && [ "$RUNNING_WS" = "$COMMIT" ] || stop "ต้อง deploy $SHORT ให้เสร็จก่อน จึงส่ง image ตัวตั้งเวลาของรุ่นเดียวกันได้"
+  say "3/4 build ตัวตั้งเวลาบนเครื่องนี้"
+  export DOCKER_DEFAULT_PLATFORM=linux/amd64
+  docker info >/dev/null 2>&1 || stop "ต่อ Docker บนเครื่องนี้ไม่ได้ เปิด Docker Desktop รอจนพร้อม แล้วเรียกคำสั่งเดิมซ้ำ"
+  BMS_SOURCE_COMMIT=$COMMIT compose --profile scheduler build scheduler || stop "build scheduler ไม่ผ่าน"
+  [ "$(docker image inspect bms-scheduler:latest --format '{{.Architecture}} {{index .Config.Labels "org.opencontainers.image.revision"}}')" = "amd64 $COMMIT" ] \
+    || stop "image scheduler ไม่ตรงกับ $SHORT หรือไม่ใช่ amd64"
+  docker tag bms-scheduler:latest "bms-scheduler:$SHORT"
+  say "4/4 ส่งไปเซิร์ฟเวอร์ (ไม่เปิดใช้งาน)"
+  ARCHIVE=.test-output/deploy/bms-$SHORT.tar.gz; mkdir -p .test-output/deploy
+  rm -f .test-output/deploy/bms-*.tar.gz || true
+  trap 'rm -f "$ARCHIVE"' EXIT
+  docker save "bms-scheduler:$SHORT" | gzip -1 >"$ARCHIVE"
+  ARCHIVE_SHA=$(sha256 "$ARCHIVE" | cut -c1-64)
+  upload "$ARCHIVE" "bms-$SHORT-${ARCHIVE_SHA:0:12}.tar.gz" || stop "ส่งไฟล์ไม่สำเร็จ เรียกคำสั่งเดิมซ้ำได้ เซิร์ฟเวอร์จะลบไฟล์ที่ค้างเองใน 30 นาที"
+  job scheduler "$COMMIT" "$ARCHIVE_SHA" || stop "โหลด image ตัวตั้งเวลาไม่สำเร็จ เว็บไม่ถูกแตะ เรียกคำสั่งเดิมซ้ำได้"
+  say "image ตัวตั้งเวลา $SHORT อยู่บนเซิร์ฟเวอร์แล้ว แต่ยังไม่ทำงาน"
+  echo "ก่อนเปิดต้องนับของค้างและได้รับอนุมัติ ทำตาม docs/architecture/scheduler.md"
+  exit 0
+fi
 if [ "$RUNNING" = "$COMMIT" ] && [ "$RUNNING_WS" = "$COMMIT" ]; then
   say "ไม่ต้อง deploy ซ้ำ: production ใช้ $SHORT $SINCE"
   echo "ถ้าแก้ NEXT_PUBLIC_* ใน .env.prod ต้องมี commit ใหม่ใน develop ก่อน จึงจะ build ค่าใหม่เข้าไป"
@@ -258,7 +353,7 @@ NOTE64=$(encoded "$NOTE")
 
 ARCHIVE_SHA=loaded
 if [ "$(value HAS_IMAGES)" = yes ] && [ "$(value IMAGE_PUBLIC)" = "$PUBLIC" ]; then
-  say "3/6 ข้าม build: เซิร์ฟเวอร์มี image $SHORT แล้ว"
+  say "3/8 ข้าม build: เซิร์ฟเวอร์มี image $SHORT แล้ว"
 else
   # A Mac with an M chip builds arm64 unless told otherwise, and the server cannot run that.
   export DOCKER_DEFAULT_PLATFORM=linux/amd64
@@ -268,7 +363,7 @@ else
     docker image inspect "myapp-$1:$2" --format "$format" 2>/dev/null || true
   }
   wanted() { if [ "$1" = web ]; then echo "amd64 $COMMIT $PUBLIC"; else echo "amd64 $COMMIT"; fi; }
-  say "3/6 build บนเครื่องนี้"
+  say "3/8 build บนเครื่องนี้"
   # A stopped Docker reports no memory either, so ask whether it answers first.
   DOCKER_MEMORY=$(docker info --format '{{.MemTotal}}') || stop "ต่อ Docker บนเครื่องนี้ไม่ได้ เปิด Docker Desktop รอจนพร้อม แล้วเรียกคำสั่งเดิมซ้ำ"
   [ "$DOCKER_MEMORY" -ge 7500000000 ] || stop "Docker ต้องมีแรมอย่างน้อย 7.5 GB"
@@ -280,7 +375,7 @@ else
     [ "$(built "$service" latest)" = "$(wanted "$service")" ] || stop "image $service ไม่ตรงกับ $SHORT หรือไม่ใช่ amd64"
     docker tag "myapp-$service:latest" "myapp-$service:$SHORT"
   done
-  say "4/6 ส่งไปเซิร์ฟเวอร์"
+  say "4/8 ส่ง image ไปเซิร์ฟเวอร์"
   ARCHIVE=.test-output/deploy/bms-$SHORT.tar.gz; mkdir -p .test-output/deploy
   # It is made again on every run, so a kept copy has no use. The first line also clears earlier runs.
   rm -f .test-output/deploy/bms-*.tar.gz || true
@@ -292,21 +387,37 @@ else
   upload "$ARCHIVE" "bms-$SHORT-${ARCHIVE_SHA:0:12}.tar.gz" || stop "ส่งไฟล์ไม่สำเร็จ เรียกคำสั่งเดิมซ้ำได้ เซิร์ฟเวอร์จะลบไฟล์ที่ค้างเองใน 30 นาที"
 fi
 
-say "5/6 สำรองฐานและเตรียมรุ่นใหม่ (เว็บยังเป็นรุ่นเดิม)"
-job prepare "$COMMIT" "$ARCHIVE_SHA" || stop "เตรียมไม่สำเร็จ หรือต่อ SSH ไม่ได้ เว็บยังเป็นรุ่นเดิม เรียกคำสั่งเดิมซ้ำได้"
-# The server has the images now, so do not keep the archive while waiting for the answer.
+say "5/8 เตรียม runtime config"
+BUNDLE_ARCHIVE=.test-output/deploy/bms-runtime-$SHORT.tar.gz
+rm -f "$BUNDLE_ARCHIVE"
+# macOS tar can add AppleDouble entries and extended attributes to plain release files.
+runtime_tar=(tar)
+if [ "$(uname -s)" = Darwin ]; then
+  runtime_tar=(/usr/bin/tar --no-xattrs --no-acls --no-fflags)
+fi
+COPYFILE_DISABLE=1 "${runtime_tar[@]}" -czf "$BUNDLE_ARCHIVE" docker-compose.yml docker-compose.prod.yml db/init.sql \
+  || stop "แพ็ก runtime config ไม่สำเร็จ"
+BUNDLE_SHA=$(sha256 "$BUNDLE_ARCHIVE" | cut -c1-64)
+upload "$BUNDLE_ARCHIVE" "bms-bundle-$SHORT-${BUNDLE_SHA:0:12}.tar.gz" \
+  || stop "ส่ง runtime config ไม่สำเร็จ เรียกคำสั่งเดิมซ้ำได้"
+
+say "6/8 สำรองฐานและเตรียมรุ่นใหม่ (เว็บยังเป็นรุ่นเดิม)"
+job prepare "$COMMIT" "$ARCHIVE_SHA" "$BUNDLE_SHA" || stop "เตรียมไม่สำเร็จ หรือต่อ SSH ไม่ได้ เว็บยังเป็นรุ่นเดิม เรียกคำสั่งเดิมซ้ำได้"
+# The server has both bundles now, so do not keep local copies while waiting for the answer.
 rm -f .test-output/deploy/bms-*.tar.gz || true
 
 confirm "พร้อมสลับ production เป็น $SHORT เว็บและ POS จะหลุดช่วงสั้น ๆ ควรทำนอกช่วงขาย" \
   || stop "ยังไม่สลับ เว็บยังเป็นรุ่นเดิม เรียกคำสั่งเดิมอีกครั้งเมื่อพร้อม"
 
-say "6/6 สลับรุ่นและตรวจผล (ถ้ารุ่นใหม่ไม่ตอบ จะย้อนกลับเอง)"
+say "7/8 สลับรุ่นและตรวจผล (ถ้ารุ่นใหม่ไม่ตอบ จะย้อนกลับเอง)"
 job switch "$COMMIT" || stop "สลับไม่สำเร็จ หรือต่อ SSH ไม่ได้ ตรวจผลด้วย --check"
 SITE=$(sed -nE 's/^ {8}NEXT_PUBLIC_BASE_URL: *"?([^"]*)"?$/\1/p' <<<"$LOCAL_ARGS")
 if [ -n "$SITE" ]; then
   curl -fsS -m 20 --retry 5 --retry-delay 3 --retry-all-errors -o /dev/null "$SITE/admin/login" \
     || stop "รุ่นใหม่รันแล้ว แต่ $SITE เปิดจากภายนอกไม่ได้ ย้อนกลับด้วย --rollback"
 fi
+say "8/8 เก็บ source checkout ที่ไม่จำเป็นบนเซิร์ฟเวอร์"
+job trim "$COMMIT" || stop "แอปใหม่ใช้งานได้ แต่ cleanup source checkout ไม่สำเร็จ ตรวจผลด้วย --check"
 tidy_here "$SHORT" || true
 say "เสร็จแล้ว: production ใช้ $SHORT"
 echo "ลอง login และขายหนึ่งบิล ถ้ามีปัญหาย้อนกลับด้วย --rollback"

@@ -1902,6 +1902,10 @@ an ephemeral invoice from an existing order (snapshot prices; no document row is
   browser-POS compatibility layer. The realtime ticket endpoint accepts the same Bearer credential;
   WS still carries invalidations only. See the [native client contract](architecture/react-native-graphql-client.md).
 
+- **Dedicated POS runtime readiness (`10.187`)** adds a device-token index and a public, rate-limited
+  health probe. The optional Compose profile shares the Web image, PostgreSQL and Redis.
+  [POS runtime rollout checklist](architecture/pos-runtime-readiness.md#activation-checklist)
+
 **Roadmap remaining:** TikTok send API · email/voice outbound · live Flash/Kerry carrier adapters
 (booking/label/tracking plumbing is built and hardened — see "Carrier shipment booking + tracking
 sync" above; what's missing is the carrier-issued merchant contract and credentials, then following

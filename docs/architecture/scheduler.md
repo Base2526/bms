@@ -13,11 +13,17 @@ It owns timing and dispatch only: all SQL, tenant selection, permissions, busine
 idempotency and `recordJobRun()` remain in the Web services. It receives no database,
 AI-provider or GitHub credentials and has no host ports or Docker socket.
 
-The service builds the `scheduler` target in `apps/web/Dockerfile`. This target uses Node 22,
+The service builds the `scheduler` target in `apps/web/Dockerfile`. This target uses Node 24,
 the committed Web dependency lock, the existing `sharedRedisClient`, and the scheduler files;
 it does not compile Next.js. The final/default Dockerfile target is still the Web application.
 
-## Enable on an existing Cloud/self-hosted Compose deployment
+## Cloud deployment boundary
+
+Standard Cloud deploys publish `web` and `ws`. Run `deploy/cloud/deploy.sh --scheduler` (Windows: `deploy.ps1 -Scheduler`)
+to build and send the optional scheduler image for the release already running on Cloud. Start it separately after approval
+using the active runtime Compose files under `runtime/current/`.
+
+## Enable on a self-hosted Compose checkout
 
 1. Select one scheduler owner. Set GitHub repository **variable** `BMS_CRON_RUNNER=docker`
    before starting this service and wait for any existing BMS scheduled jobs to finish.
@@ -28,24 +34,138 @@ it does not compile Next.js. The final/default Dockerfile target is still the We
    Web. Set `REDIS_URL` to the same Redis deployment as Web, including its password if enabled.
    `BMS_SCHEDULER_BASE_URL` defaults to `http://web:3000`; supply an HTTP(S) origin only.
    These values are injected into the scheduler by all three Cloud Compose files.
-3. With Web and Redis already running, build and start only the scheduler:
-
-   ```sh
-   docker compose --env-file .env.prod -f docker-compose.yml -f docker-compose.prod.yml --profile scheduler build scheduler
-   docker compose --env-file .env.prod -f docker-compose.yml -f docker-compose.prod.yml --profile scheduler up -d --no-deps scheduler
-   ```
-
-   For a fresh complete stack, use the deployment's normal Compose startup command with
-   `--profile scheduler`. Development uses `docker-compose.dev.yml` in place of the production
-   override. Starting the profile performs real scheduled work against the configured Web;
+3. Set `BMS_SCHEDULER_JOBS`: comma-separated job names from `jobs.json`, or `all`. The production Compose file sends
+   `none` when it is not set, and the scheduler then refuses to start. An unknown name is refused too. Base and
+   development Compose files run every job when it is not set.
+4. Production: follow [the first-start plan below](#เปิดครั้งแรกบน-production). The image is built on a developer machine
+   and shipped with `deploy/cloud/deploy.sh --scheduler` (Windows: `deploy.ps1 -Scheduler`); never build on the server.
+   Development: `docker compose -f docker-compose.yml -f docker-compose.dev.yml --profile scheduler up -d --build scheduler`.
+   Starting the profile performs real scheduled work against the configured Web;
    point development at a sandbox, never at production.
-4. Inspect `docker compose ... logs scheduler`, container health, and
+5. Inspect `docker compose ... logs scheduler`, container health, and
    `/admin/operations-schedule` run history. A configured schedule is not proof that a job ran.
 
 Missing secrets fail startup. Redis or Web unavailability prevents dispatch and makes health
 unhealthy; the scheduler waits for recovery. Readiness uses the existing `/admin/login` surface
 (HEAD, no credential) as Retail Local does. A ready Web process does not prove its DB is healthy;
 the actual cron response is checked separately. No secret, response body or customer data is logged.
+
+## เปิดครั้งแรกบน production
+
+**สถานะ 2026-12-28: ยังไม่เปิด และยังไม่ได้รับอนุมัติ** ตัวตั้งเวลาทำงานกับทุกร้านจริง และงานที่เลือกไว้จะรันทันทีหลังเปิด ไม่รอรอบถัดไป
+
+### เลือกตัวรันแบบไหน
+
+แนะนำ **Docker `scheduler`** ห้ามเปิดพร้อม GitHub Actions
+
+| | Docker `scheduler` | GitHub Actions `bms-cron.yml` |
+| --- | --- | --- |
+| รายการงาน | ตรงกับเว็บรุ่นที่รันอยู่ | ใช้ไฟล์จาก `main` ซึ่งขาด 5 งาน: อีเมลสถานะออร์เดอร์, ลบประวัติ AI, log, ไฟล์ Support, เคสยา |
+| เปิดทีละงาน | ได้ ด้วย `BMS_SCHEDULER_JOBS` | ไม่ได้ เปิดทีละกลุ่ม |
+| กันรันซ้อน | จองรอบใน Redis | จองต่อกลุ่มใน GitHub เท่านั้น |
+| ความลับ | อยู่บนเซิร์ฟเวอร์เดิม | ต้องเก็บ `BMS_CRON_SECRET` ใน GitHub และเรียกผ่านอินเทอร์เน็ต |
+| ข้อเสีย | ใช้แรมเพิ่มบนเซิร์ฟเวอร์ 1.9 GB และต้องส่ง image ใหม่เมื่อ `scheduler/` เปลี่ยน | เวลาอาจคลาดเคลื่อนเมื่อ GitHub งานเยอะ |
+
+### รอบแรกจะเกิดอะไร
+
+"ไม่จำกัดอายุ" คือทำกับของค้างทั้งหมดไม่ว่าเก่าแค่ไหน · หยุดเฉพาะงานได้โดยเอาชื่อออกจาก `BMS_SCHEDULER_JOBS`
+
+| งาน | รอบแรกทำอะไรกับของค้าง | ถึงลูกค้าหรือไม่ | รอบละ | ย้อนได้ไหม |
+| --- | --- | --- | --- | --- |
+| `release-expired` | **ไม่จำกัดอายุ** ยกเลิกออร์เดอร์ `PENDING` เกิน 30 นาทีที่ไม่มีมัดจำหรือการแจ้งจ่าย แล้วคืนสต็อกที่จอง | อีเมลแจ้งยกเลิกทันทีทุกใบที่ลูกค้ามีอีเมล กฎ 24 ชั่วโมงไม่ช่วย เพราะอีเมลเพิ่งถูกสร้าง · เปิดแจ้งเตือนของเข้าให้ผู้ที่สมัครไว้ | ไม่จำกัด | ไม่ได้ |
+| `followups-run` | **ไม่จำกัดอายุ** แชทที่ยังเปิดและตรงกับกฎที่ร้านเปิด เริ่มจากเก่าที่สุด | ส่ง LINE, Facebook, Instagram (เฉพาะเวลาทำการ ถ้ากฎตั้งไว้) · ใช้แต้ม AI ของร้าน | แชทใหม่ 50 ต่อร้าน รวม 200 | ไม่ได้ |
+| `tax-request-email` | **ไม่จำกัดอายุ** ใบกำกับที่รอส่ง | อีเมลพร้อม PDF | ร้านละ 1 ใน 20 วินาที | ไม่ได้ |
+| `order-status-email` | ปิดฉบับที่เกิน 24 ชั่วโมงโดยไม่ส่ง และส่งฉบับที่ใหม่กว่า | อีเมล | ร้านละ 50 ใน 20 วินาที | ไม่ได้ |
+| `board-game-reservation-expiry` | ปิดคำขอจองที่เลยเวลา และตั้งการจองที่เลย 6 ชั่วโมงเป็นไม่มา **มัดจำที่จ่ายแล้วกลายเป็นถูกริบ** | ไม่ส่งข้อความ | ร้านละ 200 ต่อประเภท | ไม่ได้จากงานนี้ |
+| `board-game-reservation-reminders` | เตือนเฉพาะการจองที่ยังไม่ถึงเวลา · ผลยืนยันหรือปฏิเสธที่ส่งไม่สำเร็จ **ไม่จำกัดอายุ** | อีเมล | ผลการจอง 100, เตือน 100 ต่อร้าน | ไม่ได้ |
+| `board-game-pass-renewals` | ต่ออายุแพ็กที่ถึงกำหนดรอบเดียว ไม่คิดเงินวันที่ผ่านไปแล้ว | **ตัดเครดิตร้านของลูกค้า** ไม่ส่งข้อความ | 100 | ต้องแก้ทีละรายการ |
+| `loyalty-maintenance` | ตัดแต้มที่หมดอายุทั้งหมด และทบทวนระดับสมาชิกทุกคน เฉพาะร้านที่เปิดระบบแต้ม | แต้มและระดับเปลี่ยนทันที ไม่ส่งข้อความ | ไม่จำกัด | แต้มต้องปรับคืนเอง |
+| `report-digest` | ส่งเฉพาะงวดล่าสุดเมื่อถึงชั่วโมงที่ร้านตั้ง ไม่ส่งย้อนหลัง | ส่งถึงเจ้าของร้าน ไม่ใช่ลูกค้า | ร้านละ 1 | ไม่ได้ |
+| `meta-inbound-process` | **ไม่จำกัดอายุ** ข้อความ Facebook, Instagram ที่ค้าง · ข้อความที่อาจสร้างผลไปแล้วส่งให้คนตรวจ | AI อาจตอบแชทเก่าและใช้แต้ม AI | 25 | ไม่ได้ |
+| `delivery-events-process` | ประมวลผลเหตุการณ์จากแพลตฟอร์มที่ค้าง | อาจสร้างหรือยกเลิกงานของร้าน | 25 | ตรวจทีละรายการ |
+| `delivery-commands-process` | ส่งคำสั่งที่ค้างให้แพลตฟอร์ม เฉพาะการเชื่อมต่อ `LIVE` | ลูกค้าเห็นผลผ่านแพลตฟอร์ม | 25 | ไม่ได้ |
+| `delivery-intake-auto-resume` | เปิดรับงานสาขาที่พักครบเวลา ถ้าร้านยังรับออร์เดอร์ | รับออร์เดอร์ใหม่ได้ | 25 | พักใหม่ได้ |
+| `delivery-scheduled-preparation` | **ไม่จำกัดอายุ** ส่งออร์เดอร์ที่เลยเวลาเริ่มทำเข้าครัว | ไม่ส่งข้อความ | 50 | ยกเลิกตั๋วครัวเอง |
+| `delivery-acceptance-timeout` | ตั้งออร์เดอร์ที่เลยเวลารับเป็นรอพนักงานจัดการ ไม่คืนสต็อก | ไม่ส่งข้อความ | 50 | พนักงานจัดการต่อ |
+| `carrier-tracking-sync` | ถามสถานะ Flash, Kerry · ข้ามถ้ายังไม่ได้ตั้งค่าขนส่ง | สถานะพัสดุเปลี่ยน | 100 | ไม่จำเป็น |
+| `menu-availability-reset` | เมนูที่ปิดชั่วคราวและเลยเวลาแล้วกลับมาขาย | เห็นเมนูอีกครั้ง | ไม่จำกัด | ปิดใหม่ได้ |
+| `operation-checklists` | สร้างงานตามตาราง และเตือนงานที่เลยกำหนด | แจ้งพนักงานในระบบเท่านั้น | 100 ร้าน | ยกเลิกงานได้ |
+| `channel-profile-sync` | อ่านชื่อและรูปลูกค้าจาก LINE, Facebook | ไม่ส่งข้อความ | ช่องทางละ 20 | ไม่จำเป็น |
+| `channel-health` | ตั้งช่องทางที่เงียบเกิน 3 วันเป็น `no_events` | ไม่ส่งข้อความ | ไม่จำกัด | กลับเองเมื่อมีข้อความเข้า |
+| `ai-health` | ทดสอบ key ของผู้ให้บริการ AI สี่ชุด มีค่าใช้จ่ายเล็กน้อย | ไม่ส่งข้อความ | 4 | ไม่จำเป็น |
+| `inventory-intelligence-maintenance` | บันทึกภาพพยากรณ์ใหม่ของทุกร้าน | ไม่ส่งข้อความ | 25 ร้านต่อหน้า จนครบ | ไม่จำเป็น |
+| `ai-answer-evidence-retention` | ลบหลักฐานคำตอบ AI ที่หมดอายุ | ไม่ส่งข้อความ | ร้านละ 10,000 แถว ครบทุกร้าน | ไม่ได้ |
+| `ai-request-history-retention` | ลบประวัติ AI ที่หมดอายุ | ไม่ส่งข้อความ | ร้านละ 10,000 แถว ครบทุกร้าน | ไม่ได้ |
+| `support-diagnostics-retention` | ลบไฟล์ Support ที่เลย 90 วัน และรายงานตัวติดตั้งที่หมดอายุ · ชะลอด้วย `BMS_SUPPORT_RETENTION_HOLD=true` | ไม่ส่งข้อความ | 100 ไฟล์, 1,000 แถว | ไม่ได้ |
+| `log-retention` | นับอย่างเดียว จนกว่าจะตั้ง `BMS_LOG_RETENTION_ENABLED=true` | ไม่ส่งข้อความ | 50,000 ต่อชนิด | ไม่ได้ เมื่อเปิดลบ |
+| `pharmacy-expire-stale` | ไม่ทำอะไรขณะ `PHARMACY_INTAKE_ENABLED` ปิด · เมื่อเปิดจะปิดเคสที่เลยกำหนดทั้งหมด | ไม่ส่งข้อความ | ไม่จำกัด | ไม่ได้ |
+
+### เปิดทีละชุด
+
+| ชุด | งาน | เหตุผล |
+| --- | --- | --- |
+| 1 | `report-digest` | ส่งถึงเจ้าของร้านที่ตั้งไว้เองเท่านั้น และใช้พิสูจน์ก่อนโฆษณาฟีเจอร์ |
+| 2 | `operation-checklists`, `menu-availability-reset`, `channel-profile-sync`, `channel-health`, `ai-health`, `inventory-intelligence-maintenance`, `carrier-tracking-sync`, `log-retention` | ไม่ส่งข้อความหาลูกค้า และไม่ลบข้อมูล |
+| 3 | `order-status-email`, `tax-request-email`, `board-game-reservation-reminders`, `meta-inbound-process` และงาน `delivery-*` | ถึงลูกค้าหรือแพลตฟอร์ม |
+| 4 | `release-expired`, `followups-run`, `loyalty-maintenance`, `board-game-reservation-expiry`, `board-game-pass-renewals`, งานลบข้อมูล และ `pharmacy-expire-stale` | ย้อนไม่ได้ อนุมัติทีละงาน |
+
+**ทางเลือกสำหรับของเก่าในชุด 4 เจ้าของต้องเป็นคนเลือก:** (ก) ให้ร้านจัดการออร์เดอร์และแชทเก่าให้หมดก่อนเปิด (ข) เพิ่มกฎให้งานข้ามของที่เกิดก่อนวันเปิด
+ซึ่งต้องแก้โค้ดและเทส และของเก่าจะค้างจนมีคนจัดการ (ค) ยอมให้งานทำกับของเก่าทั้งหมดตามตัวเลขที่นับได้ · ยังไม่ได้เลือกหรือแก้กฎใดในโค้ด
+
+### ขั้นตอน
+
+แตะเฉพาะ `scheduler` ไม่ต้อง restart `web`, `ws`, `postgres` หรือ `redis` เว็บและ POS ไม่หลุด ทุกคำสั่งในข้อ 2–7 รันบนเซิร์ฟเวอร์ในโฟลเดอร์โปรเจกต์
+
+```bash
+bms_compose() {
+  docker compose --project-directory "$PWD" --env-file .env.prod \
+    -f runtime/current/docker-compose.yml -f runtime/current/docker-compose.prod.yml "$@"
+}
+```
+
+1. **ส่ง image** จากเครื่องนักพัฒนา หลัง deploy commit เดียวกันแล้ว คำสั่งนี้ไม่เปิดตัวตั้งเวลา: `deploy/cloud/deploy.sh --scheduler` หรือ `deploy.ps1 -Scheduler`
+2. **สำรองฐาน** และตรวจว่าไฟล์อ่านได้
+
+   ```bash
+   backup_file=~/bms-deploy/bms-before-scheduler-$(date +%Y%m%d-%H%M).dump
+   bms_compose exec -T postgres sh -c 'exec pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > "$backup_file"
+   bms_compose exec -T postgres pg_restore -l < "$backup_file" | grep "TABLE DATA public bms_orders "
+   ```
+
+3. **นับของค้าง** อ่านอย่างเดียว คืนเฉพาะจำนวน คัดลอก `db/checks/scheduler-backlog.sql` จาก checkout รุ่นที่ deploy ไปยัง `~/bms-deploy/scheduler-backlog.sql` บนเซิร์ฟเวอร์ก่อน
+
+   ```bash
+   bms_compose exec -T postgres sh -c 'exec psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f -' < ~/bms-deploy/scheduler-backlog.sql
+   ```
+
+4. **เจ้าของอนุมัติตัวเลขและรายชื่องาน** เปิดเฉพาะงานที่อนุมัติ งานที่ไม่มีของค้างจะไม่ขึ้นในผล
+5. **เปิด** ตั้ง variable `BMS_CRON_RUNNER=docker` ใน GitHub ใส่ `BMS_SCHEDULER_JOBS=report-digest` ใน `.env.prod` และดูว่า `BMS_CRON_SECRET` มีค่าอยู่แล้ว
+   (ถ้ายังไม่มี ต้องสร้าง `web` ใหม่ด้วย ให้หยุดและขออนุมัติแยก) แล้วดูแรมด้วย `free -m` ก่อนรัน
+
+   ```bash
+   bms_compose --profile scheduler up -d --no-build --no-deps scheduler
+   ```
+
+6. **ตรวจว่างานรันจริง** container ที่ทำงานอยู่ไม่ใช่หลักฐาน ดูหน้า `/admin/operations-schedule` หรือ SQL นี้ ชื่องานในตารางอาจสั้นกว่าใน `jobs.json` เช่น `followups`
+
+   ```sql
+   SELECT job_name, status, count(*), max(started_at) FROM bms_job_runs
+    WHERE triggered_by = 'cron' AND started_at > now() - interval '1 day' GROUP BY 1, 2 ORDER BY 1, 2;
+   SELECT channel, status, count(*), max(created_at) FROM bms_report_deliveries
+    WHERE created_at > now() - interval '1 day' GROUP BY 1, 2 ORDER BY 1, 2;
+   ```
+
+   ร้านทดสอบต้อง **ได้รับรายงานจริง** จึงตั้ง `BMS_REPORT_SCHEDULE_AVAILABLE=true` ซึ่งต้องสร้าง `web` ใหม่ ให้ทำพร้อม deploy รอบถัดไป
+7. **เพิ่มชุดถัดไป** ทำข้อ 2–6 ซ้ำ หลังชุดก่อนไม่มี error ครบหนึ่งวัน
+
+**หยุด:** งานเดียว ให้เอาชื่อออกจาก `BMS_SCHEDULER_JOBS` แล้วรันคำสั่งข้อ 5 ซ้ำ · ทั้งหมด:
+
+```bash
+bms_compose --profile scheduler stop scheduler
+```
+
+คำขอที่ส่งไปแล้วอาจทำงานต่อใน `web` จนจบ · หยุดแล้วไม่ทำให้ข้อความที่ส่ง ออร์เดอร์ที่ยกเลิก แต้มที่ตัด มัดจำที่ริบ เครดิตที่ตัด หรือไฟล์ที่ลบกลับมา
+restore จากไฟล์สำรองเฉพาะเมื่อข้อมูลเสีย เพราะบิลหลังจุดสำรองจะหาย
 
 ## Schedule and failure semantics
 
@@ -85,7 +205,7 @@ oldest sweep first, SKIP LOCKED). Recipient and configured/on-duty supervisor no
 an unchanged sweep does not resend. Failure counts cover schedules, checklist follow-up and handovers;
 a failed tenant does not undo other commits.
 There is no external notification provider or new scheduler job.
-A first deployment can therefore run all 27 jobs
+A first deployment can therefore run every job in `BMS_SCHEDULER_JOBS`
 soon after startup rather than waiting for the next daily boundary.
 
 Before any POST, one Redis Lua command claims both the job's UTC slot and an in-flight lease.

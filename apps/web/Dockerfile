@@ -105,6 +105,8 @@ RUN npm ci --omit=dev --ignore-scripts
 COPY apps/web/lib/cache.ts ./lib/cache.ts
 COPY apps/web/scheduler ./scheduler
 COPY apps/web/scheduler.mjs ./scheduler.mjs
+ARG BMS_SOURCE_COMMIT=unknown
+LABEL org.opencontainers.image.revision=$BMS_SOURCE_COMMIT
 ENV NODE_ENV=production
 USER node
 CMD ["node", "scheduler.mjs"]

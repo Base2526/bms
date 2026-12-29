@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
-import { executeJob, readConfig, redisClaims, runCycle, slotFor, CLAIM, RELEASE } from "../apps/web/scheduler/runner.mjs";
+import { executeJob, readConfig, redisClaims, runCycle, selectJobs, slotFor, CLAIM, RELEASE } from "../apps/web/scheduler/runner.mjs";
 
 const read = (file: string) => readFileSync(new URL(`../${file}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const jobs = JSON.parse(read("apps/web/scheduler/jobs.json"));
@@ -31,6 +31,19 @@ test("configuration fails closed without credentials and rejects invalid origins
     assert.throws(() => readConfig({ BMS_CRON_SECRET: "FAKE", REDIS_URL: "redis://redis", BMS_SCHEDULER_BASE_URL: origin }), /HTTP/);
   }
   assert.deepEqual(readConfig({ BMS_CRON_SECRET: config.secret, REDIS_URL: "redis://redis" }), config);
+});
+
+test("only approved jobs run, and production starts nothing until somebody chose", () => {
+  assert.deepEqual(selectJobs(jobs, undefined), jobs);
+  assert.deepEqual(selectJobs(jobs, " all "), jobs);
+  assert.deepEqual(selectJobs(jobs, "report-digest, ai-health").map((j: typeof job) => j.name).sort(), ["ai-health", "report-digest"]);
+  assert.throws(() => selectJobs(jobs, "none"), /BMS_SCHEDULER_JOBS is not set/);
+  // A typo must stop the start, not silently leave a job out.
+  assert.throws(() => selectJobs(jobs, "report-digest,report-digets"), /unknown jobs: report-digets/);
+  assert.throws(() => selectJobs(jobs, "report-digest,none"), /unknown jobs: none/);
+  assert.match(read("docker-compose.prod.yml"), /BMS_SCHEDULER_JOBS: \$\{BMS_SCHEDULER_JOBS:-none\}/);
+  const main = read("apps/web/scheduler.mjs");
+  assert.match(main, /jobs = selectJobs\(JSON\.parse\([^\n]*process\.env\.BMS_SCHEDULER_JOBS\)/);
 });
 
 test("UTC slots handle the daily boundary and recover only the latest slot after downtime", () => {

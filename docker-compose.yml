@@ -6,6 +6,8 @@ services:
       context: .
       dockerfile: ./apps/web/Dockerfile
       target: scheduler
+      args:
+        BMS_SOURCE_COMMIT: ${BMS_SOURCE_COMMIT:-unknown}
     image: bms-scheduler:latest
     init: true
     restart: unless-stopped
@@ -22,6 +24,7 @@ services:
         max-file: "5"
     environment:
       BMS_SCHEDULER_BASE_URL: ${BMS_SCHEDULER_BASE_URL:-http://web:3000}
+      BMS_SCHEDULER_JOBS: ${BMS_SCHEDULER_JOBS:-}
       BMS_CRON_SECRET: ${BMS_CRON_SECRET:-}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379}
     depends_on:
@@ -236,6 +239,8 @@ services:
       # Server-only SendGrid configuration; never pass a credential as NEXT_PUBLIC_*.
       SENDGRID_API_KEY: ${SENDGRID_API_KEY:-}
       SENDGRID_FROM_EMAIL: ${SENDGRID_FROM_EMAIL:-}
+      # Advertise scheduled reports only after a cron owner really delivers them (docs/architecture/scheduler.md).
+      BMS_REPORT_SCHEDULE_AVAILABLE: ${BMS_REPORT_SCHEDULE_AVAILABLE:-false}
       PHARMACY_INTAKE_ENABLED: ${PHARMACY_INTAKE_ENABLED}
       BMS_CLINIC_PILOT_TENANTS: ${BMS_CLINIC_PILOT_TENANTS:-}
       PHARMACY_AI_ENABLED: ${PHARMACY_AI_ENABLED}

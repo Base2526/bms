@@ -483,12 +483,12 @@ export const SYSTEM_CAPABILITIES: readonly SystemCapability[] = [
   {
     id: "reports.schedule", module: "report-schedule",
     title: both("ตั้งเวลารายงาน", "Scheduled reports"),
-    description: both("กำหนดงานรายงานตามเวลาสำหรับผู้ดูแลแพลตฟอร์ม", "Configure scheduled reporting jobs for platform administration."),
+    description: both("ดูตารางส่งรายงานของทุกร้าน รายงานจะส่งตามเวลาก็ต่อเมื่อเซิร์ฟเวอร์เปิดงานส่งรายงานแล้ว", "Review every shop's report schedule. Reports are sent on time only when the server runs the delivery job."),
     aliases: aliases(["ตั้งเวลาส่งรายงานอัตโนมัติ", "รายงานส่งเองตามเวลา", "ตั้งเวลารายงาน", "ส่งรายงานอัตโนมัติ", "report schedule"], ["schedule an automatic report", "schedule report", "automatic report", "report schedule"]),
     status: "CONDITIONAL", route: "/admin/report-schedule", requiredPermissions: [],
     accessRequirement: "platform_administrator",
     configurationDependencies: ["Platform-admin access, cron authorization, and mailer configuration are required."],
-    limitations: both("ผู้ใช้ร้านทั่วไปเข้าไม่ได้ และ cron ต้อง fail closed เมื่อไม่มี secret", "Tenant staff cannot access it, and cron fails closed without its secret."),
+    limitations: both("ผู้ใช้ร้านทั่วไปเข้าไม่ได้ และ cron ต้อง fail closed เมื่อไม่มี secret ถ้าหน้าตั้งค่ารายงานขึ้นว่ายังไม่เปิดให้ใช้ แปลว่ายังไม่มีอะไรส่งตามเวลา ให้สร้างรายงานเองที่หน้ารายงาน", "Tenant staff cannot access it, and cron fails closed without its secret. If the report settings say delivery is not open yet, nothing is sent on time; create the report on the Reports page."),
   },
   {
     id: "access.matrix", module: "permissions",

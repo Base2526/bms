@@ -98,6 +98,16 @@ git status --short
 
 ## ส่วนที่ 2: deploy ทุกครั้ง
 
+### เก็บ source checkout เดิมบน production (ทำครั้งเดียว)
+
+ใช้ขั้นนี้ถ้า production ยังมี Git checkout ใต้ `/var/www/ftp/bms`. คำสั่งตรวจ web/ws และฐานก่อน แล้วถามยืนยันด้วย `yes`; จะสร้าง runtime Compose config และลบเฉพาะ source ที่ Git ติดตาม โดยไม่ build หรือ restart web/ws.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File deploy/cloud/deploy.ps1 -CleanupSource
+```
+
+ไฟล์ `.env*`, Caddy config/certs, migrations, database dump, `storage/` และ `releases/` จะคงอยู่.
+
 ### ก่อนเริ่ม
 
 - [ ] งานถูก merge เข้า `develop` และ Gate บน GitHub เขียวครบ
@@ -142,10 +152,10 @@ powershell -ExecutionPolicy Bypass -File deploy/cloud/deploy.ps1 -Check
 **ตัวอย่างเมื่อพร้อม:**
 
 ```text
-== 1/6 ตรวจโค้ดบนเครื่องนี้
+== 1/8 ตรวจโค้ดบนเครื่องนี้
 commit a1b2c3d4e: Merge pull request #530 from Base2526/fix/example
 
-== 2/6 ตรวจเซิร์ฟเวอร์และ migration (อ่านอย่างเดียว)
+== 2/8 ตรวจเซิร์ฟเวอร์และ migration (อ่านอย่างเดียว)
 กำลังรัน web 4f2af9087 · ws 4f2af9087 · ผล deploy ล่าสุด OK-4f2af9087
 ดิสก์ว่าง: ที่เก็บไฟล์สำรอง 12240 MB · Docker 15800 MB
 ประวัติ deploy ล่าสุด:
@@ -200,10 +210,10 @@ powershell -ExecutionPolicy Bypass -File deploy/cloud/deploy.ps1
 **ช่วง build และส่งไฟล์:**
 
 ```text
-== 3/6 build บนเครื่องนี้
+== 3/8 build บนเครื่องนี้
 [+] Building ...
 
-== 4/6 ส่งไปเซิร์ฟเวอร์
+== 4/8 ส่ง image ไปเซิร์ฟเวอร์
 เว้นช่วงก่อนต่อ SSH ครั้งถัดไป 42 วินาที
   ส่งแล้ว 45 จาก 203 MB
   ส่งแล้ว 128 จาก 203 MB
@@ -217,7 +227,9 @@ powershell -ExecutionPolicy Bypass -File deploy/cloud/deploy.ps1
 **ช่วงสำรองฐาน:**
 
 ```text
-== 5/6 สำรองฐานและเตรียมรุ่นใหม่ (เว็บยังเป็นรุ่นเดิม)
+== 5/8 เตรียม runtime config
+
+== 6/8 สำรองฐานและเตรียมรุ่นใหม่ (เว็บยังเป็นรุ่นเดิม)
 ROLLBACK=rollback-20270105-211502
 BACKUP=/root/bms-deploy/bms-before-a1b2c3d4e-20270105-211502.dump (48M)
 RESULT=PREPARED-a1b2c3d4e
@@ -239,7 +251,7 @@ RESULT=PREPARED-a1b2c3d4e
 **ตัวอย่างเมื่อสำเร็จ:**
 
 ```text
-== 6/6 สลับรุ่นและตรวจผล (ถ้ารุ่นใหม่ไม่ตอบ จะย้อนกลับเอง)
+== 7/8 สลับรุ่นและตรวจผล (ถ้ารุ่นใหม่ไม่ตอบ จะย้อนกลับเอง)
  Container bms-web-1 Recreate
  Container bms-ws-1 Recreate
  Container bms-ws-1 Started
@@ -249,6 +261,10 @@ RESULT=OK-a1b2c3d4e
 ลบ image เก่า myapp-web:2d142e25d
 ลบ image เก่า myapp-ws:2d142e25d
 ลบ image เก่าบนเครื่องนี้ myapp-web:4f2af9087
+
+== 8/8 เก็บ source checkout ที่ไม่จำเป็นบนเซิร์ฟเวอร์
+SOURCE_TRACKED_FILES_REMOVED=NNN
+GIT_CHECKOUT_REMOVED=yes
 
 == เสร็จแล้ว: production ใช้ a1b2c3d4e
 ลอง login และขายหนึ่งบิล ถ้ามีปัญหาย้อนกลับด้วย --rollback
@@ -266,6 +282,15 @@ RESULT=OK-a1b2c3d4e
 - [ ] เปิด POS และขายหนึ่งบิล ถ้ามีร้านทดสอบให้ใช้ร้านทดสอบ
 - [ ] ดูว่าสต็อกและรายงานของบิลนั้นถูกต้อง
 - [ ] ลองฟีเจอร์ที่แก้ในรอบนี้
+
+## ส่ง image ตัวตั้งเวลา (เฉพาะเมื่อเจ้าของอนุมัติแล้ว)
+
+deploy รุ่นล่าสุดให้เสร็จก่อน แล้วรันคำสั่งนี้ มัน build และส่ง image เท่านั้น **ไม่เปิดให้ทำงาน** และไม่แตะเว็บ
+ขั้นเปิดใช้อยู่ใน [scheduler.md](../architecture/scheduler.md#เปิดครั้งแรกบน-production)
+
+```powershell
+powershell -ExecutionPolicy Bypass -File deploy/cloud/deploy.ps1 -Scheduler
+```
 
 ## ส่วนที่ 3: ย้อนกลับเมื่อมีปัญหา
 
@@ -301,8 +326,13 @@ migration ที่ใหม่กว่ารุ่นที่รันอย�
 หยุด: ยัง deploy ไม่ได้ แก้รายการ ✗ ก่อน
 ```
 
-1. ทำตาม[ตัวอย่างรัน migration](../architecture/cloud-deploy.md#ตัวอย่างรัน-migration) บนเซิร์ฟเวอร์
-2. กลับมาที่เครื่องนี้แล้ว deploy ด้วย:
+1. จากเครื่อง Windows ส่งไฟล์ migration ไปยังเซิร์ฟเวอร์ก่อน (ไม่เปลี่ยนฐานหรือเว็บ):
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File deploy/cloud/deploy.ps1 -StageMigrations
+   ```
+
+2. ทำตาม[ตัวอย่างรัน migration](../architecture/cloud-deploy.md#ตัวอย่างรัน-migration) บนเซิร์ฟเวอร์ แล้วกลับมาที่เครื่องนี้ deploy ด้วย:
 
    ```powershell
    powershell -ExecutionPolicy Bypass -File deploy/cloud/deploy.ps1 -MigrationsDone

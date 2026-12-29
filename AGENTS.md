@@ -122,6 +122,9 @@ before changing that domain.
 - A device token is not a user: every mutating `/api/pos/*` and GraphQL POS op re-checks cashier PIN
   + permission; settlement is one transaction; every money/stock/drawer action carries a stable
   idempotency key. Manual discount, void and drawer cash-out need a second person's PIN.
+- The optional POS runtime shares the immutable Web image and PostgreSQL/Redis. Route only
+  `/pos` and `/api/pos/*` to it, budget connections across processes, and verify health and staging
+  load before switching traffic. [POS runtime readiness](docs/architecture/pos-runtime-readiness.md)
 - A void reuses the return machinery inside its own transaction; serial checks span the bill; shift
   reports answer only the owning device; refund allocations split cash (now) from non-cash (pending).
 - A return reconciles lot identity before refunding in the same transaction. Unknown source lots,
@@ -309,6 +312,8 @@ before changing that domain.
 - Cloud feature gates (`10.74`): Pro+ scheduled reports, Business new Retention analyses. Legacy
   tenant version 1 permanently keeps both; new tenants default to 2. Never revoke existing work,
   gate core data/POS or Retail Local, reset legacy status on rerun, or bypass existing RBAC.
+- A plan right is not proof that the deployment delivers it. Customer-facing text reads
+  `lib/bms/featureAvailability.ts` (`BMS_REPORT_SCHEDULE_AVAILABLE`, default off); never use it as a permission check.
 - A REST route mirrors the permission of the GraphQL resolver doing the same job (`order.pay`,
   `purchase.receive`, `report.view`, `inbox.reply`, …) — do not invent a second, looser rule for the
   same action. "Logged in" is not a permission: an upload endpoint gates on the permission the step

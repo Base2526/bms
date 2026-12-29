@@ -1033,6 +1033,10 @@ Resume is a single `DELETE ... RETURNING`, not a read followed by a delete, beca
 sharing one shift would otherwise both pull the same cart and sell it twice. Parked carts die with
 the shift (`ON DELETE CASCADE`) rather than surviving into the next day. Twenty per shift is the cap.
 
+The register asks for a name before it parks a bill (button or `F2`, sell tab only), and shows a refusal
+inside that dialog with the cart untouched. A bill that includes board-game play time cannot be parked:
+the play time is not part of the stored cart and would stay on screen for the next customer.
+
 ## Cash in and out of the drawer
 
 Money moves in and out of a till without a sale: a mid-shift bank drop, change borrowed from the
@@ -2238,6 +2242,9 @@ a single due date per invoice, and no credit-limit approval workflow — a manag
   search, sale, return, settlement, and shift action requires BMS POS+ and PostgreSQL to be reachable.
 
 ## Go-live checklist
+
+For a dedicated POS runtime, apply the device-token index migration `10.187` and follow the
+[runtime rollout checklist](../architecture/pos-runtime-readiness.md#activation-checklist).
 
 Treat every line below as a blocker unless explicitly marked as a warning:
 
