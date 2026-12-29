@@ -47,17 +47,6 @@ try {
           data[alias] = isListType(type) ? [] : null;
           if (/Paged$/.test(name)) data[alias] = { items: [], total: 0 };
           if (name === "myBmsPermissions") data[alias] = allowProductView ? permissions : permissions.filter(p => p !== "product.view");
-          if (name === "post") data[alias] = {
-            id: "FAKE-post", title: "FAKE post ร้านไทย", detail: "FAKE details", first_last_name: "FAKE name", status: "pending",
-            transfer_amount: 0, transfer_date: "2026-11-12", updated_at: "2026-11-12T09:00:00Z", created_at: "2026-11-12T09:00:00Z",
-            website: null, tel_numbers: [], seller_accounts: [], province_name: null, province_id: null, images: [], id_card: null,
-            is_bookmarked: false, fb_permalink_url: null, fb_published_at: null, fb_status: null, fb_social_post_id: null,
-            author: { id: "FAKE-author", name: "FAKE author", role: "member", email: "fake@example.invalid", phone: null, avatar: null, created_at: "2026-11-12T09:00:00Z" },
-          };
-          if (name === "comments") data[alias] = [{
-            id: "FAKE-comment", post_id: "FAKE-post", user_id: "FAKE-author", parent_id: null, content: "FAKE comment ต้นฉบับ",
-            created_at: new Date(Date.now() - 120000).toISOString(), user: { id: "FAKE-author", name: "FAKE author", avatar: null }, replies: [],
-          }];
           if (name === "bmsPharmacyAssessments") data[alias] = [{
             id: "FAKE-case", status: "WAITING_FOR_PHARMACIST", riskLevel: "LOW", patientRelationship: "SELF", needsManualIntake: false,
             assignedPharmacistId: null, channelId: "test", currentQuestionKey: null,
@@ -162,14 +151,11 @@ try {
   }
   for (const language of ["th", "en"]) {
     if (language === "en") await switchLanguage("en");
-    for (const route of ["pharmacy-queue", "loyalty", "settings", "orders", "restock-subscriptions", "post/FAKE-post"]) {
-      // The same PostView/CommentsSection is shared by admin and public post routes.
-      // Admin posts require a DB-verified platform admin, outside this synthetic smoke.
-      await page.goto(`${origin}/${route.startsWith("post/") ? route : `admin/${route}`}`);
+    for (const route of ["pharmacy-queue", "loyalty", "settings", "orders", "restock-subscriptions"]) {
+      await page.goto(`${origin}/admin/${route}`);
       if (route === "pharmacy-queue") await page.getByText(language === "en" ? "Awaiting pharmacist" : "รอเภสัชกร", { exact: true }).first().waitFor();
       if (route === "orders") await page.getByRole("heading", { name: language === "en" ? "BMS POS+ Orders (OMS)" : "จัดการออเดอร์ BMS POS+ (OMS)", exact: true }).waitFor();
       if (route === "restock-subscriptions") await page.locator("h3").first().waitFor();
-      if (route === "post/FAKE-post") await page.getByText(language === "en" ? "2 minutes ago" : "2 นาทีที่ผ่านมา", { exact: true }).waitFor();
       if (route === "loyalty") await page.getByText(language === "en" ? "Nov 2026" : "พ.ย. 2569", { exact: true }).waitFor();
       if (route === "settings") {
         await page.getByRole("tab", { name: language === "en" ? /Sales digest reports/ : /รายงานสรุปยอดขาย/ }).click();

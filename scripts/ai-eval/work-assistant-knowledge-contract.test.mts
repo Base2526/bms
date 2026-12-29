@@ -143,6 +143,10 @@ test("current-page help is explicit and does not swallow named workflows", () =>
 });
 
 test("current-page route matching covers every catalog route and only declared detail prefixes", () => {
+  // No current guide declares a prefix, so the rule needs its own example.
+  const detail = { route: "/admin/things", coversRoutePrefixes: ["/admin/thing"] };
+  assert.equal(guideCoversCurrentPath(detail, "/admin/thing/9/edit"), true);
+  assert.equal(guideCoversCurrentPath(detail, "/admin/thing-other"), false);
   for (const guide of SYSTEM_GUIDES) {
     assert.equal(guideCoversCurrentPath(guide, guide.route), true, `${guide.id} misses its own route`);
     assert.equal(
@@ -232,7 +236,7 @@ test("catalog permissions and admin routes resolve to real application contracts
     assert.match(entry.route, /^\/admin\/[a-z0-9-/]+$/, `${entry.id} has an unsafe route`);
     const relative = entry.route.replace(/^\/admin\/?/, "");
     const routeDir = path.join(WEB, "app", "(admin)", "admin", ...relative.split("/"));
-    // A directory is not a page: `/admin/post` has `[id]`/`new` children and no index, so it
+    // A directory is not a page: one with only `[id]`/`new` children has no index, so it
     // 404s. The assistant hands `route` to the user as a link, so it must render.
     assert.ok(existsSync(path.join(routeDir, "page.tsx")), `${entry.id} route is not a rendered page: ${entry.route}`);
   }

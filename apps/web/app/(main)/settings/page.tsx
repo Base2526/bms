@@ -19,7 +19,6 @@ import {
   Popconfirm,
   Tag,
   Table,
-  Tooltip,
   Drawer,
   Grid,
   Row,
@@ -34,15 +33,11 @@ import {
   EditOutlined,
   DownloadOutlined,
   DatabaseOutlined,
-  FileTextOutlined,
   TeamOutlined,
   ArrowLeftOutlined,
-  BookOutlined,
   MenuOutlined,
 } from '@ant-design/icons';
 import { gql, useQuery, useMutation } from '@apollo/client';
-import Link from 'next/link';
-import BookmarkButton from '@/components/BookmarkButton';
 import { useSessionCtx } from '@/lib/session-context';
 import { useTheme } from '@/lib/useTheme';
 import type { ThemeMode } from '@/lib/theme';
@@ -53,7 +48,7 @@ import { useI18n } from '@/lib/i18nContext';
 const { Header, Sider, Content } = Layout;
 const { useBreakpoint } = Grid;
 
-type MenuKey = 'profile' | 'security' | 'posts' | 'bookmarks' | 'users' | 'files' | 'logs';
+type MenuKey = 'profile' | 'security' | 'users' | 'files' | 'logs';
 
 type FileRow = {
   id: number;
@@ -89,21 +84,6 @@ const M_UPLOAD_AVATAR = gql`
 mutation($user_id:ID!, $file:Upload!){
   uploadAvatar(user_id:$user_id, file:$file)
 }
-`;
-
-// My Bookmarks
-const Q_MY_BOOKMARKS = gql`
-  query MyBookmarks {
-    myBookmarks {
-      id
-      title
-      status
-      created_at
-      author { id name }
-      images { id url }
-      is_bookmarked
-    }
-  }
 `;
 
 // Me
@@ -531,169 +511,6 @@ function UserFormEdit({ id, onBack }: { id: string; onBack: () => void }) {
   );
 }
 
-/* ================= My Posts (Responsive) ================= */
-
-const Q_MY_POSTS = gql`query($q:String){ myPosts(search:$q){ id title detail status created_at } }`;
-const MUT_DEL_POST = gql`mutation($id:ID!){ deletePost(id:$id) }`;
-
-function PostsPanel() {
-  const { t } = useI18n();
-  const { isMobile, cardMaxWidth } = useResponsiveShell();
-  const [q, setQ] = useState('');
-  const { data, refetch, loading } = useQuery(Q_MY_POSTS, { variables: { q: '' } });
-  const [deletePost, { loading: deleting }] = useMutation(MUT_DEL_POST);
-
-  const rows = data?.myPosts || [];
-
-  const handleDelete = async (id: string) => {
-    try {
-      const { data: res } = await deletePost({ variables: { id } });
-      if (res?.deletePost) {
-        message.success(t('settingsPage.deleted'));
-        refetch();
-      } else {
-        message.warning(t('settingsPage.delete_failed'));
-      }
-    } catch (err: any) {
-      message.error(err?.message || t('settingsPage.delete_error'));
-    }
-  };
-
-  // ✅ Desktop/table columns (mobile จะใช้ List แทน)
-  const cols = useMemo(
-    () => [
-      {
-        title: t('settingsPage.col_title'),
-        dataIndex: 'title',
-        width: 260,
-        ellipsis: true,
-        render: (_: any, r: any) => <Link href={`/post/${r.id}`}>{r.title}</Link>,
-      },
-      {
-        title: t('settingsPage.col_detail'),
-        dataIndex: 'detail',
-        width: 420,
-        ellipsis: true,
-        responsive: ['md', 'lg'] as any,
-      },
-      {
-        title: t('settingsPage.col_status'),
-        dataIndex: 'status',
-        width: 120,
-        render: (s: string) => <Tag color={s === 'public' ? 'green' : 'red'}>{s}</Tag>,
-      },
-      {
-        title: t('settingsPage.col_created'),
-        dataIndex: 'created_at',
-        width: 180,
-        responsive: ['lg'] as any,
-        render: (v: string) => new Date(v).toLocaleString(),
-      },
-      {
-        title: t('settingsPage.col_action'),
-        width: 120,
-        fixed: 'right' as const,
-        render: (_: any, r: any) => (
-          <Space>
-            <Tooltip title={t('settingsPage.edit')}>
-              <Link href={`/post/${r.id}/edit`} prefetch={false}>
-                <Button type="text" size="small" icon={<EditOutlined />} />
-              </Link>
-            </Tooltip>
-            <Popconfirm
-              title={t('settingsPage.confirm_delete')}
-              okText={t('settingsPage.yes')}
-              cancelText={t('settingsPage.no')}
-              onConfirm={() => handleDelete(r.id)}
-            >
-              <Tooltip title={t('settingsPage.delete')}>
-                <Button type="text" size="small" danger loading={deleting} icon={<DeleteOutlined />} />
-              </Tooltip>
-            </Popconfirm>
-          </Space>
-        ),
-      },
-    ],
-    [deleting, t]
-  );
-
-  return (
-    <PanelWrap
-      title={t('settingsPage.posts_title')}
-      maxWidth={cardMaxWidth}
-      extra={
-        <Space wrap>
-          <Input
-            placeholder={t('settingsPage.posts_search_placeholder')}
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            style={{ width: isMobile ? 200 : 260 }}
-          />
-          <Button onClick={() => refetch({ q })}>{t('settingsPage.posts_search')}</Button>
-          <Button type="primary">
-            <a href="/post/new" style={{ color: 'inherit' }}>
-              {t('settingsPage.posts_new')}
-            </a>
-          </Button>
-        </Space>
-      }
-    >
-      {/* ✅ Mobile = List cards (responsive จริง) */}
-      {isMobile ? (
-        <List
-          loading={loading}
-          dataSource={rows}
-          rowKey={(r: any) => String(r.id)}
-          pagination={{ pageSize: 10, showSizeChanger: false }}
-          renderItem={(r: any) => (
-            <List.Item
-              actions={[
-                <Link key="edit" href={`/post/${r.id}/edit`} prefetch={false}>
-                  <Button size="small" icon={<EditOutlined />}>{t('settingsPage.edit')}</Button>
-                </Link>,
-                <Popconfirm key="del" title={t('settingsPage.confirm_delete')} onConfirm={() => handleDelete(r.id)}>
-                  <Button size="small" danger loading={deleting} icon={<DeleteOutlined />}>
-                    {t('settingsPage.delete')}
-                  </Button>
-                </Popconfirm>,
-              ]}
-            >
-              <List.Item.Meta
-                title={<Link href={`/post/${r.id}`}>{r.title}</Link>}
-                description={
-                  <Space direction="vertical" size={6} style={{ width: '100%' }}>
-                    <div style={{ color: 'rgba(var(--app-text-rgb),0.72)' }}>
-                      {(r.detail || '').slice(0, 120)}
-                      {(r.detail || '').length > 120 ? '…' : ''}
-                    </div>
-                    <Space wrap>
-                      <Tag color={r.status === 'public' ? 'green' : 'red'}>{r.status}</Tag>
-                      <span style={{ color: 'rgba(var(--app-text-rgb),0.55)' }}>
-                        {new Date(r.created_at).toLocaleString()}
-                      </span>
-                    </Space>
-                  </Space>
-                }
-              />
-            </List.Item>
-          )}
-        />
-      ) : (
-        // ✅ Desktop = Table + scroll
-        <Table
-          rowKey="id"
-          loading={loading}
-          dataSource={rows}
-          columns={cols as any}
-          pagination={{ pageSize: 10, showSizeChanger: true }}
-          scroll={{ x: 'max-content' }}
-        />
-      )}
-    </PanelWrap>
-  );
-}
-
-
 /* ================= Files ================= */
 
 function FilesPanel() {
@@ -925,52 +742,6 @@ function LogsPanel() {
   );
 }
 
-/* ================= MyBookmarks ================= */
-
-function MyBookmarksPanel() {
-  const { t } = useI18n();
-  const { cardMaxWidth, isMobile } = useResponsiveShell();
-  const { data, loading, refetch } = useQuery(Q_MY_BOOKMARKS);
-
-  const cols = useMemo(
-    () => [
-      {
-        title: t('settingsPage.col_title'),
-        dataIndex: 'title',
-        render: (_: any, r: any) => (
-          <Space>
-            <Link href={`/post/${r.id}`}>{r.title}</Link>
-          </Space>
-        ),
-      },
-      { title: t('settingsPage.col_status'), dataIndex: 'status', render: (s: string) => <Tag color={s === 'public' ? 'green' : 'red'}>{s}</Tag>, responsive: ['sm', 'md', 'lg'] as any },
-      { title: t('settingsPage.col_author'), dataIndex: ['author', 'name'], responsive: ['md', 'lg'] as any },
-      {
-        title: t('settingsPage.col_action'),
-        fixed: isMobile ? undefined : ('right' as const),
-        render: (_: any, r: any) => <BookmarkButton postId={r.id} defaultBookmarked={r?.is_bookmarked ?? false} />,
-      },
-    ],
-    [isMobile, t]
-  );
-
-  return (
-    <PanelWrap
-      title={t('settingsPage.bookmarks_title')}
-      maxWidth={cardMaxWidth}
-      extra={<Button onClick={() => refetch()}>{t('settingsPage.refresh')}</Button>}
-    >
-      <Table
-        rowKey="id"
-        dataSource={data?.myBookmarks || []}
-        columns={cols as any}
-        loading={loading}
-        scroll={{ x: 'max-content' }}
-      />
-    </PanelWrap>
-  );
-}
-
 /* ================= Main Settings Page (Responsive Shell) ================= */
 
 export default function SettingsPage() {
@@ -1009,8 +780,6 @@ export default function SettingsPage() {
   const items = useMemo(
     () => [
       { key: 'profile', icon: <UserOutlined />, label: t('settingsPage.menu_profile') },
-      { key: 'posts', icon: <FileTextOutlined />, label: t('settingsPage.menu_posts') },
-      { key: 'bookmarks', icon: <BookOutlined />, label: t('settingsPage.menu_bookmarks') },
       { key: 'security', icon: <LockOutlined />, label: t('settingsPage.menu_security') },
       // { key: 'users', icon: <TeamOutlined />, label: 'Users' },
       // { key: 'files', icon: <FileOutlined />, label: 'Files' },
@@ -1279,10 +1048,8 @@ export default function SettingsPage() {
 
           {/* OTHERS */}
           {active === 'users' && <UsersPanel />}
-          {active === 'posts' && <PostsPanel />}
           {active === 'files' && <FilesPanel />}
           {active === 'logs' && <LogsPanel />}
-          {active === 'bookmarks' && <MyBookmarksPanel />}
         </Content>
       </Layout>
     </Layout>

@@ -1,35 +1,61 @@
-import { query } from "@/lib/db";
+import { GraphQLError } from "graphql/error";
 
-/** Community posts belong to the authenticated author, including unpublished drafts. */
-export async function listOwnPosts(authorId: string, search?: string) {
-  const { rows } = await query(
-    `SELECT p.*, row_to_json(u) AS author,
-            COALESCE((SELECT json_agg(json_build_object('id', t.id, 'tel', t.tel) ORDER BY t.created_at)
-                        FROM post_tel_numbers t WHERE t.post_id = p.id), '[]'::json) AS tel_numbers
-       FROM posts p JOIN users u ON u.id = p.author_id
-      WHERE p.author_id = $1
-        AND ($2::text IS NULL OR p.title ILIKE $2 OR EXISTS (
-          SELECT 1 FROM post_tel_numbers t WHERE t.post_id = p.id AND t.tel ILIKE $2
-        ))
-      ORDER BY p.created_at DESC, p.id`,
-    [authorId, search?.trim() ? `%${search.trim()}%` : null],
-  );
-  return rows;
+/**
+ * The old community post feature is closed (owner decision, 2026-12-29).
+ *
+ * Nothing may read or write posts any more, but the rows stay in `posts`, `post_*`, `comments` and
+ * `bookmarks`: closing the feature is not permission to delete the data.
+ *
+ * The GraphQL fields stay in the schema because released clients still name them. Reads answer
+ * "nothing here" so those clients keep working; writes are refused, so nobody believes that a post
+ * was saved. Post images are closed separately in `app/api/files/[id]/route.ts`.
+ */
+export const COMMUNITY_POSTS_CLOSED = "COMMUNITY_POSTS_CLOSED";
+
+function refuseWrite(): never {
+  throw new GraphQLError("Community posts are closed / ปิดใช้งานระบบโพสต์แล้ว", {
+    extensions: { code: COMMUNITY_POSTS_CLOSED },
+  });
 }
 
-/** Lock the entire selection before changing any post or its child records. */
-export async function lockCommunityPosts(
-  client: import("pg").PoolClient,
-  ids: string[],
-  authorId: string,
-  platformModerator: boolean,
-) {
-  const selected = new Set(ids.map(id => id.toLowerCase()));
-  if (!selected.size) return false;
-  const { rows } = await client.query(
-    `SELECT id FROM posts WHERE id = ANY($1::uuid[])
-      AND (author_id = $2 OR $3::boolean) ORDER BY id FOR UPDATE`,
-    [[...selected], authorId, platformModerator],
-  );
-  return rows.length === selected.size;
-}
+export const closedCommunityPostQueries = {
+  posts: () => [],
+  postsPaged: () => ({ items: [], total: 0 }),
+  post: () => null,
+  myPosts: () => [],
+  postsByUserId: () => [],
+  latestPosts: () => [],
+  myBookmarks: () => [],
+  comments: () => [],
+  relatedPostsByPhone: () => [],
+  relatedPostsByBank: () => [],
+  // Read phone numbers straight from post_tel_numbers.
+  scamPhonesDelta: () => ({ cursor: null, items: [] }),
+};
+
+export const closedCommunityPostMutations = {
+  upsertPost: refuseWrite,
+  deletePost: refuseWrite,
+  deletePosts: refuseWrite,
+  clonePost: refuseWrite,
+  toggleBookmark: refuseWrite,
+  bookmark: refuseWrite,
+  unbookmark: refuseWrite,
+  addComment: refuseWrite,
+  replyComment: refuseWrite,
+  updateComment: refuseWrite,
+  deleteComment: refuseWrite,
+};
+
+/**
+ * `scam_phones_summary` mixes numbers that users reported with numbers a database trigger copied
+ * from posts (`post_ids`). A listed number must have a user report of its own; one that is known
+ * only because somebody wrote it in a post stays closed with that post.
+ */
+export const PHONE_NOT_ONLY_FROM_CLOSED_POST_SQL = `(
+  cardinality(COALESCE(scam_phones_summary.post_ids, '{}')) = 0
+  OR EXISTS (
+    SELECT 1 FROM scam_phone_reports phone_report
+     WHERE phone_report.phone_normalized = scam_phones_summary.phone
+  )
+)`;

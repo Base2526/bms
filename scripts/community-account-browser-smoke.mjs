@@ -46,21 +46,20 @@ try {
           post(id: $id) { id }
           postsByUserId(user_id: $user) { id }
           posts(search: $search) { id }
-        }`, { id: other, user: fixture.adminId, search: title });
-        assert.equal(result.post, null, 'another author’s unpublished post is private');
-        assert.ok(!result.postsByUserId.some(post => post.id === other));
-        assert.deepEqual(result.posts.map(post => post.id), [id]);
+          myPosts { id }
+        }`, { id, user: fixture.staffId, search: title });
+        assert.deepEqual(result, { post: null, postsByUserId: [], posts: [], myPosts: [] }, 'posts are closed to everyone');
       };
       await visibility();
       const page = await context.newPage();
       page.setDefaultTimeout(30000);
-      for (const path of ['/register', '/forgot', '/chat?chat=FAKE', '/my/posts']) {
-        const hydrated = path === '/my/posts' ? page.waitForResponse(r =>
+      for (const path of ['/register', '/forgot', '/chat?chat=FAKE', '/notification']) {
+        const hydrated = path === '/notification' ? page.waitForResponse(r =>
           r.url().endsWith('/api/graphql') && r.request().postData()?.includes('SocialAuthAvailability')) : null;
         const response = await page.goto(base + path, { waitUntil: 'domcontentloaded' });
         if (hydrated) await hydrated;
         assert.equal(response.status(), 200, path);
-        const requiresLogin = path.startsWith('/chat') || path === '/my/posts';
+        const requiresLogin = path.startsWith('/chat') || path === '/notification';
         if (requiresLogin) {
           const url = new URL(page.url());
           assert.equal(url.pathname, '/login');
@@ -81,41 +80,25 @@ try {
       };
       await page.route(base + '/api/graphql', observeLogin);
       await page.locator('button[type=submit]').click();
-      await page.waitForURL(base + '/my/posts', { waitUntil: 'domcontentloaded' });
+      await page.waitForURL(base + '/notification', { waitUntil: 'domcontentloaded' });
       await page.unroute(base + '/api/graphql', observeLogin);
       assert.equal(signedIn, true, 'verified fixture signs in');
       await visibility();
-      assert.equal((await api('mutation Remove($id: ID!) { deletePost(id: $id) }', { id: other })).deletePost, false);
-      assert.equal((await api('mutation RemoveMany($ids: [ID!]!) { deletePosts(ids: $ids) }',
-        { ids: [id, other] })).deletePosts, false);
+      const refused = await context.request.post(base + '/api/graphql', { headers: { 'x-scope': 'web' },
+        data: { query: 'mutation Remove($id: ID!) { deletePost(id: $id) }', variables: { id } } });
+      assert.equal((await refused.json()).errors?.[0]?.extensions?.code, 'COMMUNITY_POSTS_CLOSED');
       assert.equal((await db.query('SELECT id FROM posts WHERE id = ANY($1::uuid[]) AND fake_test', [[id, other]])).rowCount, 2);
-      const row = page.getByRole('row').filter({ hasText: title });
-      await row.first().waitFor();
-      assert.equal(await page.locator('nav[aria-label="Breadcrumb"] a[href="/my"]').count(), 0);
-      assert.equal(await row.count(), 1, 'only current user posts');
-      const search = page.locator('.ant-input-search input').first();
-      await search.fill(phone);
-      const result = page.waitForResponse(r => r.url().endsWith('/api/graphql') && r.request().postData()?.includes(phone));
-      await search.press('Enter');
-      const body = await (await result).json();
-      assert.deepEqual(body.data.myPosts.map(post => post.id), [id]);
-      assert.equal(body.data.myPosts[0].tel_numbers[0].tel, phone);
-      await row.getByRole('button', { name: /^(ลบ|Delete)$/ }).click();
-      await page.getByRole('button', { name: /^(ยกเลิก|Cancel)$/ }).click();
-      assert.equal((await db.query('SELECT id FROM posts WHERE id=$1', [id])).rowCount, 1);
-      await row.locator('a[href="/post/' + id + '/edit"]').click();
-      await page.locator('input[value="' + title + '"]').first().waitFor();
-      await page.goto(base + '/my/posts');
-      await row.locator('a[href="/post/' + id + '"]').click();
-      await page.waitForURL(base + '/post/' + id);
-      await page.getByText(title, { exact: true }).first().waitFor();
-      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'post fits screen');
-      await page.goto(base + '/post');
-      await page.locator('a[href="/post/' + id + '"]').first().waitFor();
-      assert.equal(await page.locator('a[href="/post/' + other + '"]').count(), 0);
+      for (const path of ['/post', '/post/' + id, '/post/new', '/my/posts', '/admin/posts']) {
+        const response = await context.request.get(base + path, { maxRedirects: 0 });
+        assert.ok(response.status() === 404 || (path.startsWith('/admin') && response.status() === 307), path + ' ' + response.status());
+      }
       const own = notices[lang === 'th' ? 0 : 1];
       await page.goto(base + '/notification');
-      await page.getByText(title, { exact: true }).first().waitFor();
+      const marked = page.waitForResponse(r => r.request().postData()?.includes('markNotificationRead'));
+      await page.getByText(title, { exact: true }).first().click();
+      await marked;
+      assert.equal(new URL(page.url()).pathname, '/notification', 'an old post notification leads nowhere');
+      await db.query('UPDATE notifications SET is_read = false WHERE id = ANY($1::uuid[])', [notices]);
       const query = 'query Notices { myNotifications { id is_read } myUnreadNotificationCount }';
       const initial = await api(query);
       assert.ok(initial.myNotifications.some(n => n.id === own && !n.is_read));
@@ -131,16 +114,7 @@ try {
         { id: own })).setNotificationRead, true);
       assert.equal((await api('mutation Drop($id: ID!) { deleteNotification(id:$id) }', { id: own })).deleteNotification, true);
       assert.equal((await db.query('SELECT is_read FROM notifications WHERE id=$1', [notices[2]])).rows[0].is_read, false);
-      if (lang === 'en') {
-        await page.goto(base + '/my/posts');
-        await row.getByRole('button', { name: 'Delete' }).click();
-        const removed = page.waitForResponse(r => r.request().postData()?.includes('mutation DeletePost'));
-        await page.locator('.ant-modal-confirm').getByRole('button', { name: 'Delete' }).click();
-        assert.equal((await (await removed).json()).data?.deletePost, true);
-        await row.waitFor({ state: 'hidden' });
-        assert.equal((await db.query('SELECT id FROM posts WHERE id=$1', [id])).rowCount, 0);
-      }
-      console.log('PASS community login, layout, own posts, phone search, public list and notification ownership', lang, width);
+      console.log('PASS community login, layout, closed posts and notification ownership', lang, width);
     } finally { await context.close(); }
   }
 } finally {

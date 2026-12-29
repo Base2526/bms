@@ -36,13 +36,14 @@ function assertGuardBeforeFirstQuery(name: string, guard: RegExp) {
   assert.ok(queryAt > guardAt, `${name} must authorize before its first SQL statement`);
 }
 
-test("platform-wide dashboard counts and newest users/posts are platform-admin only and bounded", () => {
+test("platform-wide dashboard counts and newest users are platform-admin only and bounded", () => {
   // These root queries read users/posts/files/system_logs across every shop. requireAuth() alone
   // accepted shop staff and public web/android accounts, and latestUsers returned name + email.
-  for (const name of ["stats", "pending", "latestUsers", "latestPosts"]) {
+  // latestPosts reads nothing any more: community-posts-closed-contract covers it.
+  for (const name of ["stats", "pending", "latestUsers"]) {
     assertGuardBeforeFirstQuery(name, /await requirePlatformOnly\(ctx\)/);
   }
-  for (const name of ["latestUsers", "latestPosts"]) {
+  for (const name of ["latestUsers"]) {
     const body = resolverBody(name);
     assert.match(body, /const boundedLimit = Math\.min\(Math\.max\(Math\.trunc\(Number\(limit\)\) \|\| 5, 1\), 50\)/);
     assert.match(body, /\[boundedLimit\]/);

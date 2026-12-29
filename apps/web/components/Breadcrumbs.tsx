@@ -31,18 +31,11 @@ export default function Breadcrumbs() {
 
     if (PUBLIC_PRODUCT_PATH_RE.test(contentPathname)) return null;
 
-    const segmentsRaw = contentPathname
+    const segments = contentPathname
       .split("?")[0]
       .split("#")[0]
       .split("/")
       .filter(Boolean);
-
-    const isPostDetailRoute = segmentsRaw[0] === "post" && segmentsRaw.length === 2;
-
-    const segments =
-      isPostDetailRoute
-        ? segmentsRaw.slice(1)
-        : segmentsRaw;
 
     const first = [
       {
@@ -54,21 +47,19 @@ export default function Breadcrumbs() {
     ];
 
     const rest = segments.map((seg, idx) => {
-      const href = isPostDetailRoute
-        ? `/post/${seg}`
-        : (locale ? localizedPublicPath("/" + segments.slice(0, idx + 1).join("/"), locale) : "/" + segments.slice(0, idx + 1).join("/"));
+      const href = locale
+        ? localizedPublicPath("/" + segments.slice(0, idx + 1).join("/"), locale)
+        : "/" + segments.slice(0, idx + 1).join("/");
 
       const authorityLabels: Record<string, string> = {
         about: lang === "th" ? "เกี่ยวกับ BMS POS+" : "About BMS POS+",
         "ai-business-system": lang === "th" ? "AI ใน BMS POS+" : "AI in BMS POS+",
         features: lang === "th" ? "BMS POS+ ช่วยร้านคุณ" : "How BMS POS+ helps",
       };
-      const label = authorityLabels[seg] ?? (isPostDetailRoute
-        ? decodeURIComponent(seg)
-        : decodeURIComponent(seg)
-            .replace(/^\[|\]$/g, "")
-            .replace(/-/g, " ")
-            .replace(/\b\w/g, (c) => c.toUpperCase()));
+      const label = authorityLabels[seg] ?? decodeURIComponent(seg)
+        .replace(/^\[|\]$/g, "")
+        .replace(/-/g, " ")
+        .replace(/\b\w/g, (c) => c.toUpperCase());
 
       return {
         href,

@@ -1625,17 +1625,6 @@ export const SYSTEM_GUIDES: readonly SystemGuide[] = [
     steps: [["เปิด ส่งข้อมูลให้ Support", "เลือกช่วงเวลาสูงสุด 7 วัน", "อธิบายปัญหา", "เลือก Export หรือยืนยันความยินยอมแล้วกดส่ง"], ["Open Support diagnostics.", "Choose a range up to seven days.", "Describe the issue.", "Export, or confirm consent and send."]],
     warnings: [["ไฟล์เป็นข้อมูล private หมดอายุใน 90 วัน และการส่ง/ดาวน์โหลดถูก audit"], ["The private bundle expires after 90 days, and every send/export is audited."]],
   }),
-  menuGuide({
-    // `/admin/post` has no index page — only `[id]` and `new`. Linking there is a 404, so the
-    // linkable route is the Posts list and the editor subtree is documented, not linked.
-    id: "platform.edit-post", module: "posts", route: "/admin/posts",
-    coversRoutePrefixes: ["/admin/post"],
-    pageId: "post",
-    title: ["สร้างและแก้ไข Post", "Create and edit a post"], summary: ["ใช้ฟอร์ม Post สำหรับสร้าง แก้ และเปิดรายละเอียดเนื้อหาระดับแพลตฟอร์ม", "Use the Post form to create, edit, and view platform content."],
-    aliases: [["สร้างโพสต์", "แก้ไขโพสต์", "เขียนบทความ"], ["create a post", "edit a post"]],
-    accessRequirement: "platform_administrator", steps: [["เปิด Posts", "เลือก New หรือรายการเดิม", "กรอกและตรวจเนื้อหา", "บันทึกแล้วเปิดหน้ารายละเอียด"], ["Open Posts.", "Choose New or an existing item.", "Edit and review the content.", "Save and open the detail page."]],
-    warnings: [["การบันทึกเป็นการเผยแพร่/เปลี่ยนข้อมูลจริงตามสถานะของฟอร์ม ต้องตรวจ audience ก่อน"], ["Saving changes real content according to form status; verify the audience first."]],
-  }),
   /**
    * Platform-only pages share one shape, so they share one table.
    *
@@ -1652,7 +1641,6 @@ export const SYSTEM_GUIDES: readonly SystemGuide[] = [
     ["platform.installer-reports", "installer-reports", "/admin/installer-reports", "ตรวจรายงานปัญหาการติดตั้ง", "Review installer error reports", "ผู้ดูแลแพลตฟอร์มกรองรายงานที่ผู้ใช้ยินยอมส่งตาม OS/รุ่น installer ตรวจหลักฐานและบันทึกผล ข้อมูลจากเครื่องยังไม่ได้ยืนยันและไม่มีการวิเคราะห์ AI อัตโนมัติ", "Platform administrators filter consented reports by OS/installer version, review evidence and record findings. Client evidence is unverified; no automatic AI analysis is performed.", ["ติดตั้ง error ดูที่ไหน", "รายงานปัญหา installer", "เวอร์ชัน Windows ที่มีปัญหา"], ["installer errors", "installation reports", "Windows version failure"]],
     ["platform.report-schedule", "report-schedule", "/admin/report-schedule", "จัดการตารางส่งรายงาน", "Manage report schedules", "ดูตารางส่งรายงานของแต่ละร้านสำหรับทีมส่วนกลาง รายงานส่งตามเวลาก็ต่อเมื่อเซิร์ฟเวอร์เปิดงานนี้แล้ว", "Review each shop's report schedule for central operations. Reports are sent on time only when the server runs the delivery job.", ["ตารางส่งรายงาน", "ส่งรายงานอัตโนมัติ", "digest"], ["report schedule", "automatic digest"]],
     ["platform.roles", "roles", "/admin/roles", "จัดการ Role กลาง", "Manage global roles", "ดูนิยาม role กลางของแพลตฟอร์ม", "Review platform-wide role definitions.", ["role กลาง", "จัดการ role ของระบบ"], ["global roles", "platform roles"]],
-    ["platform.posts", "posts", "/admin/posts", "จัดการ Posts", "Manage posts", "ดูและจัดการเนื้อหาโพสต์ระดับแพลตฟอร์ม", "Review and manage platform post content.", ["รายการโพสต์", "โพสต์ทั้งหมด", "จัดการโพสต์"], ["all posts", "post list"]],
     ["platform.files", "files", "/admin/files", "ตรวจไฟล์ในระบบ", "Review stored files", "ตรวจ metadata และ visibility ของไฟล์ตาม guard ที่กำหนด", "Review file metadata and visibility under the configured guards.", ["ไฟล์ในระบบ", "ดูไฟล์", "ดูไฟล์ที่อัปโหลด"], ["uploaded files", "file list"]],
     ["platform.logs", "logs", "/admin/logs", "ตรวจ System logs", "Review system logs", "ค้น log เพื่อวินิจฉัยเหตุการณ์โดยไม่เปิดเผย secret หรือ PII เกินจำเป็น", "Search logs for diagnosis without exposing secrets or unnecessary PII.", ["ดู log ย้อนหลัง", "หาสาเหตุ error"], ["system logs", "error history"]],
     ["platform.mail-log", "mail-log", "/admin/mail-log", "ตรวจ Mail log", "Review mail logs", "ตรวจประวัติและสถานะการส่งอีเมล", "Review email delivery history and status.", ["อีเมลส่งออก", "อีเมลไม่ถึง", "ประวัติการส่งอีเมล"], ["outgoing email", "email not delivered"]],

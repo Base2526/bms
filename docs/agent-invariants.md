@@ -3277,7 +3277,7 @@ flattens both dictionaries and diffs the key sets against the `t()` calls in the
 Thai-only, not a gap to silently fix**:
 `/live-dashboard` (still mock-data-only; its copy will likely be reworked once wired to real queries,
 so translating now is wasted effort — see CLAUDE.md's "Live Dashboard" section). **English-only by
-age, not a Thai leak**: the legacy pre-BMS community pages `/my/posts`, `/my/profile`, `/post/**`,
+age, not a Thai leak**: the legacy pre-BMS community pages `/my/profile`,
 `/profile/[id]` — never localized either direction, out of scope. **Thai that a grep will flag but that
 must NOT be "fixed"**: customer-facing brand-voice copy (the Inbox suggested-reply templates, the
 restock notification body) stays Thai regardless of the staff member's UI language, same rule as

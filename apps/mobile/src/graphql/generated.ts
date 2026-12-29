@@ -11514,6 +11514,7 @@ export type SchemaMessageReceipt = {
 
 export type SchemaMutation = {
   __typename?: 'Mutation';
+  /** @deprecated Community posts are closed */
   addComment: SchemaComment;
   addMember: Scalars['Boolean']['output'];
   blockNumber: SchemaPhoneCenterActionPayload;
@@ -11930,18 +11931,23 @@ export type SchemaMutation = {
   bmsWasteBuffetStock: SchemaBmsBuffetResult;
   bmsWorkAssistant: SchemaBmsWorkAssistantResult;
   bmsWriteOffArInvoice: SchemaBmsArWriteOffResult;
+  /** @deprecated Community posts are closed */
   bookmark: SchemaToggleBookmarkResult;
+  /** @deprecated Community posts are closed */
   clonePost: Scalars['String']['output'];
   createChat: SchemaChat;
   createRole: SchemaRole;
   createSupportTicket: SchemaSupportTicketPayload;
   deleteChat: Scalars['Boolean']['output'];
+  /** @deprecated Community posts are closed */
   deleteComment: Scalars['Boolean']['output'];
   deleteFile: Scalars['Boolean']['output'];
   deleteFiles: Scalars['Boolean']['output'];
   deleteMessage: Scalars['Boolean']['output'];
   deleteNotification: Scalars['Boolean']['output'];
+  /** @deprecated Community posts are closed */
   deletePost: Scalars['Boolean']['output'];
+  /** @deprecated Community posts are closed */
   deletePosts: Scalars['Boolean']['output'];
   deleteRole: Scalars['Boolean']['output'];
   deleteUser: Scalars['Boolean']['output'];
@@ -11962,6 +11968,7 @@ export type SchemaMutation = {
   registerUser: Scalars['Boolean']['output'];
   renameChat: Scalars['Boolean']['output'];
   renameFile: Scalars['Boolean']['output'];
+  /** @deprecated Community posts are closed */
   replyComment: SchemaComment;
   reportBankAccount: SchemaScamBankAccount;
   reportNumber: SchemaPhoneCenterActionPayload;
@@ -11975,14 +11982,17 @@ export type SchemaMutation = {
   sendMessage: SchemaMessage;
   setNotificationRead: Scalars['Boolean']['output'];
   setRoleActive: SchemaRole;
+  /** @deprecated Community posts are closed */
   toggleBookmark: SchemaToggleBookmarkResult;
   unblockNumber: SchemaPhoneCenterActionPayload;
   unblockPhone: SchemaBlockPhonePayload;
   unblockScamPhone: SchemaScamPhone;
+  /** @deprecated Community posts are closed */
   unbookmark: SchemaToggleBookmarkResult;
   unmarkContactSpamPhone: SchemaContactSpamMark;
   unregisterPushToken: Scalars['Boolean']['output'];
   unreportScamBankAccount: SchemaScamBankAccount;
+  /** @deprecated Community posts are closed */
   updateComment: SchemaComment;
   updateMe: SchemaUser;
   updateMyChatSettings: SchemaChatMemberSettings;
@@ -11991,6 +12001,7 @@ export type SchemaMutation = {
   updateRole: SchemaRole;
   uploadAvatar: Scalars['String']['output'];
   uploadDiagnostics: SchemaUploadDiagnosticsPayload;
+  /** @deprecated Community posts are closed */
   upsertPost: SchemaPost;
   upsertUser: SchemaUser;
   verifyEmail: SchemaBasicResponse;
@@ -15149,6 +15160,7 @@ export type SchemaQuery = {
   /** ใครจองสินค้าไซซ์นี้อยู่ — อธิบายเลข reserved_stock ให้เป็นรายบิล (ต้องมีสิทธิ์ order.view) */
   bmsVariantReservations: SchemaBmsVariantReservations;
   bmsWastageEnabled: Scalars['Boolean']['output'];
+  /** @deprecated Community posts are closed */
   comments: Array<SchemaComment>;
   filesPaged: SchemaFileConnection;
   getCallLogs: Array<SchemaCallHistoryLog>;
@@ -15158,6 +15170,7 @@ export type SchemaQuery = {
   getUserBlockedNumbers: Array<Scalars['String']['output']>;
   globalSearch: SchemaGlobalSearchResult;
   globalSearchUnified: Array<SchemaSearchType>;
+  /** @deprecated Community posts are closed */
   latestPosts: Array<SchemaPost>;
   latestUsers: Array<SchemaDashboardUser>;
   me: Maybe<SchemaUser>;
@@ -15167,12 +15180,14 @@ export type SchemaQuery = {
   myBlockedPhoneKeys: Array<Scalars['String']['output']>;
   myBlockedPhones: Array<SchemaPhoneSafetyStatus>;
   myBmsPermissions: Array<Scalars['String']['output']>;
+  /** @deprecated Community posts are closed */
   myBookmarks: Array<SchemaPost>;
   myChatSettings: SchemaChatMemberSettings;
   myChats: Array<SchemaChat>;
   myContactSpamMarkedPhoneKeys: Array<Scalars['String']['output']>;
   myContactSpamProtectionSettings: SchemaContactSpamProtectionSettings;
   myNotifications: Array<SchemaNotification>;
+  /** @deprecated Community posts are closed */
   myPosts: Array<SchemaPost>;
   myReportedBankAccountKeys: Array<Scalars['String']['output']>;
   myReportedBankAccounts: Array<SchemaMyReportedBankAccount>;
@@ -15184,14 +15199,21 @@ export type SchemaQuery = {
   phoneCenterSearch: Array<SchemaPhoneCenterItem>;
   phoneDetail: SchemaPhoneEntityDetail;
   phoneSafetyStatus: SchemaPhoneSafetyStatus;
+  /** @deprecated Community posts are closed */
   post: Maybe<SchemaPost>;
+  /** @deprecated Community posts are closed */
   posts: Array<SchemaPost>;
+  /** @deprecated Community posts are closed */
   postsByUserId: Array<SchemaPost>;
+  /** @deprecated Community posts are closed */
   postsPaged: SchemaPostConnection;
+  /** @deprecated Community posts are closed */
   relatedPostsByBank: Array<Scalars['ID']['output']>;
+  /** @deprecated Community posts are closed */
   relatedPostsByPhone: Array<Scalars['ID']['output']>;
   role: Maybe<SchemaRole>;
   roles: Array<SchemaRole>;
+  /** @deprecated Community posts are closed */
   scamPhonesDelta: SchemaScamPhoneDeltaPage;
   scamPhonesSnapshot: SchemaScamPhoneSnapshotPage;
   searchBankAccounts: Array<SchemaSearchBankAccountResult>;

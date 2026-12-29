@@ -1,5 +1,6 @@
 // ===== resolvers/phoneBlock.ts =====
 import { GraphQLError } from "graphql/error";
+import { PHONE_NOT_ONLY_FROM_CLOSED_POST_SQL } from "@/lib/bms/communityPosts";
 import { query, runInTransaction } from "@/lib/db";
 import { requireAuth } from "@/lib/auth";
 import { normalizePhone } from "@/lib/phone";
@@ -109,7 +110,6 @@ function toIsoOrNull(v: any) {
 }
 
 type PhoneCenterFilter = "ALL" | "BLOCKED" | "REPORTS" | "HISTORY";
-type RelatedPostsSort = "LATEST" | "HIGHEST_RISK" | "MOST_REPORTED";
 
 function buildPhoneCenterFilters(item: {
   my_blocked?: boolean;
@@ -137,9 +137,10 @@ function mapPhoneCenterRow(row: any) {
     last_report_at: toIsoOrNull(row?.last_report_at),
     risk_level: Number(row?.risk_level || 0),
     updated_at: toIsoOrNull(row?.updated_at) || new Date().toISOString(),
-    post_count: Number(row?.post_count || 0),
-    latest_post_id: row?.latest_post_id ? String(row.latest_post_id) : null,
-    post_ids: Array.isArray(row?.post_ids) ? row.post_ids.map((value: any) => String(value)) : [],
+    // Community posts are closed (lib/bms/communityPosts.ts); no number links to one any more.
+    post_count: 0,
+    latest_post_id: null,
+    post_ids: [] as string[],
   };
 
   return {
@@ -148,115 +149,9 @@ function mapPhoneCenterRow(row: any) {
   };
 }
 
-function normalizeRelatedPostsSort(value: any): RelatedPostsSort {
-  const next = String(value || "LATEST").toUpperCase();
-  if (next === "HIGHEST_RISK" || next === "MOST_REPORTED") return next;
-  return "LATEST";
-}
-
-function buildRelatedPostsOrder(sort: RelatedPostsSort) {
-  if (sort === "HIGHEST_RISK") {
-    return "metrics.max_risk DESC, metrics.total_reports DESC, p.created_at DESC";
-  }
-  if (sort === "MOST_REPORTED") {
-    return "metrics.total_reports DESC, metrics.max_risk DESC, p.created_at DESC";
-  }
-  return "p.created_at DESC";
-}
-
-async function getPhonePostMeta(phoneRaw: string) {
-  const { variants } = phoneNormVariants(phoneRaw);
-  if (!variants.length) {
-    return { post_ids: [] as string[], post_count: 0, latest_post_id: null as string | null };
-  }
-
-  const res = await query(
-    `
-    SELECT linked.post_id::text AS post_id
-    FROM (
-      SELECT t.post_id, MAX(p.created_at) AS created_at
-      FROM post_tel_numbers t
-      JOIN posts p ON p.id = t.post_id
-      WHERE t.tel = ANY($1::text[])
-        AND p.status = 'public'
-      GROUP BY t.post_id
-    ) linked
-    ORDER BY linked.created_at DESC
-    `,
-    [variants]
-  );
-
-  const postIds = (res.rows || []).map((row: any) => String(row.post_id)).filter(Boolean);
-  return {
-    post_ids: postIds,
-    post_count: postIds.length,
-    latest_post_id: postIds[0] ?? null,
-  };
-}
-
-async function listRelatedPostIdsByPhone(phoneRaw: string, sortValue: any) {
-  const { variants } = phoneNormVariants(phoneRaw);
-  if (!variants.length) return [];
-
-  const sort = normalizeRelatedPostsSort(sortValue);
-  const orderBy = buildRelatedPostsOrder(sort);
-  const res = await query(
-    `
-    SELECT p.id::text AS id
-    FROM posts p
-    JOIN post_tel_numbers matched_tel
-      ON matched_tel.post_id = p.id
-     AND matched_tel.tel = ANY($1::text[])
-    LEFT JOIN LATERAL (
-      SELECT
-        GREATEST(
-          COALESCE((
-            SELECT MAX(sp.risk_level)
-            FROM post_tel_numbers t2
-            JOIN scam_phones_summary sp ON sp.phone = t2.tel
-            WHERE t2.post_id = p.id
-          ), 0),
-          COALESCE((
-            SELECT MAX(sb.risk_level)
-            FROM post_seller_accounts sa2
-            JOIN scam_bank_accounts_summary sb
-              ON sb.bank_name = sa2.bank_name
-             AND sb.account_norm = regexp_replace(COALESCE(sa2.seller_account, ''), '[^0-9]', '', 'g')
-            WHERE sa2.post_id = p.id
-          ), 0)
-        )::int AS max_risk,
-        (
-          COALESCE((
-            SELECT SUM(sp.report_count)
-            FROM post_tel_numbers t2
-            JOIN scam_phones_summary sp ON sp.phone = t2.tel
-            WHERE t2.post_id = p.id
-          ), 0)
-          +
-          COALESCE((
-            SELECT SUM(sb.report_count)
-            FROM post_seller_accounts sa2
-            JOIN scam_bank_accounts_summary sb
-              ON sb.bank_name = sa2.bank_name
-             AND sb.account_norm = regexp_replace(COALESCE(sa2.seller_account, ''), '[^0-9]', '', 'g')
-            WHERE sa2.post_id = p.id
-          ), 0)
-        )::int AS total_reports
-    ) metrics ON true
-    WHERE p.status = 'public'
-    GROUP BY p.id, p.created_at, metrics.max_risk, metrics.total_reports
-    ORDER BY ${orderBy}
-    `,
-    [variants]
-  );
-
-  return (res.rows || []).map((row: any) => String(row.id)).filter(Boolean);
-}
-
 async function getPhoneInfoRow(phoneRaw: string) {
   const { canonical, variants } = phoneNormVariants(phoneRaw);
   if (!canonical) throw new GraphQLError("Invalid phone");
-  const postMeta = await getPhonePostMeta(phoneRaw);
 
   const res = await query(
     `
@@ -278,7 +173,7 @@ async function getPhoneInfoRow(phoneRaw: string) {
     tags: [],
     updated_at: toIsoOrNull(row?.updated_at) || new Date().toISOString(),
     is_deleted: !!row?.is_deleted,
-    post_ids: postMeta.post_ids,
+    post_ids: [],
     ctx: null,
   };
 }
@@ -367,7 +262,6 @@ async function getPhoneCenterItem(
 ) {
   const status = await getPhoneSafetyStatus(userId, phoneNorm, phoneRaw);
   const { variants } = phoneNormVariants(phoneRaw || phoneNorm);
-  const postMeta = await getPhonePostMeta(phoneRaw || phoneNorm);
 
   let myReportedAt: string | null = null;
   let inHistory = false;
@@ -406,9 +300,6 @@ async function getPhoneCenterItem(
     my_reported_at: myReportedAt,
     in_history: inHistory,
     last_history_at: lastHistoryAt,
-    post_count: postMeta.post_count,
-    latest_post_id: postMeta.latest_post_id,
-    post_ids: postMeta.post_ids,
   });
 }
 
@@ -603,10 +494,6 @@ export const phoneResolvers = {
       return getPhoneCenterItem(userId, norm, phone);
     },
 
-    relatedPostsByPhone: async (_: any, { phone, sort }: { phone: string; sort?: RelatedPostsSort }, _ctx: any) => {
-      return listRelatedPostIdsByPhone(phone, sort);
-    },
-
     phoneCenterSearch: async (
       _: any,
       { q, filter = "ALL", limit = 50, offset = 0 }: any,
@@ -634,7 +521,7 @@ export const phoneResolvers = {
       if (rawQuery) {
         const likeParam = pushParam(likeTerm);
         candidateParts.push(
-          `SELECT phone AS phone_normalized FROM scam_phones_summary WHERE phone ILIKE ${likeParam}::text`
+          `SELECT phone AS phone_normalized FROM scam_phones_summary WHERE phone ILIKE ${likeParam}::text AND ${PHONE_NOT_ONLY_FROM_CLOSED_POST_SQL}`
         );
 
         if (userId) {
@@ -752,9 +639,6 @@ export const phoneResolvers = {
             COALESCE(MAX(s.report_count), 0)::int AS report_count,
             MAX(s.last_report_at) AS last_report_at,
             COALESCE(MAX(s.risk_level), 0)::int AS risk_level,
-            linked.post_count AS post_count,
-            linked.latest_post_id AS latest_post_id,
-            linked.post_ids AS post_ids,
             COALESCE(
               MAX(s.updated_at),
               GREATEST(MAX(ub.created_at), MAX(sr.created_at), MAX(ch.created_at), now())
@@ -762,22 +646,8 @@ export const phoneResolvers = {
           FROM candidates c
           LEFT JOIN scam_phones_summary s
             ON s.phone = c.phone_normalized
-          LEFT JOIN LATERAL (
-            SELECT
-              COALESCE(array_agg(lp.post_id::text ORDER BY lp.created_at DESC), ARRAY[]::text[]) AS post_ids,
-              COUNT(*)::int AS post_count,
-              (array_agg(lp.post_id::text ORDER BY lp.created_at DESC))[1] AS latest_post_id
-            FROM (
-              SELECT t.post_id, MAX(p.created_at) AS created_at
-              FROM post_tel_numbers t
-              JOIN posts p ON p.id = t.post_id
-              WHERE t.tel = c.phone_normalized
-                AND p.status = 'public'
-              GROUP BY t.post_id
-            ) lp
-          ) linked ON true
           ${userJoin}
-          GROUP BY c.phone_normalized, linked.post_count, linked.latest_post_id, linked.post_ids
+          GROUP BY c.phone_normalized
         )
         SELECT *
         FROM aggregated
@@ -904,10 +774,11 @@ export const phoneResolvers = {
 
       const res = await query(
         `
-        SELECT phone, report_count, last_report_at, risk_level, post_ids, is_deleted, updated_at
+        SELECT phone, report_count, last_report_at, risk_level, is_deleted, updated_at
         FROM scam_phones_summary
         WHERE COALESCE(is_deleted, false) = false
           AND COALESCE(risk_level, 0) >= $1
+          AND ${PHONE_NOT_ONLY_FROM_CLOSED_POST_SQL}
         ORDER BY risk_level DESC, report_count DESC, updated_at DESC
         LIMIT $2
         `,
@@ -922,7 +793,7 @@ export const phoneResolvers = {
         tags: [],
         updated_at: toIsoOrNull(r.updated_at) || new Date().toISOString(),
         is_deleted: !!r.is_deleted,
-        post_ids: Array.isArray(r.post_ids) ? r.post_ids : [],
+        post_ids: [],
         ctx: null,
       }));
     },

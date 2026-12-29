@@ -27,7 +27,6 @@ import {
   SearchOutlined,
   HistoryOutlined,
   CloseCircleFilled,
-  PlusOutlined,
   SafetyOutlined,
   GlobalOutlined,
   MoreOutlined,
@@ -505,12 +504,6 @@ export default function HeaderBar({
       );
     } else if (userSession) {
       items.push(
-        // {
-        //   key: "new-post",
-        //   label: "New post",
-        //   icon: <PlusOutlined />,
-        //   onClick: () => router.push("/post/new"),
-        // },
         {
           key: "blocked",
           label: t("header.blocked"),
@@ -786,16 +779,6 @@ export default function HeaderBar({
 
               {userSession && (
                 <>
-                  <Tooltip title={t("header.newPost")}>
-                    <Button
-                      type="text"
-                      style={iconButtonStyle}
-                      onClick={() => router.push("/post/new")}
-                      icon={<PlusOutlined style={{ fontSize: 18, color: "var(--app-text)" }} />}
-                      aria-label={t("header.newPost")}
-                    />
-                  </Tooltip>
-
                   <Tooltip title={t("header.chat")}>
                     <Button
                       type="text"

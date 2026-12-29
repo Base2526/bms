@@ -521,12 +521,6 @@ export const ADMIN_NAV_ITEMS: readonly AdminNavItem[] = [
     section: "platform_shops", workspace: "PLATFORM", visible: (ctx) => ctx.isPlatformAdmin,
   },
   {
-    id: "platform.posts", route: "/admin/posts", labelKey: "admin_nav.posts",
-    section: "platform_content", workspace: "PLATFORM", visible: (ctx) => ctx.isPlatformAdmin,
-    // `/admin/post` has [id]/new children and no index page, so it is reached from Posts.
-    ownsRoutePrefixes: ["/admin/post"],
-  },
-  {
     id: "platform.files", route: "/admin/files", labelKey: "admin_nav.files",
     section: "platform_content", workspace: "PLATFORM", visible: (ctx) => ctx.isPlatformAdmin,
   },

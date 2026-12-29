@@ -146,7 +146,6 @@ const ROUTES = {
   posManual: "/admin/pos-manual",
   pharmacyManual: "/admin/pharmacy-manual",
   manual: "/admin/manual",
-  posts: "/admin/posts",
 } as const;
 
 const PERSONA_HREF: Record<PersonaKey, string> = {
@@ -758,7 +757,7 @@ const MENU_CARDS_TH: MenuCard[] = [
   },
   {
     title: "Files / Logs / Mail log / Support / Batch / Health / ENV / Dev / Playground",
-    desc: "เมนูตรวจระบบ แก้ปัญหา และทดสอบภายใน โดยรอบนี้ตั้งใจไม่รวมเมนู Posts ตามที่กำหนด",
+    desc: "เมนูตรวจระบบ แก้ปัญหา และทดสอบภายใน",
     bullets: [
       "Files ใช้ดูไฟล์ที่ระบบเก็บหรือแนบไว้ในงานต่าง ๆ ส่วน Logs และ Mail log ใช้ไล่เหตุการณ์หรือการส่งอีเมลย้อนหลัง",
       "Support Tickets ใช้ตามเรื่องปัญหาที่ถูกรายงานเข้ามา และส่งต่อให้ทีมที่เกี่ยวข้อง",
@@ -949,7 +948,6 @@ const SIDEBAR_MAP_GROUPS_TH: SidebarMapGroup[] = [
       { label: "Report Schedule", href: ROUTES.reportSchedule, note: "ตั้งหรือตรวจงานส่งรายงานแบบตามเวลา" },
       { label: "Roles", href: ROUTES.roles, note: "จัดการ role กลางของทั้งระบบ" },
       { label: "Support Tickets", href: ROUTES.supportTickets, note: "คิวเรื่องปัญหาหรือ ticket ที่ทีมต้องติดตาม" },
-      { label: "บทความ", href: ROUTES.posts, note: "เนื้อหาระดับแพลตฟอร์ม (เพิ่ม/แก้บทความอยู่ใต้เมนูนี้)" },
       { label: "Files", href: ROUTES.files, note: "ดูไฟล์หรือ asset ที่ระบบเก็บและใช้ในงานต่าง ๆ" },
       { label: "Architecture", href: ROUTES.architecture, note: "ภาพรวมสถาปัตยกรรมและองค์ประกอบระดับ platform" },
       { label: "Logs", href: ROUTES.logs, note: "ไล่ system logs และเหตุการณ์ย้อนหลัง" },
@@ -2186,7 +2184,7 @@ const MENU_CARDS_EN: MenuCard[] = [
   },
   {
     title: "Files / Logs / Mail log / Support / Batch / Health / ENV / Dev / Playground",
-    desc: "System-observability, support, and internal testing menus. This manual intentionally excludes Posts, as requested.",
+    desc: "System-observability, support, and internal testing menus.",
     bullets: [
       "Files is for stored or uploaded assets, while Logs and Mail log help trace system events and email delivery history",
       "Support Tickets tracks reported issues and helps route them to the right team",
@@ -2377,7 +2375,6 @@ const SIDEBAR_MAP_GROUPS_EN: SidebarMapGroup[] = [
       { label: "Report Schedule", href: ROUTES.reportSchedule, note: "Recurring report delivery configuration and review" },
       { label: "Roles", href: ROUTES.roles, note: "Global role definitions used by the wider system" },
       { label: "Support Tickets", href: ROUTES.supportTickets, note: "Issue and support-ticket tracking" },
-      { label: "Posts", href: ROUTES.posts, note: "Platform-level content; create and edit live under this entry" },
       { label: "Files", href: ROUTES.files, note: "Stored assets and uploaded files used around the system" },
       { label: "Architecture", href: ROUTES.architecture, note: "The platform-level architecture and system-shape view" },
       { label: "Logs", href: ROUTES.logs, note: "Operational logs and system event history" },
