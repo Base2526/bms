@@ -19,7 +19,7 @@ import {
 // import { useSession } from './lib/useSession';
 
 const PUBLIC = ["/admin/login"];
-const PROTECTED_PREFIXES = ['/chat', '/my/posts', '/notification']; // ต้องล็อกอินก่อนเข้าดู
+const PROTECTED_PREFIXES = ['/chat', '/notification']; // ต้องล็อกอินก่อนเข้าดู
 const NOINDEX_PREFIXES = [
   "/admin",
   "/api",

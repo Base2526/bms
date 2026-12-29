@@ -30,6 +30,7 @@ type FileRow = {
   owner_user_id?: string | null;
   is_chat_file?: boolean;
   is_community_reference?: boolean;
+  is_closed_post_image?: boolean;
   is_pharmacy_evidence?: boolean;
   is_operation_evidence?: boolean;
   is_delivery_dispute_evidence?: boolean;
@@ -259,6 +260,14 @@ async function handleGET(
                      OR u.avatar LIKE '/api/files/' || f.id::text || '?%'
                )
              ) AS is_community_reference,
+             (
+               EXISTS (SELECT 1 FROM post_images pi WHERE pi.file_id = f.id)
+               AND NOT EXISTS (
+                 SELECT 1 FROM users u
+                  WHERE u.avatar = '/api/files/' || f.id::text
+                     OR u.avatar LIKE '/api/files/' || f.id::text || '?%'
+               )
+             ) AS is_closed_post_image,
              EXISTS (
                SELECT 1 FROM bms_pharmacy_clinical_evidence e WHERE e.file_id = f.id
              ) AS is_pharmacy_evidence,
@@ -306,6 +315,13 @@ async function handleGET(
       isBlockedGenericDownload(row)
     ) {
       return NextResponse.json({ error: 'file not found' }, { status: 404 });
+    }
+
+    // Community posts are closed (lib/bms/communityPosts.ts), so `visibility` no longer decides
+    // for their images. Only the platform file inventory may open them.
+    if (row.is_closed_post_image && !row.is_chat_file) {
+      const auth = await authorizePlatformAdminRoute();
+      if (!auth.ok) return NextResponse.json({ error: "file not found" }, { status: 404 });
     }
 
     // Chat media is private by membership even if a rollout has not yet run
@@ -459,7 +475,7 @@ async function handleGET(
 
     const baseHeaders: Record<string, string> = {
       "Content-Type": mime,
-      "Cache-Control": String(row.visibility ?? "private") === "public" && !sensitiveStoredName
+      "Cache-Control": String(row.visibility ?? "private") === "public" && !sensitiveStoredName && !row.is_closed_post_image
         ? "public, max-age=31536000, immutable"
         : "private, no-store, max-age=0",
       "Content-Disposition":

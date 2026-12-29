@@ -245,7 +245,6 @@ export default function NotificationPage() {
   const filtered = items.filter((item) => {
     if (tab === 'unread' && item.is_read) return false;
     if (tab === 'chat' && item.entity_type !== 'chat') return false;
-    if (tab === 'post' && item.entity_type !== 'post') return false;
     if (
       search &&
       !`${item.title} ${item.message}`.toLowerCase().includes(search.toLowerCase())
@@ -288,7 +287,6 @@ export default function NotificationPage() {
   const onClickItem = (item: NotificationItem) => {
     void onMarkSingleRead(item.id, item.is_read);
     if (item.entity_type === 'chat') router.push(`/chat?chat=${encodeURIComponent(item.entity_id)}`);
-    if (item.entity_type === 'post') router.push(`/post/${encodeURIComponent(item.entity_id)}`);
   };
 
   const onSetRead = async (item: NotificationItem) => {
@@ -366,7 +364,6 @@ export default function NotificationPage() {
             key="unread"
           />
           <TabPane tab={t('notificationPage.tabChat')} key="chat" />
-          <TabPane tab={t('notificationPage.tabPosts')} key="post" />
         </Tabs>
         <Search
           placeholder={t('notificationPage.searchPlaceholder')}

@@ -1821,9 +1821,17 @@ already at `FALSE` need their owner's decision. Rules: [pos.md § Blind close](b
 - The two pharmacist switches on `/admin/pos-readiness` save again; their audit insert used one parameter as both uuid and text.
 - The retention list puts accepted customers first, so they no longer fall outside its 100-row limit.
 
-**Video storyboard inside Admin (2026-12-29; branch `claude/video-one-page`, no migration, not deployed).**
+**Video storyboard inside Admin (2026-12-29; merged and deployed the same day, no migration).**
 - `/admin/video-guide` shows the storyboard, script and demo shop prep for all 38 clips to platform admins, with a BMS sign-in only.
   A clip has its own link, for example `/admin/video-guide#clip-7`. No migration.
 - The HTML moved from `docs/business/video-storyboard-th.html` to `apps/web/content/video-guide.html`, because the Web image does not
   include `docs/`. That file is the only source; changing a script needs a Web deploy.
 - Ticks stay in the browser that made them. A shop Administrator gets 403 from `/api/admin/video-guide` and is sent back to `/admin`.
+
+**Community posts closed (2026-12-29; branch `claude/close-community-posts`, no migration, not deployed).**
+- The owner asked to remove "บทความ", close the public pages and keep the data. The feature predates BMS and no shop flow uses it.
+- Gone: `/post`, `/my/posts`, `/admin/posts`, `/admin/post`, the menu, guides, manual links, the "new post" button, and the post and
+  bookmark tabs in `/settings` and `/notification`. An old link gives a 404.
+- Closed on the server: every post, comment and bookmark query answers empty and every write is refused; search and the shared
+  phone lists no longer carry a number that is known only from a post; post images open for a platform admin only.
+- No row was deleted. Undo by reverting the commit. A browser that already loaded an image may keep its own copy.

@@ -193,5 +193,7 @@ test("the publishers send the routing data those filters need", () => {
   );
   assert.match(web, /messageDeletedAudience:/, "message deletion must carry its chat members");
   assert.match(web, /FROM chat_members WHERE chat_id/);
-  assert.match(web, /commentDeletedPostId:/, "comment deletion must carry its post");
+  // Community posts are closed, so nothing may announce a comment. If this comes back, a deletion
+  // must carry commentDeletedPostId for the filter above.
+  assert.doesNotMatch(web, /comment(Added|Updated|Deleted)|COMMENT_(ADDED|UPDATED|DELETED)/, "closed posts publish no comment events");
 });

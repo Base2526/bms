@@ -1462,10 +1462,10 @@ export const typeDefs = /* GraphQL */ `
     bmsProductsNeedingPolicyReview(limit: Int = 100, offset: Int = 0): [BmsUnreviewedProduct!]!
     _health: String!
     meRole: String!
-    posts(search: String): [Post!]!
-    postsPaged(search: String, limit: Int!, offset: Int!): PostConnection!  
-    post(id: ID!): Post
-    myPosts(search: String): [Post!]!
+    posts(search: String): [Post!]! @deprecated(reason: "Community posts are closed")
+    postsPaged(search: String, limit: Int!, offset: Int!): PostConnection! @deprecated(reason: "Community posts are closed")
+    post(id: ID!): Post @deprecated(reason: "Community posts are closed")
+    myPosts(search: String): [Post!]! @deprecated(reason: "Community posts are closed")
 
     getOrCreateDm(user_id: ID!): Chat!
 
@@ -1474,7 +1474,7 @@ export const typeDefs = /* GraphQL */ `
     users(search: String, limit: Int = 10, offset: Int = 0): UserConnection!
     user(id: ID!): User
 
-    postsByUserId(user_id: ID!): [Post!]!
+    postsByUserId(user_id: ID!): [Post!]! @deprecated(reason: "Community posts are closed")
 
 
     myChats: [Chat!]!
@@ -1493,16 +1493,16 @@ export const typeDefs = /* GraphQL */ `
     pending: PendingSummary!
     # stats: Stats!
     latestUsers(limit: Int = 5): [DashboardUser!]!
-    latestPosts(limit: Int = 5): [Post!]!
+    latestPosts(limit: Int = 5): [Post!]! @deprecated(reason: "Community posts are closed")
 
     filesPaged(search: String, limit: Int!, offset: Int!): FileConnection!
 
-    myBookmarks(limit: Int, offset: Int): [Post!]!
+    myBookmarks(limit: Int, offset: Int): [Post!]! @deprecated(reason: "Community posts are closed")
 
     myNotifications(limit: Int, offset: Int): [Notification!]!
     myUnreadNotificationCount: Int!
 
-    comments(post_id: ID!): [Comment!]!
+    comments(post_id: ID!): [Comment!]! @deprecated(reason: "Community posts are closed")
 
     globalSearch(q: String!): GlobalSearchResult!
 
@@ -1510,7 +1510,7 @@ export const typeDefs = /* GraphQL */ `
     # ใช้ initial sync
     scamPhonesSnapshot(cursor: String, limit: Int! = 1000): ScamPhoneSnapshotPage!
     # ใช้ delta sync
-    scamPhonesDelta(sinceVersion: String!, cursor: String, limit: Int! = 1000): ScamPhoneDeltaPage!
+    scamPhonesDelta(sinceVersion: String!, cursor: String, limit: Int! = 1000): ScamPhoneDeltaPage! @deprecated(reason: "Community posts are closed")
     # ใช้ manual search (เหมือน globalSearch แต่เฉพาะเบอร์)
     searchScamPhones(q: String!, limit: Int! = 20): [ScamPhone!]!
 
@@ -1519,7 +1519,7 @@ export const typeDefs = /* GraphQL */ `
     getPhoneInfo(phone: String!): ScamPhone!
     phoneCenterSearch(q: String, filter: PhoneCenterFilter = ALL, limit: Int = 50, offset: Int = 0): [PhoneCenterItem!]!
     phoneDetail(phone: String!): PhoneEntityDetail!
-    relatedPostsByPhone(phone: String!, sort: RelatedPostsSort = LATEST): [ID!]!
+    relatedPostsByPhone(phone: String!, sort: RelatedPostsSort = LATEST): [ID!]! @deprecated(reason: "Community posts are closed")
     myBlockedPhones(limit: Int = 50, offset: Int = 0): [PhoneSafetyStatus!]!
 
     # compact key sets for client-side status checks (source of truth: backend)
@@ -1533,7 +1533,7 @@ export const typeDefs = /* GraphQL */ `
     # exact + prefix (ตัวเลขล้วน) + (option) bank_name prefix
     searchBankAccounts(q: String!, limit: Int! = 20): [SearchBankAccountResult!]!
     bankDetail(bankCode: String!, accountNo: String!): BankEntityDetail!
-    relatedPostsByBank(bankCode: String!, accountNo: String!, sort: RelatedPostsSort = LATEST): [ID!]!
+    relatedPostsByBank(bankCode: String!, accountNo: String!, sort: RelatedPostsSort = LATEST): [ID!]! @deprecated(reason: "Community posts are closed")
 
     searchScamBankAccounts(q: String!, limit: Int! = 20): [SearchBankAccountResult!]!
 
@@ -5888,10 +5888,10 @@ export const typeDefs = /* GraphQL */ `
     registerUser(input: RegisterInput!): Boolean!
     verifyEmail(token: String!): BasicResponse!
 
-    upsertPost(id: ID, data: PostInput!, images: [Upload!], image_ids_delete: [ID!]): Post!
-    deletePost(id: ID!): Boolean!
-    deletePosts(ids: [ID!]!): Boolean! 
-    clonePost(id: ID!): String!
+    upsertPost(id: ID, data: PostInput!, images: [Upload!], image_ids_delete: [ID!]): Post! @deprecated(reason: "Community posts are closed")
+    deletePost(id: ID!): Boolean! @deprecated(reason: "Community posts are closed")
+    deletePosts(ids: [ID!]!): Boolean! @deprecated(reason: "Community posts are closed")
+    clonePost(id: ID!): String! @deprecated(reason: "Community posts are closed")
 
     upsertUser(id: ID, data: UserInput!): User!
     uploadAvatar(user_id: ID!, file: Upload!): String! 
@@ -5937,11 +5937,11 @@ export const typeDefs = /* GraphQL */ `
     deleteFiles(ids: [ID!]!): Boolean!    
     renameFile(id: ID!, name: String!): Boolean!
 
-    toggleBookmark(postId: ID!): ToggleBookmarkResult!
+    toggleBookmark(postId: ID!): ToggleBookmarkResult! @deprecated(reason: "Community posts are closed")
 
     # Explicit operations (avoids ambiguous "toggle" semantics)
-    bookmark(postId: ID!): ToggleBookmarkResult!
-    unbookmark(postId: ID!): ToggleBookmarkResult!
+    bookmark(postId: ID!): ToggleBookmarkResult! @deprecated(reason: "Community posts are closed")
+    unbookmark(postId: ID!): ToggleBookmarkResult! @deprecated(reason: "Community posts are closed")
 
     updateMe(data: MeInput!): User!
 
@@ -5950,10 +5950,10 @@ export const typeDefs = /* GraphQL */ `
     markAllNotificationsRead: Boolean!
     deleteNotification(id: ID!): Boolean!
 
-    addComment(post_id: ID!, content: String!): Comment!
-    replyComment(comment_id: ID!, content: String!): Comment!
-    updateComment(id: ID!, content: String!): Comment!
-    deleteComment(id: ID!): Boolean!
+    addComment(post_id: ID!, content: String!): Comment! @deprecated(reason: "Community posts are closed")
+    replyComment(comment_id: ID!, content: String!): Comment! @deprecated(reason: "Community posts are closed")
+    updateComment(id: ID!, content: String!): Comment! @deprecated(reason: "Community posts are closed")
+    deleteComment(id: ID!): Boolean! @deprecated(reason: "Community posts are closed")
 
     reportScamPhone(input: ReportScamPhoneInput!): ScamPhone!
     unblockScamPhone(input: UnblockScamPhoneInput!): ScamPhone!

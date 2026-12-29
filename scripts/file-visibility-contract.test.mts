@@ -89,7 +89,7 @@ test("ไฟล์ที่เสิร์ฟต้องกัน MIME sniffing
 test("GraphQL files panel ต้องเป็น platform-only ทั้ง list, rename และ delete", () => {
   const src = read("graphql/resolvers.ts");
   const list = src.slice(src.indexOf("filesPaged:"), src.indexOf("myNotifications:"));
-  const mutations = src.slice(src.indexOf("deleteFile:"), src.indexOf("toggleBookmark:"));
+  const mutations = src.slice(src.indexOf("deleteFile:"), src.indexOf("markNotificationRead:"));
 
   assert.match(list, /await requirePlatformOnly\(ctx\)/,
     "GraphQL global list ต้องเป็น platform admin เท่านั้น");

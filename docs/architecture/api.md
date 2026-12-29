@@ -3,11 +3,13 @@
 ## Community accounts and live display
 
 The public sign-in page uses `loginUser` and validates its local return path. The admin sign-in
-flow is separate. Community notifications and `myPosts` use the authenticated author ID.
-Public post search, pagination and global search return published posts only. An author can
-also read their own unpublished posts by ID and in their profile. Only the author or a
-database-verified platform administrator outside an acting-tenant session may edit, clone or
-delete a post. A multi-delete locks and checks the entire selection before deleting any rows.
+flow is separate. Community notifications use the authenticated author ID.
+
+Community posts are closed (2026-12-29, `lib/bms/communityPosts.ts`). The post, comment and bookmark
+fields stay in the schema as `@deprecated` for released clients: reads answer empty and writes fail
+with `COMMUNITY_POSTS_CLOSED`. `globalSearch` returns users only, `scamPhonesDelta` is empty, and the
+other phone lists leave out a number known only from a post; numbers that users reported stay.
+The rows are kept in the database.
 
 The live display at `/live-dashboard` explicitly requests the admin session for its permission
 and data queries. The GraphQL route verifies that session and each resolver enforces its own
@@ -799,6 +801,8 @@ webhook already did.
   legacy row opens only for a platform admin. Files that have dedicated routes — pharmacy clinical
   evidence, operation evidence, support bundles, Retail Local release assets, bank statements — and
   blocked legacy key/database/config/script/installer artifacts always answer 404 here.
+- An image attached to a community post answers 404 to everyone except a platform admin, whatever its
+  `visibility` says, because posts are closed. One that is also a user's avatar stays readable.
 - `PATCH`/`DELETE /api/files/[id]` — platform admin, or the owning user for a personal file that no
   post, chat message or avatar references.
 - `GET`/`POST /api/files` — a platform admin gets the global inventory; any other signed-in user sees

@@ -343,7 +343,9 @@ test("a route selects the most specific entry that owns it", () => {
     ["/admin/pharmacy-queue/abcd1234", "shopfloor.pharmacy-queue"],
     ["/admin/logs/timeline", "platform.logs"],
     ["/admin/logs/12/view", "platform.logs"],
-    ["/admin/post/12/edit", "platform.posts"],
+    ["/admin/files/12", "platform.files"],
+    ["/admin/posts", null],
+    ["/admin/post/12/edit", null],
     ["/admin/dev/fake", "platform.fake-data"],
     ["/admin/dev/sql-console", "platform.sql-console"],
     ["/admin/profile", null],
@@ -359,7 +361,7 @@ test("a route selects the most specific entry that owns it", () => {
 test("the visible group follows the URL, so deep links and Back stay consistent", () => {
   assert.equal(workspaceForRoute("/admin/env"), "PLATFORM");
   assert.equal(workspaceForRoute("/admin/orders"), "SHOP");
-  assert.equal(workspaceForRoute("/admin/post/9/edit"), "PLATFORM");
+  assert.equal(workspaceForRoute("/admin/files/9"), "PLATFORM");
   // Unknown routes keep whatever the operator chose rather than forcing an area.
   assert.equal(workspaceForRoute("/admin/profile"), null);
 
@@ -503,7 +505,6 @@ test("the manual's sidebar map documents exactly what the sidebar shows", () => 
       assert.ok(documented.has(route), `${marker} does not document ${route}`);
     }
     for (const route of documented) {
-      // Posts owns /admin/post/*, which the manual documents under the Posts entry.
       assert.ok(expected.has(route), `${marker} documents ${route}, which is not in the menu`);
     }
   }

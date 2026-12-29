@@ -327,7 +327,6 @@ const NAV_ICONS: Record<string, React.ReactNode> = {
   'platform.roles': <SnippetsOutlined />,
   'platform.report-schedule': <ScheduleOutlined />,
   'platform.support-tickets': <CustomerServiceOutlined />,
-  'platform.posts': <FileTextOutlined />,
   'platform.files': <FileImageOutlined />,
   'platform.video-guide': <VideoCameraOutlined />,
   'platform.architecture': <PartitionOutlined />,

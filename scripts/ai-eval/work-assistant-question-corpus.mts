@@ -454,8 +454,6 @@ export const WORK_ASSISTANT_QUESTION_CORPUS: readonly CorpusCase[] = [
   { q: "เพิ่งเปิดร้านใหม่ต้องตั้งค่าอะไรก่อน", locale: "th", context: GUIDES, expect: "answer", expectTop: "onboarding.getting-started", origin: "coverage" },
   { q: "ค้นเอกสาร BMS ยังไง", locale: "th", context: GUIDES, expect: "answer", expectTop: "knowledge.search", origin: "coverage" },
   { q: "คู่มือทั้งระบบอยู่ที่ไหน", locale: "th", context: GUIDES, expect: "answer", expectTop: "manual.find-instructions", origin: "coverage" },
-  { q: "สร้างโพสต์ใหม่ยังไง", locale: "th", context: GUIDES, expect: "answer", expectTop: "platform.edit-post", origin: "coverage" },
-  { q: "ดูรายการโพสต์ทั้งหมด", locale: "th", context: GUIDES, expect: "answer", expectTop: "platform.posts", origin: "coverage" },
   { q: "ดูสถาปัตยกรรมระบบที่ไหน", locale: "th", context: GUIDES, expect: "answer", expectTop: "platform.architecture", origin: "coverage" },
   { q: "ดูร้านทั้งหมดในระบบ", locale: "th", context: GUIDES, expect: "answer", expectTop: "platform.tenants", origin: "coverage" },
   { q: "ออก Trial Retail Local 30 วันยังไง", locale: "th", context: GUIDES, expect: "answer", expectTop: "platform.retail-local-licenses", origin: "coverage" },

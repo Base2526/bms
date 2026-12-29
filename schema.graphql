@@ -11022,7 +11022,7 @@ type MessageReceipt {
 }
 
 type Mutation {
-  addComment(content: String!, post_id: ID!): Comment!
+  addComment(content: String!, post_id: ID!): Comment! @deprecated(reason: "Community posts are closed")
   addMember(chat_id: ID!, user_id: ID!): Boolean!
   blockNumber(phoneNumber: String!): PhoneCenterActionPayload!
   blockPhone(input: BlockPhoneInput!): BlockPhonePayload!
@@ -11463,19 +11463,19 @@ type Mutation {
   bmsWasteBuffetStock(input: JSON!): BmsBuffetResult!
   bmsWorkAssistant(input: BmsWorkAssistantInput!): BmsWorkAssistantResult!
   bmsWriteOffArInvoice(invoiceId: ID!, reason: String!): BmsArWriteOffResult!
-  bookmark(postId: ID!): ToggleBookmarkResult!
-  clonePost(id: ID!): String!
+  bookmark(postId: ID!): ToggleBookmarkResult! @deprecated(reason: "Community posts are closed")
+  clonePost(id: ID!): String! @deprecated(reason: "Community posts are closed")
   createChat(isGroup: Boolean!, memberIds: [ID!]!, name: String): Chat!
   createRole(input: CreateRoleInput!): Role!
   createSupportTicket(input: SupportTicketInput!): SupportTicketPayload!
   deleteChat(chat_id: ID!): Boolean!
-  deleteComment(id: ID!): Boolean!
+  deleteComment(id: ID!): Boolean! @deprecated(reason: "Community posts are closed")
   deleteFile(id: ID!): Boolean!
   deleteFiles(ids: [ID!]!): Boolean!
   deleteMessage(message_id: ID!): Boolean!
   deleteNotification(id: ID!): Boolean!
-  deletePost(id: ID!): Boolean!
-  deletePosts(ids: [ID!]!): Boolean!
+  deletePost(id: ID!): Boolean! @deprecated(reason: "Community posts are closed")
+  deletePosts(ids: [ID!]!): Boolean! @deprecated(reason: "Community posts are closed")
   deleteRole(id: ID!): Boolean!
   deleteUser(id: ID!): Boolean!
   deleteUsers(ids: [ID!]!): Boolean!
@@ -11495,7 +11495,7 @@ type Mutation {
   registerUser(input: RegisterInput!): Boolean!
   renameChat(chat_id: ID!, name: String): Boolean!
   renameFile(id: ID!, name: String!): Boolean!
-  replyComment(comment_id: ID!, content: String!): Comment!
+  replyComment(comment_id: ID!, content: String!): Comment! @deprecated(reason: "Community posts are closed")
   reportBankAccount(input: ReportBankAccountInput!): ScamBankAccount!
   reportNumber(category: ScamPhoneReportCategory, note: String, phoneNumber: String!): PhoneCenterActionPayload!
   reportPhone(category: ScamPhoneReportCategory, note: String, phone: String!): PhoneCenterActionPayload!
@@ -11508,15 +11508,15 @@ type Mutation {
   sendMessage(audio: Upload, audio_duration_sec: Int, chat_id: ID!, client_message_id: String, images: [Upload!], location: MessageLocationInput, reply_to_id: ID, text: String!, to_user_ids: [ID!]!): Message!
   setNotificationRead(id: ID!, isRead: Boolean!): Boolean!
   setRoleActive(id: ID!, is_active: Boolean!): Role!
-  toggleBookmark(postId: ID!): ToggleBookmarkResult!
+  toggleBookmark(postId: ID!): ToggleBookmarkResult! @deprecated(reason: "Community posts are closed")
   unblockNumber(phoneNumber: String!): PhoneCenterActionPayload!
   unblockPhone(input: UnblockPhoneInput!): BlockPhonePayload!
   unblockScamPhone(input: UnblockScamPhoneInput!): ScamPhone!
-  unbookmark(postId: ID!): ToggleBookmarkResult!
+  unbookmark(postId: ID!): ToggleBookmarkResult! @deprecated(reason: "Community posts are closed")
   unmarkContactSpamPhone(phone: String!): ContactSpamMark!
   unregisterPushToken(fcmToken: String!): Boolean!
   unreportScamBankAccount(input: UnreportScamBankAccountInput!): ScamBankAccount!
-  updateComment(content: String!, id: ID!): Comment!
+  updateComment(content: String!, id: ID!): Comment! @deprecated(reason: "Community posts are closed")
   updateMe(data: MeInput!): User!
   updateMyChatSettings(chat_id: ID!, is_muted: Boolean, notifications_enabled: Boolean): ChatMemberSettings!
   updateMyContactSpamProtectionSettings(input: ContactSpamProtectionSettingsInput!): ContactSpamProtectionSettings!
@@ -11524,7 +11524,7 @@ type Mutation {
   updateRole(id: ID!, input: UpdateRoleInput!): Role!
   uploadAvatar(file: Upload!, user_id: ID!): String!
   uploadDiagnostics(input: UploadDiagnosticsInput!): UploadDiagnosticsPayload!
-  upsertPost(data: PostInput!, id: ID, image_ids_delete: [ID!], images: [Upload!]): Post!
+  upsertPost(data: PostInput!, id: ID, image_ids_delete: [ID!], images: [Upload!]): Post! @deprecated(reason: "Community posts are closed")
   upsertUser(data: UserInput!, id: ID): User!
   verifyEmail(token: String!): BasicResponse!
 }
@@ -12187,7 +12187,7 @@ type Query {
   """
   bmsVariantReservations(size: String, sku: String!): BmsVariantReservations!
   bmsWastageEnabled: Boolean!
-  comments(post_id: ID!): [Comment!]!
+  comments(post_id: ID!): [Comment!]! @deprecated(reason: "Community posts are closed")
   filesPaged(limit: Int!, offset: Int!, search: String): FileConnection!
   getCallLogs(limit: Int = 100, offset: Int = 0): [CallHistoryLog!]!
   getOrCreateDm(user_id: ID!): Chat!
@@ -12196,7 +12196,7 @@ type Query {
   getUserBlockedNumbers: [String!]!
   globalSearch(q: String!): GlobalSearchResult!
   globalSearchUnified(limit: Int! = 20, q: String!): [SearchType!]!
-  latestPosts(limit: Int = 5): [Post!]!
+  latestPosts(limit: Int = 5): [Post!]! @deprecated(reason: "Community posts are closed")
   latestUsers(limit: Int = 5): [DashboardUser!]!
   me: User
   meRole: String!
@@ -12205,13 +12205,13 @@ type Query {
   myBlockedPhoneKeys: [String!]!
   myBlockedPhones(limit: Int = 50, offset: Int = 0): [PhoneSafetyStatus!]!
   myBmsPermissions: [String!]!
-  myBookmarks(limit: Int, offset: Int): [Post!]!
+  myBookmarks(limit: Int, offset: Int): [Post!]! @deprecated(reason: "Community posts are closed")
   myChatSettings(chat_id: ID!): ChatMemberSettings!
   myChats: [Chat!]!
   myContactSpamMarkedPhoneKeys: [String!]!
   myContactSpamProtectionSettings: ContactSpamProtectionSettings!
   myNotifications(limit: Int, offset: Int): [Notification!]!
-  myPosts(search: String): [Post!]!
+  myPosts(search: String): [Post!]! @deprecated(reason: "Community posts are closed")
   myReportedBankAccountKeys: [String!]!
   myReportedBankAccounts(limit: Int!, offset: Int!): [MyReportedBankAccount!]!
   myReportedPhoneKeys: [String!]!
@@ -12222,15 +12222,15 @@ type Query {
   phoneCenterSearch(filter: PhoneCenterFilter = ALL, limit: Int = 50, offset: Int = 0, q: String): [PhoneCenterItem!]!
   phoneDetail(phone: String!): PhoneEntityDetail!
   phoneSafetyStatus(phone: String!): PhoneSafetyStatus!
-  post(id: ID!): Post
-  posts(search: String): [Post!]!
-  postsByUserId(user_id: ID!): [Post!]!
-  postsPaged(limit: Int!, offset: Int!, search: String): PostConnection!
-  relatedPostsByBank(accountNo: String!, bankCode: String!, sort: RelatedPostsSort = LATEST): [ID!]!
-  relatedPostsByPhone(phone: String!, sort: RelatedPostsSort = LATEST): [ID!]!
+  post(id: ID!): Post @deprecated(reason: "Community posts are closed")
+  posts(search: String): [Post!]! @deprecated(reason: "Community posts are closed")
+  postsByUserId(user_id: ID!): [Post!]! @deprecated(reason: "Community posts are closed")
+  postsPaged(limit: Int!, offset: Int!, search: String): PostConnection! @deprecated(reason: "Community posts are closed")
+  relatedPostsByBank(accountNo: String!, bankCode: String!, sort: RelatedPostsSort = LATEST): [ID!]! @deprecated(reason: "Community posts are closed")
+  relatedPostsByPhone(phone: String!, sort: RelatedPostsSort = LATEST): [ID!]! @deprecated(reason: "Community posts are closed")
   role(id: ID!): Role
   roles: [Role!]!
-  scamPhonesDelta(cursor: String, limit: Int! = 1000, sinceVersion: String!): ScamPhoneDeltaPage!
+  scamPhonesDelta(cursor: String, limit: Int! = 1000, sinceVersion: String!): ScamPhoneDeltaPage! @deprecated(reason: "Community posts are closed")
   scamPhonesSnapshot(cursor: String, limit: Int! = 1000): ScamPhoneSnapshotPage!
   searchBankAccounts(limit: Int! = 20, q: String!): [SearchBankAccountResult!]!
   searchScamBankAccounts(limit: Int! = 20, q: String!): [SearchBankAccountResult!]!

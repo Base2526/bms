@@ -38,7 +38,7 @@ export type SystemGuide = Readonly<{
   route: string;
   /**
    * Extra route prefixes this guide documents but must never link to, for subtrees whose parent
-   * has no index page (e.g. `/admin/post/[id]` exists, `/admin/post` 404s).
+   * has no index page (`/admin/thing/[id]` exists but `/admin/thing` is a 404).
    */
   coversRoutePrefixes?: readonly string[];
   title: LocalizedText;

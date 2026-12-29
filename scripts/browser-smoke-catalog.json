@@ -1411,7 +1411,7 @@
       ],
       "realBackendWrites": true,
       "otherEnv": [],
-      "fixture": "two synthetic posts, login and search in labelled test database"
+      "fixture": "two synthetic posts that must stay closed, and login, in labelled test database"
     },
     {
       "file": "scripts/live-dashboard-browser-smoke.mjs",
