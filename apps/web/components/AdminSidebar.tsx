@@ -3,7 +3,7 @@
 import { useUiText } from "@/lib/useUiText";
 import Link from 'next/link';
 import { aiCreditCapacity } from '@/lib/aiUsageClient';
-import { Layout, Menu, Avatar, Button, Dropdown, message, Tooltip, Drawer, Badge, Skeleton, Segmented, Modal, Space, Typography } from 'antd';
+import { Layout, Menu, Avatar, Button, Dropdown, message, Tooltip, Drawer, Badge, Skeleton, Segmented } from 'antd';
 import type { MenuProps } from 'antd';
 import {
   SearchOutlined,
@@ -75,7 +75,6 @@ import {
   ControlOutlined,
   MoreOutlined,
   InfoCircleOutlined,
-  CopyOutlined,
   GlobalOutlined,
   DownloadOutlined,
   CloudUploadOutlined,
@@ -103,8 +102,8 @@ import {
   type AdminNavSectionId,
   type AdminWorkspace,
 } from '@/lib/bms/adminNavigation';
+import AboutBmsDialog from '@/components/AboutBmsDialog';
 import AdminCommandPalette from '@/components/work-assistant/AdminCommandPalette';
-import { copyTextToClipboard } from '@/lib/pos/clipboard';
 
 const Q_SIDEBAR_BOOTSTRAP = gql`
   query {
@@ -128,7 +127,7 @@ const Q_PHARMACY_PENDING_CONFIRMATION_COUNT = gql`
     bmsPharmacyAssessments(status: "PENDING_CONFIRMATION", limit: 50) { id }
   }
 `;
-const Q_PLATFORM_STATUS = gql`query { bmsAiProviderHealthCount bmsServerRelease }`;
+const Q_PLATFORM_STATUS = gql`query { bmsAiProviderHealthCount }`;
 const Q_AI_USAGE = gql`
   query {
     bmsAiConfig { has_key }
@@ -433,13 +432,10 @@ export default function AdminSidebar({ retailLocal = false }: { retailLocal?: bo
 
   // shared AI provider (Anthropic/DeepSeek/Qwen) configured แต่เชื่อมต่อไม่ได้จริง —
   // platform-wide ไม่ผูก tenant จึงเช็คเฉพาะ platform admin (คนอื่น query นี้ก็ FORBIDDEN อยู่แล้ว)
-  // The same query supplies the running build for the About dialog.
-  const { data: platformStatus, loading: platformStatusLoading } = useQuery(Q_PLATFORM_STATUS, {
+  const { data: platformStatus } = useQuery(Q_PLATFORM_STATUS, {
     skip: !isPlatformAdmin, fetchPolicy: 'cache-first', pollInterval: 120000,
   });
   const aiProviderHealthCount: number = platformStatus?.bmsAiProviderHealthCount ?? 0;
-  const serverRelease: string | null = platformStatus?.bmsServerRelease ?? null;
-  const buildId = serverRelease?.slice(0, 9);
 
   // Local mutations refresh immediately via Apollo; polling covers webhook/worker use.
   const { data: aiData, refetch: refetchAiUsage } = useQuery(Q_AI_USAGE, {
@@ -701,33 +697,7 @@ export default function AdminSidebar({ retailLocal = false }: { retailLocal?: bo
     { key: 'logout', icon: <LogoutOutlined />, danger: true, label: t('admin.logout'), onClick: onLogout },
   ];
 
-  const aboutDialog = isPlatformAdmin && (
-    <Modal
-      open={aboutOpen}
-      title={t('admin.about_bms')}
-      onCancel={() => setAboutOpen(false)}
-      centered
-      footer={null}
-      width={400}
-    >
-      <Space wrap size={12} style={{ marginTop: 8 }}>
-        <Typography.Text type="secondary">{t('admin.build_id')}</Typography.Text>
-        {buildId ? (
-          <Typography.Text code>{buildId}</Typography.Text>
-        ) : (
-          <Typography.Text>{platformStatusLoading ? t('admin_ui.en_loading_b04ba') : t('admin.build_id_unavailable')}</Typography.Text>
-        )}
-        {buildId && (
-          <Button icon={<CopyOutlined aria-hidden />} onClick={async () => {
-            if (await copyTextToClipboard(buildId)) message.success(t('admin_ui.en_copied_8e3df'));
-            else message.error(t('admin_ui.en_copy_failed_bd5ac'));
-          }}>
-            {t('admin_ui.en_copy_af74f')}
-          </Button>
-        )}
-      </Space>
-    </Modal>
-  );
+  const aboutDialog = isPlatformAdmin && <AboutBmsDialog open={aboutOpen} onClose={() => setAboutOpen(false)} />;
 
   const sidebarBody = (mini: boolean, inDrawer = false) => (
       /* wrapper flex ของตัวเอง — .ant-layout-sider-children ที่ antd แทรกให้ไม่ใช่ flex container

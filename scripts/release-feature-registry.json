@@ -57,7 +57,7 @@
     "settings.marketplaces": ["scripts/webhook-signature-compare-contract.test.mts", "scripts/webhook-rate-limit-stage-contract.test.mts"],
     "shipping.carrier-integrations": ["scripts/store-profile-shipping-contract.test.mts"],
     "shipping.fulfillment": ["scripts/shipping-pickup-boundary-contract.test.mts", "scripts/order-shipping-stock-contract.test.mts", "scripts/lot-shipping-boundary-contract.test.mts", "scripts/shipment-lot-db-contract.test.mts", "scripts/multi-store-stock-db-contract.test.mts", "scripts/master-data-phase3-contract.test.mts"],
-    "system.health": ["scripts/system-health-boundary-contract.test.mts"],
+    "system.health": ["scripts/system-health-boundary-contract.test.mts", "scripts/server-version-contract.test.mts"],
     "tax.documents": ["scripts/tax-invoice-eligibility-contract.test.mts", "scripts/tax-backoffice-guards-db-contract.test.mts"],
     "tax.etax": ["scripts/etax-cron-boundary-contract.test.mts"],
     "commission.staff": ["scripts/commission-db-contract.test.mts"]

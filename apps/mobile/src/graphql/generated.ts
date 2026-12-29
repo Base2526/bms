@@ -10230,6 +10230,17 @@ export type SchemaBmsSendResult = {
   status: Scalars['String']['output'];
 };
 
+export type SchemaBmsServerAbout = {
+  __typename?: 'BmsServerAbout';
+  builtAt: Maybe<Scalars['String']['output']>;
+  databaseOk: Scalars['Boolean']['output'];
+  deployment: SchemaBmsServerDeployment;
+};
+
+export type SchemaBmsServerDeployment =
+  | 'CLOUD'
+  | 'RETAIL_LOCAL';
+
 export type SchemaBmsShipment = {
   __typename?: 'BmsShipment';
   carrier: SchemaBmsCarrier;
@@ -15132,6 +15143,7 @@ export type SchemaQuery = {
   bmsSalesEvidence: SchemaBmsSalesEvidence;
   bmsSalesSummary: SchemaBmsSalesSummary;
   bmsSalesTaxReport: SchemaBmsSalesTaxReportSummary;
+  bmsServerAbout: SchemaBmsServerAbout;
   bmsServerRelease: Maybe<Scalars['String']['output']>;
   bmsShipment: Maybe<SchemaBmsShipment>;
   bmsShipmentLabel: Maybe<SchemaBmsShipmentLabel>;
