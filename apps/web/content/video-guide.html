@@ -200,6 +200,80 @@ th{font-weight:600;border-bottom:2px solid var(--ink);white-space:nowrap}
 input:focus-visible,summary:focus-visible{outline:3px solid #ffd400;outline-offset:2px}
 @media(max-width:599px){.body{margin-left:0}.steps>li{padding-left:28px;grid-template-columns:50px minmax(0,1fr)}.row{padding-inline:2px}.tabs a{font-size:16px;padding-inline:6px}}
 @media print{.tabs,.tools,.next,.hd button,.end2{display:none!important}.done:not(.open) .body{display:block}}
+/* หน้าต่างเลือกแบบ PDF */
+.btns .pdf{background:#ffd400;color:#1c1615;border-color:#1c1615}
+#pdf{width:min(860px,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow-y:auto;border:2px solid var(--line);border-radius:8px;padding:24px 26px;background:var(--bg);color:var(--ink)}
+#pdf::backdrop{background:rgba(28,22,21,.6)}
+#pdf h2{font-size:26px}
+#pdf .top{align-items:center}
+#pdf .x{border:0;width:44px;padding:0;font-size:26px;line-height:1}
+#pdf .two{display:flex;flex-wrap:wrap;gap:24px}
+#pdf .two>div:first-child{flex:999 1 340px}
+#pdf fieldset{border:0;margin:0 0 18px;padding:0;display:flex;flex-wrap:wrap;gap:8px}
+#pdf legend{padding:0;margin-bottom:6px;font:600 16px/1.6 Kanit,"Noto Sans Thai",Tahoma,sans-serif}
+#pdf label{display:flex;gap:10px;align-items:center;min-height:44px;padding:6px 14px;border:2px solid var(--line);border-radius:6px;cursor:pointer}
+#pdf .kind label{flex:1 1 100%;align-items:flex-start;padding:10px 12px}
+#pdf label:has(:checked){border-color:var(--ink);background:var(--pale)}
+#pdf label.plain{border:0;padding:0;background:none}
+#pdf input{width:20px;height:20px;margin:2px 0 0;flex:none;accent-color:#b92b1b}
+#pdf label b{display:block;font-weight:600}
+#pdf label small{font-size:14px;color:var(--soft)}
+#pdf .see{flex:1 1 210px;display:flex;flex-direction:column;gap:10px;align-items:center;justify-content:center;background:var(--pale);border-radius:6px;padding:18px}
+#pdf .mini{width:180px;aspect-ratio:210/297;background:#fff;border:1.5px solid #1c1615;padding:14px 12px;display:flex;flex-direction:column;gap:8px}
+#pdf .mini i{display:block;height:5px;border-radius:2px;background:#cbbfbb}
+#pdf .mini .h{height:9px;width:70%;background:#b92b1b}
+#pdf .mini .k{background:#1c1615}
+#pdf .mini .r{display:flex;gap:7px;align-items:flex-start}
+#pdf .mini .r>span{flex:1;display:grid;gap:4px}
+#pdf .mini .bx{flex:none;width:52px;height:30px;border:1.5px solid #1c1615;background:#f7efed}
+#pdf .mini .no{flex:none;width:18px}
+#pdf .mini .ck{flex:none;width:10px;height:10px;border:1.5px solid #1c1615;border-radius:0;background:none}
+#pdf .act{display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center;justify-content:space-between;border-top:1px solid var(--line);margin-top:18px;padding-top:16px}
+#pdf .act p{flex:1 1 300px;font-size:15px;color:var(--soft)}
+#pdf .act p b{color:var(--ink);overflow-wrap:anywhere}
+#pdf .go{background:#b92b1b;border-color:#b92b1b;color:#fff}
+/* หน้ากระดาษ: เห็นเฉพาะตอนพิมพ์จากหน้าต่างนี้ ขนาดเป็น pt และสว่างเสมอ */
+#paper{display:none;color-scheme:light;color:#1c1615;font-size:12pt;line-height:1.6;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+#paper .pc{break-before:page}
+#paper .pc:first-child{break-before:auto}
+#paper .hd1{border-bottom:3px solid #b92b1b;padding-bottom:8pt;margin-bottom:12pt}
+#paper .hd1 p{display:flex;justify-content:space-between;gap:12pt;font-size:10.5pt;color:#5f5451}
+#paper .hd1 p b{color:#b92b1b;white-space:nowrap}
+#paper h1{font-size:22pt;line-height:1.3}
+#paper h2{font-size:15pt;line-height:1.4;break-after:avoid}
+#paper h3{font-size:13pt;line-height:1.45;font-weight:600;margin:0}
+#paper h4{font-size:12pt;line-height:1.5}
+#paper ul,#paper ol{margin:0;padding-left:17pt}
+#paper .red{color:#b92b1b}
+#paper .nb{display:grid;grid-template-columns:repeat(auto-fit,minmax(150pt,1fr));gap:8pt 18pt;background:#f7efed;padding:9pt 12pt;margin-bottom:12pt;break-inside:avoid}
+#paper .sc{border-top:2px solid #1c1615;padding-top:9pt;margin-bottom:14pt}
+#paper .line{display:flex;justify-content:space-between;align-items:baseline;gap:12pt;break-after:avoid}
+#paper .line small{font-size:10.5pt;color:#5f5451;flex:none}
+#paper .in{display:grid;grid-template-columns:158pt minmax(0,1fr);gap:14pt;margin:6pt 0 8pt;break-inside:avoid;break-after:avoid}
+#paper .in.no{grid-template-columns:minmax(0,1fr)}
+#paper .f{border-color:#1c1615}
+#paper dl{display:grid;grid-template-columns:48pt minmax(0,1fr);gap:1pt 8pt;margin:0;align-content:start}
+#paper dt{font-weight:400;color:#5f5451}
+#paper dt.red{color:#b92b1b}
+#paper dd{color:#1c1615}
+#paper .st1{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14pt;margin-bottom:9pt;break-inside:avoid}
+#paper .say1{align-self:start;background:#fff0a6;padding:6pt 9pt}
+#paper table{min-width:0;margin:4pt 0;font-size:11pt}
+#paper th,#paper td{padding:2pt 8pt 2pt 0;border-bottom:1px solid #cbbfbb}
+#paper th{border-bottom:2px solid #1c1615;white-space:normal}
+#paper tr{break-inside:avoid}
+#paper .tk{display:grid;grid-template-columns:52pt minmax(0,1fr);gap:14pt;margin-bottom:8pt;break-inside:avoid}
+#paper .tk>div:first-child{border-top:2px solid #1c1615;padding-top:3pt;line-height:1.4}
+#paper .tk small{display:block;font-size:10.5pt;color:#5f5451}
+#paper .tk>div:last-child{border-top:1px solid #cbbfbb;padding-top:3pt;font-size:16pt;line-height:1.5;font-weight:600}
+#paper .part{border-bottom:2px solid #1c1615;margin:12pt 0 8pt}
+#paper .job{margin-bottom:12pt}
+#paper .ck{display:grid;grid-template-columns:14pt minmax(0,1fr);gap:8pt;margin:4pt 0;break-inside:avoid}
+#paper .ck::before{content:"";width:12pt;height:12pt;border:1.5pt solid #1c1615;margin-top:3pt}
+#paper .mind{background:#fff0a6;padding:5pt 9pt;margin-top:5pt;break-inside:avoid}
+#paper .sign{display:grid;grid-template-columns:1.4fr 1fr;gap:20pt;margin-top:22pt;break-inside:avoid;break-before:avoid}
+#paper .sign span{border-bottom:1.2pt solid #1c1615;padding-bottom:3pt}
+@media print{html.exporting{color-scheme:light}html.exporting body>:not(#paper){display:none!important}html.exporting #paper{display:block}}
 </style>
 </head>
 <body>
@@ -230,6 +304,7 @@ input:focus-visible,summary:focus-visible{outline:3px solid #ffd400;outline-offs
 <div><dt>ดูแบบย่อ</dt><dd>ซ่อนรายละเอียด เหลือสิ่งที่ต้องทำและบทพูด ใช้ตอนซ้อมจนคล่องแล้ว</dd></div>
 <div><dt>ต้องเห็น</dt><dd>ผลที่ต้องขึ้นบนจอ ถ้ายังไม่ขึ้น อย่าเพิ่งไปต่อ ดูวิธีแก้ที่ ถ้าติด</dd></div>
 <div><dt>สีเหลืองในภาพ</dt><dd>ปุ่มหรือช่องที่ต้องชี้ให้คนดูเห็น</dd></div>
+<div><dt>Export PDF</dt><dd>พิมพ์บทถ่ายเต็ม บทพูดตัวใหญ่ หรือรายการเตรียมร้านที่ติ๊กด้วยปากกาได้ เลือกได้ทั้งคลิปนี้ ทั้งรอบ หรือทุกคลิป ใช้ Chrome หรือ Edge</dd></div>
 <div><dt>เวลา</dt><dd>นับเฉพาะเวลาพูด ยังไม่รวมช่วงกดหน้าจอ</dd></div>
 <div><dt>เครื่องหมายที่ติ๊ก</dt><dd>จำไว้ในเบราว์เซอร์เครื่องนี้เท่านั้น คนอื่นไม่เห็น</dd></div>
 </dl></details>
@@ -240,6 +315,22 @@ input:focus-visible,summary:focus-visible{outline:3px solid #ffd400;outline-offs
 <div class="foot" id="foot"></div>
 </div>
 </main>
+<dialog id="pdf" aria-labelledby="pdft"><form method="dialog" id="pdff">
+<div class="top"><h2 id="pdft">Export PDF</h2><button type="button" class="x" data-close aria-label="ปิด">×</button></div>
+<div class="two"><div>
+<fieldset class="kind"><legend>พิมพ์อะไร</legend>
+<label><input type="radio" name="kind" value="full"><span><b>บทถ่ายเต็ม</b><small>ทุกขั้นที่ต้องกด บทพูด และจุดที่ต้องเห็น สำหรับคนถ่าย</small></span></label>
+<label><input type="radio" name="kind" value="talk"><span><b>บทพูดอย่างเดียว</b><small>ตัวหนังสือใหญ่ อ่านห่างจากกล้องได้ สำหรับคนพูด</small></span></label>
+<label><input type="radio" name="kind" value="prep"><span><b>รายการเตรียมร้าน</b><small>มีช่องให้ติ๊กด้วยปากกา สำหรับคนเตรียมร้าน</small></span></label></fieldset>
+<fieldset><legend>คลิปไหน</legend>
+<label><input type="radio" name="scope" value="one" checked><span id="pdf1"></span></label>
+<label><input type="radio" name="scope" value="round"><span id="pdfr"></span></label>
+<label><input type="radio" name="scope" value="all"><span id="pdfa"></span></label></fieldset>
+<label class="plain" id="pdfs"><input type="checkbox" name="sketch" checked>ใส่ภาพร่างของแต่ละฉาก</label>
+</div><div class="see" aria-hidden="true"><div class="mini" id="mini"></div>A4 แนวตั้ง</div></div>
+<div class="act"><p>ชื่อไฟล์: <b id="pdfn"></b><br>กดแล้วหน้าต่างพิมพ์จะเปิดขึ้น ให้เลือกปลายทางเป็น “บันทึกเป็น PDF”</p><div class="btns"><button type="button" data-close>ยกเลิก</button><button class="go" id="pdfgo">บันทึกเป็น PDF</button></div></div>
+</form></dialog>
+<div id="paper"></div>
 <script>
 {
 const S={ok:'พร้อมถ่าย',set:'ตั้งค่าก่อนถ่าย',pilot:'รุ่นทดลอง',check:'รุ่นทดลอง เช็กเว็บจริงก่อน'};
@@ -2230,7 +2321,7 @@ const rows=()=>{const q=$('find').value.trim().toLowerCase(),f=$('show').value;
 /* ---------- แท็บเตรียมร้าน ---------- */
 const leftText=t=>{const k=t.filter(x=>!on[x]),m=sum(k.map(x=>(TASK[x].x.a[6]||{}).min||0));return k.length?`เหลือ ${k.length} ข้อ${m?` · ${k.every(x=>(TASK[x].x.a[6]||{}).min)?'ใช้เวลาประมาณ':'เฉพาะข้อที่ระบุเวลา ประมาณ'} ${m} นาที`:''}`:'ทำครบทุกข้อแล้ว'};
 const prep=c=>{const n=c.n,t=need(n),b=base(n),a=card(n),i=ORDER.indexOf(n),before=ORDER[i-1],same=before&&ROUND[before]===ROUND[n],tb=[...new Set(t.map(k=>TABLE[k]).filter(Boolean))],r=ready[n]||[];
- return `<div class="prep">${SAFE}<p class="meta">ใช้ร้าน ${shop(n)[0]} · แพ็กเกจ ${shop(n)[2]}</p>
+ return `<div class="prep"><div class="btns" style="margin-bottom:20px"><button type="button" class="pdf" data-pdf="prep">Export PDF</button></div>${SAFE}<p class="meta">ใช้ร้าน ${shop(n)[0]} · แพ็กเกจ ${shop(n)[2]}</p>
  ${b?`<p>ต้องตั้งร้านนี้ใน <a href="#${b.id}">${b.n}</a> ให้เสร็จก่อน (ทำแล้ว ${roundCount(b)})</p>`:''}
  ${same?`<p>ลำดับถ่าย: ต่อจาก <a href="#clip-${before}">คลิป ${before}: ${C[before-1].t}</a></p>`:''}
  <h3>1. งานที่ต้องทำก่อน</h3>${t.length?`<p class="meta" id="left">${leftText(t)}</p>`:''}${t.length?t.map(task).join(''):'<p>คลิปนี้ไม่มีงานเตรียมเพิ่ม ตรวจข้อด้านล่างได้เลย</p>'}
@@ -2243,7 +2334,7 @@ const prep=c=>{const n=c.n,t=need(n),b=base(n),a=card(n),i=ORDER.indexOf(n),befo
 const shot=f=>SHOT[f[4].g||G[f[0]]||'จอ'];
 const shoot=c=>{const at=c.sec.map((_,i)=>sum(c.sec.slice(0,i))),box=(t,b,red)=>b?`<div><h3${red?' class="red"':''}>${t}</h3>${b}</div>`:'';
  return `${on['c'+c.n]||done.includes(c.n)?'':`<p class="warn">ยังไม่ได้ทำเครื่องหมายว่าพร้อมถ่าย <a href="#clip-${c.n}-prep">ดูสิ่งที่ต้องเตรียม</a></p>`}
- <div class="btns" style="margin-bottom:20px"><button type="button" id="copy">คัดลอกบทพูด</button><button type="button" id="all">คัดลอกทุกขั้น</button><button type="button" id="done" aria-pressed="${done.includes(c.n)}">ถ่ายแล้ว</button><button type="button" id="brief" aria-pressed="${brief}">ดูแบบย่อ</button></div>
+ <div class="btns" style="margin-bottom:20px"><button type="button" id="copy">คัดลอกบทพูด</button><button type="button" id="all">คัดลอกทุกขั้น</button><button type="button" id="done" aria-pressed="${done.includes(c.n)}">ถ่ายแล้ว</button><button type="button" id="brief" aria-pressed="${brief}">ดูแบบย่อ</button><button type="button" class="pdf" data-pdf="full">Export PDF</button></div>
  <div class="note">${box('หน้าจอที่ใช้',list(c.u.split(', ')))}${box('ตัวเลขที่ต้องเห็น',c.num&&list(c.num))}
  ${box(c.hold?'ข้อความบนจอ ค้างตลอดคลิป':'ข้อความบนจอที่ต้องมี',list(c.cap))}${box('ระวังทั้งคลิป',c.care&&list(c.care),1)}${box('อย่าพูดว่า',list(c.x),1)}</div>
  <ol class="scenes${brief?' brief':''}" id="scenes">${c.f.map((f,i)=>{const o=f[4];
@@ -2288,8 +2379,55 @@ $('board').onchange=e=>{const d=e.target.dataset;if(d.k){if(e.target.checked)on[
  stat()};
 $('board').onclick=async e=>{const b=e.target.closest('button');if(!b)return;
  if(b.id==='rdy'){const k='c'+view().c.n;if(on[k])delete on[k];else on[k]=1;saveOn();b.setAttribute('aria-pressed',!!on[k]);b.textContent=on[k]?'พร้อมถ่ายแล้ว':'ทำเครื่องหมายว่าพร้อมถ่าย';stat();return}
+ if(b.dataset.pdf){openPdf(b.dataset.pdf);return}
  if(b.dataset.open){const k=b.dataset.open;open[k]=!open[k];redraw(k,'data-open');return}
  const v=b.dataset.copy;if(v===undefined)return;try{await navigator.clipboard.writeText(v);b.textContent='คัดลอกแล้ว'}catch{b.textContent='คัดลอกไม่ได้'}setTimeout(()=>{b.textContent=v},1500)};
+/* ---------- Export PDF: พิมพ์จากเบราว์เซอร์ จึงได้ภาพร่างและตัวหนังสือชุดเดียวกับบนจอ ---------- */
+const PDF={full:'บทถ่ายเต็ม',talk:'บทพูด',prep:'เตรียมร้าน'};
+const roundOf=n=>ORDER.filter(x=>ROUND[x]===ROUND[n]),roundTag=n=>ROUND[n].n.split(':')[0];
+const pdfClips=(scope,n)=>scope==='all'?ORDER:scope==='round'?roundOf(n):[n];
+const pdfName=(kind,scope,n)=>`${scope==='all'?'ทุกคลิป':scope==='round'?roundTag(n).replace(/\s+/g,'-'):'คลิป-'+String(n).padStart(2,'0')}-${PDF[kind]}`;
+const pdl=a=>{a=a.filter(x=>x[1]);return a.length?`<dl>${a.map(x=>`<dt${x[0]==='ระวัง'?' class="red"':''}>${x[0]}</dt><dd>${x[1]}</dd>`).join('')}</dl>`:''};
+const pvals=s=>`<table><tbody>${s.split('|').map(x=>{const i=x.lastIndexOf('=');return `<tr><td>${x.slice(0,i)}</td><td><b>${x.slice(i+1).replace(/^~/,'')}</b></td></tr>`}).join('')}</tbody></table>`;
+const phead=(tag,title,kind)=>`<div class="hd1"><p><span>ถ่ายวิดีโอ BMS POS+ · ${tag}</span><b>${kind}</b></p><h1>${title}</h1></div>`;
+const starts=c=>c.sec.map((_,i)=>sum(c.sec.slice(0,i)));
+const pfull=(c,sketch)=>{const at=starts(c),box=(t,a,red)=>a?`<div><h4${red?' class="red"':''}>${t}</h4>${list(a)}</div>`:'';
+ return `<p style="margin-bottom:8pt">ดูจบแล้ว: ${c.goal}</p><div class="nb">${box('หน้าจอที่ใช้',c.u.split(', '))}${box('ตัวเลขที่ต้องเห็น',c.num)}${box(c.hold?'ข้อความบนจอ ค้างตลอดคลิป':'ข้อความบนจอที่ต้องมี',c.cap)}${box('ระวังทั้งคลิป',c.care,1)}${box('อย่าพูดว่า',c.x,1)}</div>`+c.f.map((f,i)=>{const o=f[4],w=/จอ$|จอมือถือ$/.test(shot(f))?'กด':'อย่างไร',info=pdl([['เปิดที่',o.at],['เริ่มจาก',o.from],['จัดภาพ',o.cam]]);
+  return `<div class="sc"><div class="line"><h2>ฉาก ${i+1} · ${f[2]}</h2><small>${shot(f)} · ${mm(at[i])}–${mm(at[i]+c.sec[i])}</small></div>${sketch||info?`<div class="in${sketch?'':' no'}">${sketch?`<div class="f">${draw(f[0],f[1])}</div>`:''}${info}</div>`:''}
+  ${f[3].map(s=>`<div class="st1"><div><h4>ทำ: ${s[0]}</h4>${s[2]?.k?`<p style="color:#5f5451">${w}</p><ol>${s[2].k.map(x=>`<li>${x}</li>`).join('')}</ol>`:''}${s[2]?.v?`<p style="color:#5f5451">ใส่ค่า</p>${pvals(s[2].v)}`:''}</div><div class="say1"><h4>พูด</h4>${s[1]}</div></div>`).join('')}
+  ${pdl([['ต้องเห็น',o.see],['ถ้าติด',o.stuck],['ระวัง',o.care],['ขึ้นจอ',o.c]])}</div>`}).join('')};
+const ptalk=c=>{const at=starts(c);return c.f.map((f,i)=>`<div class="tk"><div><b>ฉาก ${i+1}</b><small>${mm(at[i])}</small></div><div>${f[3].map(s=>`<p>${s[1]}</p>`).join('')}</div></div>`).join('')};
+const pck=x=>`<div class="ck"><div>${x}</div></div>`;
+const pjob=k=>{const a=TASK[k].x.a,m=a[6]||{};return `<div class="job"><div class="line"><h3>${a[1]}</h3><small>${[m.who,m.min&&`ประมาณ ${m.min} นาที`].filter(Boolean).join(' · ')}</small></div>${pdl([['เปิดที่',m.at]])}${a[3].map(s=>{const [d,v]=[].concat(s);return pck(d+(v?pvals(v):''))}).join('')}${pdl([['ต้องเห็น',a[4]],['ถ้าติด',m.stuck]])}${a[5]?`<p class="mind"><b>ระวัง</b> ${a[5]}</p>`:''}</div>`};
+/* งานที่หลายคลิปใช้ร่วมกันพิมพ์ครั้งเดียว คลิปถัดไปบอกว่าอยู่ที่คลิปไหน */
+const pprep=(c,seen,shown,single)=>{const n=c.n,t=need(n),fresh=t.filter(k=>!seen[k]),old=t.filter(k=>seen[k]),b=base(n),care=card(n)[2];fresh.forEach(k=>{seen[k]=n});
+ const tb=[...new Set(t.map(k=>TABLE[k]).filter(Boolean))].filter(k=>!shown[k]);tb.forEach(k=>{shown[k]=1});
+ return `<p>ใช้ร้าน ${shop(n)[0]} · แพ็กเกจ ${shop(n)[2]}</p>${b?`<p>ต้องตั้งร้านนี้ใน ${b.n} ให้เสร็จก่อน</p>`:''}<h2 class="part">1. งานที่ต้องทำก่อน</h2>
+ ${old.length?`<p>ต้องทำแล้วตั้งแต่คลิปก่อนหน้าในไฟล์นี้</p>${old.map(k=>pck(`${TASK[k].x.a[1]} (ดูที่คลิป ${seen[k]})`)).join('')}`:''}${fresh.map(pjob).join('')}${t.length?'':'<p>คลิปนี้ไม่มีงานเตรียมเพิ่ม</p>'}
+ ${tb.map(k=>`<h3>${TABLES[k][1]}</h3>${TABLES[k][2]?`<p>${TABLES[k][2]}</p>`:''}${TB[k]()}`).join('')}
+ <h2 class="part">2. ตรวจก่อนเริ่มอัด</h2>${checks(c).map(x=>pck(x[1])).join('')}${care?`<p class="mind"><b>ระวัง</b> ${care}</p>`:''}<div class="sign"><span>ผู้ตรวจ</span><span>วันที่</span></div>
+ ${single?`<h2 class="part">กติกาที่ใช้กับทุกคลิป</h2>${always.map(pjob).join('')}`:''}`};
+const paper=(kind,scope,n,sketch)=>{const seen={},shown={},single=scope==='one';
+ const intro=kind==='prep'&&!single?`<section class="pc" style="page:rules">${phead('ใช้กับทุกคลิป','กติกาที่ใช้กับทุกคลิป','รายการเตรียมร้าน')}${always.map(pjob).join('')}</section>`:'';
+ return intro+pdfClips(scope,n).map(n=>{const c=C[n-1],label=kind==='talk'?`บทพูด · ประมาณ ${mm(sum(c.sec))} นาที`:kind==='prep'?'รายการเตรียมร้าน':PDF.full;
+  return `<section class="pc" style="page:clip${n}">${phead(ROUND[n].n,`${n}. ${c.t}`,label)}${kind==='full'?pfull(c,sketch):kind==='talk'?ptalk(c):pprep(c,seen,shown,single)}</section>`}).join('')};
+const pages=ns=>{const f='font:9.5pt "IBM Plex Sans Thai","Noto Sans Thai",Tahoma,sans-serif;color:#5f5451',left=(id,t)=>`@page ${id}{@bottom-left{content:"${t}";${f}}}`;
+ return `@page{size:A4;margin:13mm 13mm 16mm;@bottom-right{content:"หน้า " counter(page) " จาก " counter(pages);${f}}}${left('rules','กติกาที่ใช้กับทุกคลิป')}${ns.map(n=>left('clip'+n,`คลิป ${n} · ร้าน ${shop(n)[0]}`)).join('')}`};
+const mini={full:s=>'<i class="h"></i><i style="width:45%"></i><i style="height:26px;background:#f7efed"></i>'+`<div class="r">${s?'<i class="bx"></i>':''}<span><i class="k" style="width:80%"></i><i></i><i style="width:90%"></i></span></div><i></i>`.repeat(3),
+ talk:()=>'<i class="h"></i><i style="width:45%"></i>'+[70,85,50,90,60].map(w=>`<div class="r"><i class="no"></i><span><i class="k" style="height:7px"></i><i class="k" style="height:7px;width:${w}%"></i></span></div>`).join(''),
+ prep:()=>'<i class="h"></i><i style="width:45%"></i>'+[80,70,84,60,75,82,66,78].map(w=>`<div class="r"><i class="ck"></i><span><i style="width:${w}%;margin-top:3px"></i></span></div>`).join('')};
+const picked=()=>{const d=new FormData($('pdff'));return {kind:d.get('kind'),scope:d.get('scope'),sketch:d.has('sketch'),n:view().c.n}};
+const showPdf=()=>{const {kind,scope,sketch,n}=picked();$('pdfn').textContent=pdfName(kind,scope,n)+'.pdf';$('pdfs').hidden=kind!=='full';$('mini').innerHTML=mini[kind](sketch)};
+const openPdf=kind=>{const n=view().c.n;$('pdff').reset();$('pdff').elements.kind.value=kind;$('pdf1').textContent=`คลิปนี้ (คลิป ${n})`;$('pdfr').textContent=`ทั้ง${roundTag(n)} (${roundOf(n).length} คลิป)`;$('pdfa').textContent=`ทุกคลิป (${C.length})`;showPdf();$('pdf').showModal()};
+$('pdff').onchange=showPdf;
+/* ชื่อไฟล์มาจากชื่อหน้า หน้านี้อยู่ในกรอบของหลังบ้าน จึงเปลี่ยนชื่อทั้งสองหน้า แล้วคืนค่าเมื่อพิมพ์เสร็จ */
+$('pdf').onclick=e=>{if(e.target.closest('[data-close]'))$('pdf').close()};
+$('pdff').onsubmit=e=>{e.preventDefault();const {kind,scope,sketch,n}=picked(),docs=[document],css=document.createElement('style');
+ try{if(parent!==window&&parent.document)docs.push(parent.document)}catch{}
+ const titles=docs.map(d=>d.title);$('pdf').close();$('paper').innerHTML=paper(kind,scope,n,sketch);css.textContent=pages(pdfClips(scope,n));document.head.append(css);
+ document.documentElement.classList.add('exporting');docs.forEach(d=>{d.title=pdfName(kind,scope,n)});
+ addEventListener('afterprint',()=>{docs.forEach((d,i)=>{d.title=titles[i]});document.documentElement.classList.remove('exporting');css.remove();$('paper').innerHTML=''},{once:true});
+ print()};
 $('pick').onchange=e=>{const v=e.target.value;location.hash=/^\d+$/.test(v)?link(+v):v};
 $('find').oninput=$('show').onchange=rows;
 $('sort').onchange=e=>{sort=e.target.value;rows()};
@@ -2297,7 +2435,7 @@ let armed=0;$('clear').onclick=()=>{const b=$('clear'),l='ล้างช่อ�
  clearTimeout(armed);armed=0;b.textContent=l;on={};ready={};saveOn();store('bms-storyboard-ready',ready);render()};
 /* รับช่องที่ติ๊กจากใบเตรียมร้านเดิม: #import-rule0-aset1-c2 */
 const take=()=>{if(!/^#import-/.test(location.hash))return;const k=location.hash.slice(8).split('-').filter(x=>TASK[x]||/^c\d+$/.test(x)&&C[x.slice(1)-1]);k.forEach(x=>{on[x]=1});saveOn();note=k.length?`นำช่องที่ติ๊กจากใบเตรียมร้านเดิมมาแล้ว ${k.length} ข้อ`:'';history.replaceState(null,'','#clips')};
-addEventListener('hashchange',()=>{note='';take();render(true)});
+addEventListener('hashchange',()=>{note='';$('pdf').close();take();render(true)});
 if(matchMedia('(max-width:759px)').matches)document.querySelector('.how').open=false;
 take();render();
 }

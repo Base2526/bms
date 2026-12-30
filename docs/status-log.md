@@ -1851,3 +1851,9 @@ already at `FALSE` need their owner's decision. Rules: [pos.md § Blind close](b
   for a warning an open-ended table never shows, clip 27 used a Cashier who cannot count stock, clip 20 saved a recipe with no ingredients.
 - Clip 3 has a second import file, `docs/business/demo-shop/1-clip03-import-fixed.xlsx`. Both script documents follow the page again.
 - `video-guide-contract` fails when a scene or task lacks these details or names an Admin or POS page that does not exist.
+
+**Export PDF on the video guide (2026-12-30; branch `claude/video-guide-pdf`, no migration, not deployed).**
+- Each clip in `/admin/video-guide` has "Export PDF": full script, spoken lines in large type, or a set-up checklist to tick with a pen, for
+  this clip, its filming round or all 38. The browser's print window saves the file; no server work and no new package.
+- In a round or all-clip checklist a job shared by several clips is printed once and later clips point back to it.
+- `video-guide-pdf-browser-smoke` covers all nine combinations in Chrome at desktop and phone width. Safari and a paper printer were not tried.
