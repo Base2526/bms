@@ -1866,3 +1866,9 @@ already at `FALSE` need their owner's decision. Rules: [pos.md § Blind close](b
   this clip, its filming round or all 38. The browser's print window saves the file; no server work and no new package.
 - In a round or all-clip checklist a job shared by several clips is printed once and later clips point back to it.
 - `video-guide-pdf-browser-smoke` covers all nine combinations in Chrome at desktop and phone width. Safari and a paper printer were not tried.
+
+**Video guide follows the new warnings (2026-12-30; branch `claude/video-guide-new-screens`, no migration, not deployed).**
+- Clips 2, 11, 26, 29, 33 and 38 and their set-up tasks now describe the screens deployed that day: the wastage and expired-lot questions,
+  the second-payment question, unknown gross profit, "not refunded yet" after voiding a QR bill, and the billing page without internal notes.
+- Clips 11 and 26 now say what a damaged return does: it goes back to sellable stock first, then a supervisor cuts it on the Wastage page.
+- Wording was compared with source, not with the signed-in live site.
