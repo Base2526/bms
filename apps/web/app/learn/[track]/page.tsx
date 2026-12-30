@@ -13,7 +13,7 @@ import s from "../learning.module.css";
 import StructuredData from "@/components/seo/StructuredData";
 import { localizedPublicPath } from "@/lib/publicSeo";
 import { breadcrumbJsonLd } from "@/lib/seoJsonLd";
-import { isDownloadablePosGuide, posGuideFile, posGuideReviewedAt } from "@/lib/learning/downloads";
+import { FOOD_COST_WORKBOOK, isDownloadablePosGuide, posGuideFile, posGuideReviewedAt } from "@/lib/learning/downloads";
 
 export async function generateMetadata(props: { params: Promise<{ track: string }> }) {
   const params = await props.params;
@@ -142,6 +142,9 @@ export default async function TrackPage(
             <a className={s.secondary} href={posGuideFile(id, "docx")} download>{th ? "ดาวน์โหลด Word ภาษาไทย (.docx)" : "Download Thai Word (.docx)"}{id === "building-materials" ? " · PILOT" : ""} ↓</a>
           </div>}
           {isDownloadablePosGuide(id) && <p className={s.guideDownloadNote}>{id === "building-materials" ? (th ? "PILOT · ยังไม่พร้อมใช้ครบ · " : "PILOT · Incomplete for rollout · ") : ""}{th ? `ไฟล์ภาษาไทย · ทบทวน ${posGuideReviewedAt(id)} · หน้าเว็บเป็นฉบับล่าสุด` : `Thai-language files · Reviewed ${posGuideReviewedAt(id)} · This page has the latest guidance`}</p>}
+          {id === "recipe-food-cost" && <div className={s.guideDownloadActions}>
+            <a className={s.button} href={FOOD_COST_WORKBOOK} download>{th ? "ดาวน์โหลดแบบฝึก Excel คิดเองแล้วเทียบ" : "Download the Excel exercise (Thai)"} ↓</a>
+          </div>}
           <Link className={s.guideStartLink} href={localizedPublicPath(`/learn/guides/${items[0].slug}?${lessonQuery}`, lang)}>{th ? "เริ่มจากบทแรก" : "Start the first lesson"} →</Link>
         </div>
         {id === "inventory" ? <div className={s.inventoryHeroVisual} aria-hidden="true">

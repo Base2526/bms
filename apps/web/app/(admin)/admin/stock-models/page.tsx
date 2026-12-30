@@ -17,6 +17,7 @@ import { useI18n } from "@/lib/i18nContext";
 import { operatorMessage } from "@/lib/operatorMessage";
 import { shopExperienceForArchetype, type StockExperienceSection } from "@/lib/bms/shopExperience";
 import { POLICY_REQUIRED_CAPABILITY, PRODUCT_STOCK_POLICIES } from "@/lib/bms/productStockPolicyOptions";
+import { FOOD_COST_WORKBOOK } from "@/lib/learning/downloads";
 import styles from "./page.module.css";
 import type { RecipeCostAssumptions } from "@/lib/bms/recipeCosting";
 
@@ -689,6 +690,7 @@ export default function StockModelsPage() {
       <h1>{t("admin_stock.title")}</h1>
       <p>{t("admin_stock.subtitle")}</p>
       <Button href="/learn/recipe-food-cost" target="_blank" rel="noopener noreferrer" style={{ marginTop: 12 }}>{t("admin_stock.food_cost_guide")}</Button>
+      <Button href={FOOD_COST_WORKBOOK} download style={{ marginTop: 12, marginInlineStart: 8 }}>{t("admin_stock.food_cost_workbook")}</Button>
     </section>
 
     <section>

@@ -79,6 +79,13 @@ If a Thai line changes, the page returns to the device voice and the contract te
 recorded again and `scripts/import-recipe-food-cost-thai-audio.mts` republishes the pack. English uses the
 device speech engine. No Word/PDF download is offered.
 
+The page, its hero and the Stock models page offer one Thai Excel exercise,
+`apps/web/public/guides/recipe-food-cost/bms-food-cost-workbook-th.xlsx`: 25 questions to work out by hand, cells for
+what BMS shows, an answer sheet with live formulas, an own-menu sheet, and a `Products` sheet the import page accepts.
+Build it with `python scripts/build-food-cost-workbook.py` (needs `xlsxwriter==3.2.0`) and commit the result.
+`food-cost-workbook-contract` compares every answer and formula with the production calculators;
+`food-cost-workbook-db-contract` imports the file, receives, sells and compares again in a real database.
+
 The screens in `apps/web/public/guides/recipe-food-cost/` come from
 `scripts/capture-recipe-food-cost-guide.mjs`, which opens the real Stock models page with mocked API
 answers and the same example. Run it against a local production build after changing those screens,

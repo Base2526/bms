@@ -6,6 +6,7 @@ import type { CSSProperties } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { RecordedNarration } from "@/components/marketing/restaurant/recordedNarration";
 import { recipeFoodCostAi as ai, recipeFoodCostExample as example, recipeFoodCostLanes, recipeFoodCostNodes as nodes } from "@/lib/learning/recipeFoodCostFlow";
+import { FOOD_COST_WORKBOOK } from "@/lib/learning/downloads";
 import { localizedPublicPath } from "@/lib/publicSeo";
 import { LearningFlowFullscreen } from "./LearningFlowFullscreen";
 import audioManifest from "./recipeFoodCostThaiAudio.json";
@@ -133,6 +134,7 @@ export function RecipeFoodCostOverview({ lang }: { lang: "th" | "en" }) {
         <a href="#recipe-customer-ai">{th ? "สำหรับลูกค้า" : "For customers"}</a>
         <a href="#recipe-owner-ai">{th ? "สำหรับเจ้าของร้าน" : "For owners"}</a>
         <a href="#recipe-example">{th ? "ตัวอย่างคำนวณ" : "Worked example"}</a>
+        <a href="#recipe-workbook">{th ? "คิดเองแล้วเทียบ" : "Check it yourself"}</a>
         <a href="#recipe-screens">{th ? "หน้าจอจริง" : "Real screens"}</a>
       </nav>
       <section className={s.inventoryFlowPanel} id="recipe-flow" aria-labelledby="recipe-flow-title">
@@ -222,6 +224,18 @@ export function RecipeFoodCostOverview({ lang }: { lang: "th" | "en" }) {
         </tbody></table>
       </div>
       <p className={r.note}>{th ? `กำไรส่วนเกินหักค่าแรง ${example.labor.toFixed(2)} บาท แก๊ส ${example.gas.toFixed(2)} บาท GP และค่ากล่องแล้ว แต่ยังไม่หักค่าเช่า เดลิเวอรีมี Food cost % ต่ำกว่าแต่เหลือเงินน้อยกว่า จึงต้องดูสองค่านี้คู่กัน` : `Contribution is after ฿${example.labor.toFixed(2)} labor, ฿${example.gas.toFixed(2)} gas, GP and packaging, but before rent. Delivery has the lower food cost % yet leaves less money, so read both together.`}</p>
+    </section>
+
+    <section className={r.section} id="recipe-workbook" aria-labelledby="recipe-workbook-title">
+      <h2 id="recipe-workbook-title">{th ? "ไม่ต้องเชื่อเรา คิดเองแล้วเทียบกับ BMS" : "Do not take our word for it: work it out and compare"}</h2>
+      <p className={r.note}>{th ? "ไฟล์ Excel นี้มีโจทย์ 25 ข้อจากข้าวผัดกุ้งจานเดียวกัน คิดด้วยเครื่องคิดเลข แล้วกรอกข้อมูลชุดเดียวกันใน BMS ผลต้องตรงกันทุกข้อ" : "This Excel file has 25 questions about the same plate. Work them out with a calculator, enter the same data in BMS, and every result must match."}</p>
+      <ol className={r.steps}>
+        <li>{th ? "คิดเอง กรอกช่องเหลือง ไฟล์บอกทันทีว่าตรงหรือไม่ และมีเฉลยพร้อมสูตรทีละขั้น" : "Fill the yellow cells with your answers. The file marks each one and shows every step with its live formula."}</li>
+        <li>{th ? "อัปโหลดไฟล์เดียวกันที่หน้า สินค้า → นำเข้า ใส่สูตรตามขั้นตอนในไฟล์ แล้วพิมพ์ตัวเลขที่ BMS แสดงลงช่องฟ้า" : "Upload the same file at Products → Import, enter the recipe as described, then type what BMS shows into the blue cells."}</li>
+        <li>{th ? "ลองเมนูของร้านคุณในชีตสุดท้าย พร้อมคำเตือนเมื่อต้นทุนต่อกรัมถูกปัดจนคลาด" : "Try your own menu item. The sheet warns you when rounding a cost per gram moves the result."}</li>
+      </ol>
+      <a className={s.businessDownload} href={FOOD_COST_WORKBOOK} download>{th ? "ดาวน์โหลดแบบฝึก Excel (.xlsx)" : "Download the Excel exercise in Thai (.xlsx)"} ↓</a>
+      <p className={r.note}>{th ? "ข้อมูลสมมติ ไม่ต้องสมัครก็ดาวน์โหลดได้ ถ้าจะลองรับของและขายจริงในข้อ 20 ถึง 25 ให้ใช้ร้านทดลอง เพราะยอดขายจะอยู่ในรายงานของร้านนั้น" : "Fictional data; no account needed to download. Use a trial shop for questions 20 to 25, because their purchases and sale stay in that shop's reports."}</p>
     </section>
 
     <section className={r.section} id="recipe-screens" aria-labelledby="recipe-screens-title">

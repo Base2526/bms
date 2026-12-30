@@ -834,6 +834,10 @@ operations-schedule prerender. The local Next server also emits the previously o
 `undefined.bind` errors; target routes returned 200 and the final browser run had no page errors.
 These checks are not evidence that the whole DB-backed runtime is healthy.
 
+Food cost Excel exercise: `node scripts/run-contract-tests.mjs pure food-cost-workbook` and, with a throwaway database,
+`cd apps/web && npm run test:db:suite -- food-cost-workbook`. Both read the committed file, so rebuild it first
+(`python scripts/build-food-cost-workbook.py`) after changing the example.
+
 Recipe costing (`10.63`, phase 3): `node scripts/run-contract-tests.mjs pure recipe-costing` covers
 fixed-point batch/yield math, missing/zero/invalid evidence, input bounds, tenant-scoped consistent
 reads, GraphQL permission/denial/bad-id boundaries, and no linkage to stock/payment/profit paths.

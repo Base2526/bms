@@ -259,7 +259,7 @@ try {
     assert.equal(await recipeFlow.locator('[data-track="recipe-food-cost"] li[data-flow-active="true"]').count(), 1);
     assert.equal(await recipeFlow.locator('[data-track="recipe-food-cost"] [class*="inventoryFlowAiBadge"]').count(), 2);
     const recipeTabs = await recipeFlow.locator("nav a").evaluateAll((links) => links.map((link) => link.getAttribute("href")));
-    assert.deepEqual(recipeTabs, ["#recipe-flow", "#recipe-customer-ai", "#recipe-owner-ai", "#recipe-example", "#recipe-screens"]);
+    assert.deepEqual(recipeTabs, ["#recipe-flow", "#recipe-customer-ai", "#recipe-owner-ai", "#recipe-example", "#recipe-workbook", "#recipe-screens"]);
     for (const target of recipeTabs) assert.equal(await page.locator(target).count(), 1, `${target}: missing section`);
     await recipeFlow.locator('[data-track="recipe-food-cost"] li').nth(11).getByRole("button").click();
     assert.equal(await page.locator("#recipe-customer-ai").getAttribute("data-active"), "true");
@@ -282,7 +282,11 @@ try {
       assert.equal(await playButton.getAttribute("aria-pressed"), "false");
     }
     assert.equal(await page.locator("main table").count(), 2);
-    assert.equal(await page.locator("main a[download]").count(), 0, "No unverified recipe handbook download");
+    const workbooks = await page.locator("main a[download]").evaluateAll((links) => links.map((link) => link.getAttribute("href")));
+    assert.deepEqual(workbooks, Array(2).fill("/guides/recipe-food-cost/bms-food-cost-workbook-th.xlsx"));
+    const workbook = await page.request.get(`${baseURL}${workbooks[0]}`);
+    assert.equal(workbook.status(), 200);
+    assert.equal((await workbook.body()).subarray(0, 2).toString(), "PK", "The exercise must be a real Excel file");
     const screens = page.locator('#recipe-screens img');
     assert.equal(await screens.count(), 4);
     for (const image of await screens.all()) {

@@ -9308,6 +9308,7 @@ const en = {
     usable_unit_cost: "Cost per usable unit · usable / before trimming (this recipe's line only)",
     yield_hint: "Quantity is what leaves stock, before trimming. If your recipe gives the trimmed weight, enter the yield and the usable amount: the stock quantity is filled in, rounded up to whole units. The usable amount is not saved. Yield adds no extra cost because the trimmed part is already in the quantity.",
     food_cost_guide: "Recipe & food cost guide",
+    food_cost_workbook: "Excel exercise (Thai): check BMS by hand",
     q_factor_name: "Q-Factor",
     q_factor: "Q-Factor: allowance for small unmeasured items",
     q_factor_hint: "A percentage of ingredient cost for items such as oil, seasoning and garnish. Used in cost estimates only; it does not deduct stock. Leave out anything already in the recipe. With subrecipes, enter a percentage that covers the whole recipe because child Q-Factors are not added. Unchecked = no allowance.",

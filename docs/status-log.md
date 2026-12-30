@@ -1872,3 +1872,9 @@ already at `FALSE` need their owner's decision. Rules: [pos.md § Blind close](b
   the second-payment question, unknown gross profit, "not refunded yet" after voiding a QR bill, and the billing page without internal notes.
 - Clips 11 and 26 now say what a damaged return does: it goes back to sellable stock first, then a supervisor cuts it on the Wastage page.
 - Wording was compared with source, not with the signed-in live site.
+
+**Food cost Excel exercise (2026-12-30; branch `claude/food-cost-workbook`, no migration, not deployed).**
+- `/learn/recipe-food-cost` and the Stock models page offer a Thai workbook: 25 questions to work out by hand, a place to type what BMS
+  shows, live answers, an own-menu sheet and an importable `Products` sheet. Rebuilt with `scripts/build-food-cost-workbook.py`.
+- Two contracts tie the committed file to the calculators and to a real import, purchase and sale on a throwaway database.
+- The manual and lesson said the purchase average avoids the 2-decimal cost limit. Purchase order prices have the same limit; both now say so.
