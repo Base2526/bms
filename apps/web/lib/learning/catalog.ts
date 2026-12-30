@@ -1255,7 +1255,7 @@ export const tracks: Record<TrackId, { title: Localized; description: Localized;
   "pet-supply": { title: bi("ร้านขายอาหารสัตว์", "Pet supply store"), description: bi("อาหาร ขนม ทรายแมว และอุปกรณ์สัตว์เลี้ยงบน POS ค้าปลีก: ตั้งขนาดบรรจุ รับล็อต ขาย ตรวจสต็อก และตอบลูกค้าจากข้อมูลที่ตรวจได้", "Pet food, treats, litter and accessories on retail POS: configure packs, receive lots, sell, check stock and answer from verified facts."), icon: "🐾" },
   "building-materials": { title: bi("ร้านวัสดุก่อสร้าง (ทดลอง)", "Building materials (pilot)"), description: bi("คู่มือทดลองสำหรับสินค้าเป็นถุง/พาเลท ใบเสนอราคา ขายเชื่อ และรับของที่สาขา; งานตัดจากม้วน ส่งหลายเที่ยว และเจ้าหนี้ยังไม่ครบ", "Pilot guide for bags/pallets, quotations, credit sales and branch pickup; roll cutting, multi-trip delivery and payables remain incomplete."), icon: "🧱" },
   inventory: { title: bi("สต็อกและคลังสินค้า", "Inventory & warehouse"), description: bi("คู่มือเฉพาะงานที่ใช้ร่วมทุกประเภทร้าน ตั้ง Catalog รับเข้า เติมสินค้า โอน ตรวจนับ จอง กักกัน ของเสีย และกระทบยอด", "A cross-business specialist guide for catalog, receiving, replenishment, transfers, counts, reservations, quarantine, wastage and reconciliation."), icon: "📦" },
-  "recipe-food-cost": { title: bi("ต้นทุนสูตรและ Food cost", "Recipe & food cost"), description: bi("ใส่ Yield กับ Q-Factor ในสูตร อ่าน Food cost % และหาราคาขายจากเป้าของร้าน พร้อมตัวอย่างคำนวณเต็มหนึ่งจาน", "Add yield and Q-Factor to recipes, read food cost % and find a price from your own target, with one plate worked through in full."), icon: "🧮" },
+  "recipe-food-cost": { title: bi("ต้นทุนสูตรและ Food cost", "Recipe & food cost"), description: bi("คิดต้นทุนหนึ่งจานด้วยตัวเองใน Excel แล้วนำไฟล์เดียวกันเข้า BMS เพื่อดูว่าผลตรงกัน พร้อมวิธีใส่ Yield กับ Q-Factor อ่าน Food cost % และตั้งราคา", "Work out the cost of one plate in Excel, import the same file into BMS and see that the results match. Also covers yield, Q-Factor, food cost % and pricing."), icon: "🧮" },
   "tax-accounting": { title: bi("ภาษีและบัญชี", "Tax & accounting"), description: bi("ตรวจรายการภาษี เลือกงวดและสาขา ส่งออกรายงาน แล้วส่งให้นักบัญชีทำงานต่อ", "Review tax items, choose the period and establishment, export reports, then share them with your accountant."), icon: "▤" },
   kiosk: { title: bi("Kiosk (คู่มือทดลอง)", "Kiosk (pilot guide)"), description: bi("ติดตั้งและซ้อมจอสั่งเองแบบพนักงานช่วย: Restaurant, Retail และ QR โต๊ะ โดยแยกสิทธิ์ POS คิว ใบเสร็จ และข้อจำกัด QR ชำระเงิน", "Install and rehearse staff-assisted Restaurant, Retail and table-QR ordering, with POS authority, queue, receipt and payment-QR limits kept clear."), icon: "🖥️" },
 };
@@ -1319,7 +1319,7 @@ export const trackOrder: Record<TrackId, string[]> = {
   ],
   "recipe-food-cost": [
     "recipe-food-cost-overview", "recipe-food-cost-prepare", "recipe-yield", "recipe-q-factor", "recipe-food-cost-read",
-    "recipe-target-price", "recipe-food-cost-example", "recipe-food-cost-special-cases", "recipe-food-cost-existing",
+    "recipe-target-price", "recipe-food-cost-example", "recipe-excel-import", "recipe-food-cost-special-cases", "recipe-food-cost-existing",
     "recipe-food-cost-troubleshooting",
   ],
   "tax-accounting": [

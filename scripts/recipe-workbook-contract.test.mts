@@ -98,6 +98,13 @@ test("a quantity Excel turned into a date is refused, read the way the screen re
   assert.deepEqual(issues.map((issue) => `${issue.code} ${issue.cell}`), ["NOT_A_NUMBER D5"]); assert.match(issues[0].found!, /Jan/);
 });
 
+test("the public guide shows mistakes exactly as the importer reports them", () => {
+  const page = readFileSync(new URL("../apps/web/app/learn/RecipeFoodCostOverview.tsx", import.meta.url), "utf8");
+  const shown = [...page.matchAll(/cell: "(\w+)", found: "([^"]+)", code: "(\w+)", params: \{ label: "([^"]+)" \}/g)].map(([, cell, found, code, label]) => [cell, found, code, label]);
+  const { issues } = evaluateRecipeWorkbook(editedCells({ D5: "80 กรัม", E8: 180 }));
+  assert.deepEqual(shown, issues.map((issue) => [issue.cell, issue.found, issue.code, issue.params.label]));
+});
+
 test("every issue code has a problem and a fix in both languages, with nothing left unfilled", () => {
   const source = readFileSync(new URL("../apps/web/lib/bms/recipeWorkbook.ts", import.meta.url), "utf8");
   const codes = [...source.slice(source.indexOf("RecipeWorkbookIssueCode ="), source.indexOf("export type RecipeWorkbookIssue =")).matchAll(/"([A-Z_]+)"/g)].map((match) => match[1]);

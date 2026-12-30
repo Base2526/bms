@@ -350,7 +350,7 @@ test("recipe food cost guide publishes AI Studio voice only as a complete verifi
 test("recipe food cost guide is bilingual, linked from the app and backed by the real calculators", () => {
   const path = getTrackLessons("recipe-food-cost");
   assert.deepEqual(path.map((lesson) => lesson.slug), trackOrder["recipe-food-cost"]);
-  assert.equal(path.length, 10);
+  assert.equal(path.length, 11);
   assert.equal(recipeFoodCostLanes.length, 3);
   assert.equal(recipeFoodCostNodes.length, 12);
   assert.equal(new Set(recipeFoodCostNodes.map((node) => node.id)).size, 12);
@@ -392,10 +392,15 @@ test("recipe food cost guide is bilingual, linked from the app and backed by the
     for (const figure of [example.ingredientTotal, example.qFactor, example.foodCost, "39.22", "30.46", "73.12", "51.80"]) {
       assert.ok(copy.includes(figure) && flow.includes(figure) && manual.includes(figure), `${lang}: ${figure}`);
     }
-    for (const screen of ["yield", "q-factor", "cost", "price"]) {
+    for (const screen of ["yield", "q-factor", "cost", "price", "import-errors", "import-compare"]) {
       assert.ok(statSync(new URL(`../apps/web/public/guides/recipe-food-cost/${lang}-${screen}.png`, import.meta.url)).size > 5_000);
     }
   }
+  // The import lesson quotes the same plate and says what the file leaves out.
+  const importing = path.find((item) => item.slug === "recipe-excel-import")!;
+  for (const lang of ["th", "en"] as const) for (const figure of [example.foodCost, example.scenarios[0].percent]) assert.ok(importing.example![lang].includes(figure), `${lang}: ${figure}`);
+  assert.match(importing.steps.map((step) => step.th).join(" "), /ค่าแรงและค่าแก๊ส/);
+  assert.ok(searchLessons("Excel", "th", "recipe-food-cost").some((item) => item.slug === "recipe-excel-import"));
   assert.ok(searchLessons("Q-Factor", "th", "recipe-food-cost").some((item) => item.slug === "recipe-q-factor"));
   for (const page of ["stock-models", "manual"]) {
     assert.match(readFileSync(resolve(import.meta.dirname, "../apps/web/app/(admin)/admin", page, "page.tsx"), "utf8"), /\/learn\/recipe-food-cost/);

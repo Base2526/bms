@@ -1889,3 +1889,5 @@ already at `FALSE` need their owner's decision. Rules: [pos.md § Blind close](b
 - Decisions D1–D3 and the rules: [requirements](business/recipe-excel-import-requirements-th.md).
 - The pure test list had reached the Windows command-length limit, so `run-contract-tests.mjs` now runs long lists in batches and merges
   exit code, counts and TAP. A batch that dies leaves the merged result marked unfinished.
+- `/learn/recipe-food-cost` now leads with the Excel exercise: four steps under the hero, an import section, an eleventh lesson
+  (`recipe-excel-import`) and two import screens per language. The 12-step narrated Flow is unchanged. Not deployed.
