@@ -1,7 +1,7 @@
 "use client";
 
 import { gql, useLazyQuery, useMutation, useQuery } from "@apollo/client";
-import { Alert, Button, Card, Form, Input, InputNumber, Select, Space, Table, Tag, message } from "antd";
+import { Alert, Button, Card, Form, Input, InputNumber, Modal, Select, Space, Table, Tag, message } from "antd";
 import { ReloadOutlined, SearchOutlined } from "@ant-design/icons";
 import { useState } from "react";
 import { useBmsPermissions } from "@/app/hooks/useBmsPermissions";
@@ -48,6 +48,15 @@ export default function WastagePage() {
   async function submit() {
     const values = await form.validateFields().catch(() => null);
     if (!values || !selectedSku) return;
+    // The cut is immediate and has no undo button, so staff see what leaves which branch first.
+    const branch = (history.data?.bmsLocations ?? []).find((l: any) => l.id === values.locationId)?.name ?? "";
+    const accepted = await new Promise<boolean>((resolve) => Modal.confirm({
+      title: t("admin_wastage.confirm_title"),
+      content: t("admin_wastage.confirm_body", { product: selected?.name ?? selectedSku, size: values.size, qty: values.qty, branch }),
+      okText: t("admin_wastage.confirm"), okButtonProps: { danger: true }, cancelText: t("admin_wastage.cancel"),
+      onOk: () => resolve(true), onCancel: () => resolve(false),
+    }));
+    if (!accepted) return;
     try {
       await record({ variables: { input: { ...values, productSku: selectedSku, orderId: values.orderId?.trim() || null } } });
       form.resetFields(["size", "qty", "reason", "orderId"]);

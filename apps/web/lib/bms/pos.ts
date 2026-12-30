@@ -8234,7 +8234,11 @@ export async function drawerExpectedInTx(
 // สองข้อนี้ทำให้ void เป็น "ยางลบของนาทีนี้" ไม่ใช่ประตูหลังสำหรับลบยอดขายย้อนหลัง
 
 export type VoidPosSaleResult =
-  | { status: "VOIDED"; orderId: string; refundAmount: number }
+  | {
+      status: "VOIDED"; orderId: string; refundAmount: number;
+      /** PENDING = the goods are back but QR/card/transfer money has not been returned to the customer yet. */
+      settlementStatus: "PENDING" | "COMPLETED"; pendingRefundAmount: number;
+    }
   | { status: "NOT_FOUND" }
   | { status: "SHIFT_CLOSED" }
   | { status: "ALREADY_RETURNED" }
@@ -8258,13 +8262,21 @@ export async function voidPosSale(input: {
     return { status: "NOT_VOIDABLE", reason: "การยกเลิกบิลต้องมีผู้อนุมัติคนละคน" };
   }
 
-  const check = await query<{ status: string; pos_shift_id: string | null; shift_status: string | null; voided_at: Date | null; returns: string; other_shift_money: boolean }>(
+  const check = await query<{ status: string; pos_shift_id: string | null; shift_status: string | null; voided_at: Date | null; returns: string; other_shift_money: boolean; void_refund: string; void_pending: string }>(
     `SELECT o.status, o.pos_shift_id, o.voided_at, s.status AS shift_status,
             (SELECT COUNT(*)::text FROM bms_pos_returns r
               WHERE r.tenant_id = o.tenant_id AND r.order_id = o.id) AS returns,
             EXISTS (SELECT 1 FROM bms_payments p WHERE p.tenant_id = o.tenant_id AND p.order_id = o.id
-                       AND p.received_shift_id <> o.pos_shift_id) AS other_shift_money
+                       AND p.received_shift_id <> o.pos_shift_id) AS other_shift_money,
+            refund.total AS void_refund, refund.pending AS void_pending
        FROM bms_orders o
+       CROSS JOIN LATERAL (
+         SELECT COALESCE(SUM(a.amount), 0)::text AS total,
+                COALESCE(SUM(a.amount) FILTER (WHERE a.status = 'PENDING'), 0)::text AS pending
+           FROM bms_pos_returns r
+           JOIN bms_pos_refund_allocations a ON a.tenant_id = r.tenant_id AND a.pos_return_id = r.id
+          WHERE r.tenant_id = o.tenant_id AND r.order_id = o.id AND r.is_void
+       ) refund
        LEFT JOIN bms_pos_shifts s ON s.id = o.pos_shift_id AND s.tenant_id = o.tenant_id
       WHERE o.tenant_id = $1 AND o.id = $2 AND o.pos_device_id = $3`,
     [input.tenantId, input.orderId, input.deviceId]
@@ -8272,7 +8284,11 @@ export async function voidPosSale(input: {
   const row = check.rows[0];
   if (!row) return { status: "NOT_FOUND" };
   // ยิงซ้ำเพราะเน็ตหลุด: บิลที่ void ไปแล้วตอบว่าสำเร็จ ไม่ใช่ error
-  if (row.voided_at) return { status: "VOIDED", orderId: input.orderId, refundAmount: 0 };
+  if (row.voided_at) {
+    const pendingRefundAmount = Number(row.void_pending);
+    return { status: "VOIDED", orderId: input.orderId, refundAmount: Number(row.void_refund),
+      settlementStatus: pendingRefundAmount > 0 ? "PENDING" : "COMPLETED", pendingRefundAmount };
+  }
   if (row.pos_shift_id !== input.shiftId || row.shift_status !== "OPEN") return { status: "SHIFT_CLOSED" };
   if (Number(row.returns ?? 0) > 0) return { status: "ALREADY_RETURNED" };
   // A void removes the bill's money from its shift, but this deposit was counted in another one.
@@ -8308,7 +8324,11 @@ export async function voidPosSale(input: {
     return { status: "NOT_VOIDABLE", reason: "reason" in result ? result.reason : `ยกเลิกไม่สำเร็จ (${result.status})` };
   }
 
-  return { status: "VOIDED", orderId: input.orderId, refundAmount: result.refundAmount };
+  const pendingRefundAmount = Math.round(result.refunds
+    .filter((refund) => refund.status === "PENDING")
+    .reduce((sum, refund) => sum + Number(refund.amount), 0) * 100) / 100;
+  return { status: "VOIDED", orderId: input.orderId, refundAmount: result.refundAmount,
+    settlementStatus: result.settlementStatus, pendingRefundAmount };
 }
 
 // ---------------------------------------------------------------

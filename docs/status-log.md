@@ -1842,3 +1842,12 @@ already at `FALSE` need their owner's decision. Rules: [pos.md § Blind close](b
 - It says when the open tab is from another build than the server and offers a reload. Before, the ID always came from the server, so an old
   tab showed the new ID.
 - New query `bmsServerAbout`, asked only when the dialog opens. It answers states, never an error text.
+
+**Fixes found while checking the video guide (2026-12-30; branch `claude/fix-video-guide-findings`, no migration, not deployed).**
+- Duplicating a product now copies the whole recipe: yield %, labour, energy, Q-Factor, preparation steps, subrecipes and the pack unit
+  code. Copies made before this keep their gaps; check their food cost by hand.
+- Voiding a bill paid by QR, card or transfer says how much is still owed to the customer, on the register and on mobile.
+- Unknown gross profit reads "ยังไม่ทราบ", not 0.00. Internal notes left the billing page. Stray braces left the getting-started page.
+- New questions before the action: cutting wastage, receiving an expired lot (Admin, register, mobile), recording a second payment for one order.
+- Unchanged on purpose, waiting for the owner: a damaged return still goes back to sellable stock (staff now see a note), and the server
+  still accepts a second pending payment.

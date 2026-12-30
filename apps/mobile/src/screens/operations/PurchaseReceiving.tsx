@@ -1,6 +1,6 @@
 import { posText, usePosLanguage } from '../../i18n/language';
 import React, { useEffect, useRef, useState } from 'react';
-import { Text, TextInput, View } from 'react-native';
+import { Alert, Text, TextInput, View } from 'react-native';
 import { useMutation } from '@apollo/client';
 import { Button } from '../../components/Button';
 import {
@@ -161,6 +161,24 @@ export function PurchaseReceiving({
       ) {
         setNotice(posText("กรุณาระบุจำนวนรับเป็นจำนวนเต็มมากกว่าศูนย์"));
         return;
+      }
+      const today = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10); // Asia/Bangkok, like the server
+      const expired = items.filter(i => i.expiryDate && i.expiryDate < today);
+      if (expired.length) {
+        inFlight.current = true;
+        const accepted = await new Promise<boolean>(resolve => Alert.alert(
+          posText("มีสินค้าที่หมดอายุแล้ว"),
+          posText("{v0} หมดอายุไปแล้ว ตรวจวันบนฉลากอีกครั้ง ต้องการรับเข้าสต็อกต่อไหม", {
+            v0: expired.map(i => `${i.sku}/${i.size} (${i.expiryDate})`).join(', '),
+          }),
+          [
+            { text: posText("ยกเลิก"), style: 'cancel', onPress: () => resolve(false) },
+            { text: posText("ยืนยัน"), onPress: () => resolve(true) },
+          ],
+          { cancelable: true, onDismiss: () => resolve(false) },
+        ));
+        inFlight.current = false;
+        if (!accepted || !mounted.current || currentScope.current !== scope) return;
       }
       request = {
         poId: order.id,

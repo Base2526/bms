@@ -109,3 +109,31 @@ export async function loadPinnedRecipeCompositionInTx(client: PoolClient, tenant
   }
   return children;
 }
+
+/**
+ * Copy every recipe version of one product to another, whole. direct_items carries yield %, and
+ * cost_assumptions carries labour, energy and Q-Factor: leaving them out made the copy show a lower
+ * food cost than its source with nothing to say why.
+ */
+export async function duplicateProductRecipesInTx(client: PoolClient, tenantId: string, sourceSku: string, targetSku: string) {
+  const recipes = await client.query<{ id: string }>(
+    `SELECT id FROM bms_product_recipes WHERE tenant_id = $1 AND product_sku = $2 ORDER BY size, version`,
+    [tenantId, sourceSku]);
+  for (const recipe of recipes.rows) {
+    const cloned = await client.query<{ id: string }>(
+      `INSERT INTO bms_product_recipes
+         (tenant_id, product_sku, size, version, output_qty, active, direct_items, sop_steps, cost_assumptions)
+       SELECT tenant_id, $3, size, version, output_qty, active, direct_items, sop_steps, cost_assumptions
+         FROM bms_product_recipes WHERE tenant_id = $1 AND id = $2 RETURNING id`,
+      [tenantId, recipe.id, targetSku]);
+    const params = [tenantId, recipe.id, cloned.rows[0]!.id];
+    await client.query(
+      `INSERT INTO bms_product_recipe_items (tenant_id, recipe_id, component_sku, component_size, qty)
+       SELECT tenant_id, $3, component_sku, component_size, qty
+         FROM bms_product_recipe_items WHERE tenant_id = $1 AND recipe_id = $2`, params);
+    await client.query(
+      `INSERT INTO bms_product_recipe_subrecipes (tenant_id, recipe_id, child_recipe_id, qty)
+       SELECT tenant_id, $3, child_recipe_id, qty
+         FROM bms_product_recipe_subrecipes WHERE tenant_id = $1 AND recipe_id = $2`, params);
+  }
+}

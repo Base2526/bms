@@ -313,3 +313,21 @@ test("customers hear about an online restaurant order that is accepted or fully 
   assert.equal((await one(`SELECT status FROM bms_orders WHERE id = $1`, [dropped])).status, "RETURNED");
   assert.deepEqual(await emails(dropped), ["cancelled"]);
 }));
+
+test("voiding a bill says how much money the customer is still owed, also on a retry", async () => withCostingFixture(async (f) => {
+  await f.product("FAKE-Q", 1, 100);
+  const erase = async (payments: unknown[]) => {
+    const bill = await sell(f, [{ sku: "FAKE-Q", packQty: 1 }], 0, { payments });
+    const request = { tenantId: f.tenant, deviceId: bill.device, shiftId: bill.shift, orderId: bill.orderId, actorUserId: f.actor,
+      approvedByUserId: f.approver, reason: "FAKE", idempotencyKey: randomUUID() };
+    const first: any = await voidPosSale(request);
+    assert.deepEqual(await voidPosSale(request), first, "a retry must not report a different amount");
+    return first;
+  };
+  const qr = await erase([{ method: "QR", amount: 100, ref: "FAKE" }]);
+  assert.deepEqual([qr.status, qr.refundAmount, qr.settlementStatus, qr.pendingRefundAmount], ["VOIDED", 100, "PENDING", 100]);
+  const cash = await erase([{ method: "CASH", amount: 100, cashTendered: 100 }]);
+  assert.deepEqual([cash.status, cash.refundAmount, cash.settlementStatus, cash.pendingRefundAmount], ["VOIDED", 100, "COMPLETED", 0]);
+  const mixed = await erase([{ method: "CASH", amount: 40, cashTendered: 40 }, { method: "QR", amount: 60, ref: "FAKE" }]);
+  assert.deepEqual([mixed.refundAmount, mixed.settlementStatus, mixed.pendingRefundAmount], [100, "PENDING", 60]);
+}));

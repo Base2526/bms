@@ -101,7 +101,7 @@ try {
       await dialog.locator('#locationId').waitFor();
       await dialog.locator('#FAKE-BEAN__BASE').fill('2');
       await dialog.locator('#lots_0_lotNo').fill('LOT-2026-A');
-      await dialog.locator('#lots_0_expiryDate').fill('2027-01-01');
+      await dialog.locator('#lots_0_expiryDate').fill('2099-01-01');
       await dialog.screenshot({path:`${output}/receipt-${lang}-${width}.png`,animations:'disabled'});
       await page.screenshot({path:`${output}/receipt-page-${lang}-${width}.png`,animations:'disabled'});
       const bounds=await dialog.boundingBox();
@@ -114,7 +114,7 @@ try {
       await dialog.locator('.ant-modal-footer button.ant-btn-primary').click();
       await dialog.waitFor({state:'hidden'});
       assert.ok(receipts[0].idempotencyKey);
-      assert.deepEqual(receipts.map(({idempotencyKey,...receipt})=>receipt),[{id:po.id,locationId:branchId,items:[{sku:'FAKE-BEAN',size:'BASE',qty:2,lotNo:'LOT-2026-A',expiryDate:'2027-01-01'}]}]);
+      assert.deepEqual(receipts.map(({idempotencyKey,...receipt})=>receipt),[{id:po.id,locationId:branchId,items:[{sku:'FAKE-BEAN',size:'BASE',qty:2,lotNo:'LOT-2026-A',expiryDate:'2099-01-01'}]}]);
       // Closing a receipt must not carry a previous lot into the next receipt.
       await page.locator(`tr[data-row-key="${po.id}"]`).getByRole('button',{name:new RegExp(label('รับของ','Receive'))}).click();
       assert.equal(await dialog.locator('#lots_0_lotNo').inputValue(),'');

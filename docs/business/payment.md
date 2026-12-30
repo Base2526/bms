@@ -27,6 +27,8 @@ The legacy `bmsPayOrder`/`POST /api/bms/order/:id/pay` Boolean adapters now refu
 order-ID transition. Staff open the Payment page from a pending order, record the actual payment
 if needed, review its identity/method/amount, and explicitly confirm it with `payment.confirm`.
 `confirmPayment()` commits the payment, order, loyalty effects and audit together.
+When the order already has a payment waiting for confirmation, the record form names it and asks before
+adding another. This is a warning on that screen only: REST and the staff assistant still accept a second one.
 If a confirmation response is lost after commit, calling it again for the same payment ID returns
 `CONFIRMED` from the locked payment row without earning points, auditing or notifying twice.
 This is source-tested; the new concurrent restored-DB contract is pending an isolated database.

@@ -28,6 +28,7 @@ import {
 } from "@ant-design/icons";
 import { useBmsPermissions } from "@/app/hooks/useBmsPermissions";
 import { useI18n } from "@/lib/i18nContext";
+import { bangkokDateKey } from "@/lib/date";
 import PoSuggestionModal from "./PoSuggestionModal";
 
 // ---- Types --------------------------------------------------
@@ -775,6 +776,13 @@ function ReceivePOModal({
     if (!locations.some((location) => location.id === locationId)) {
       message.error(t("admin_purchase.receive_location_required")); return;
     }
+    const expired = items.filter((it) => it.expiryDate && it.expiryDate < bangkokDateKey());
+    if (expired.length && !(await new Promise<boolean>((resolve) => Modal.confirm({
+      title: t("admin_purchase.receive_expired_title"),
+      content: t("admin_purchase.receive_expired_body", { items: expired.map((it) => `${it.sku}/${it.size} (${it.expiryDate})`).join(", ") }),
+      okText: t("admin_purchase.receive_expired_ok"), cancelText: t("admin_purchase.receive_expired_cancel"),
+      onOk: () => resolve(true), onCancel: () => resolve(false),
+    })))) return;
     const variables = { id: po.id, items, idempotencyKey: crypto.randomUUID(), locationId };
     try { window.sessionStorage.setItem(pendingKey, JSON.stringify(variables)); }
     catch { message.error(t("admin_purchase.receive_retry_storage_failed")); return; }
