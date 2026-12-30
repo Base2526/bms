@@ -20,7 +20,8 @@
 // =============================================================
 
 import { spawnSync } from "node:child_process";
-import { appendFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mergeTap, planBatches } from "./testing/tapBatches.mjs";
 import { summarizeTapFailures } from "./testing/tapFailures.mjs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -147,7 +148,7 @@ writeFileSync(runFile, [
   "",
 ].join("\n"));
 
-const args = [
+const argsFor = (batch, tap) => [
   "tsx",
   // ต้องเป็น file:// URL — บน Windows path แบบ C:\... ถูก ESM loader อ่านเป็น protocol "c:"
   // แล้วทุกไฟล์เทสล้มพร้อมกันด้วย ERR_UNSUPPORTED_ESM_URL_SCHEME
@@ -165,35 +166,51 @@ const args = [
   "--test-reporter=spec",
   "--test-reporter-destination=stdout",
   "--test-reporter=tap",
-  `--test-reporter-destination=${path.relative(WEB, tapFile)}`,
+  `--test-reporter-destination=${path.relative(WEB, tap)}`,
   // พาธสัมพัทธ์กับ cwd ของลูก ไม่ใช่พาธเต็ม — บน Windows คำสั่งถูกส่งผ่าน cmd.exe ซึ่งมี
   // เพดานความยาว 8,191 ตัวอักษร · พาธเต็ม 80 กว่าไฟล์เคยทะลุเพดานแล้วได้แค่
   // "The syntax of the command is incorrect." ซึ่งไม่บอกอะไรเลยว่าเกิดอะไรขึ้น
-  ...files.map((f) => path.relative(WEB, path.join(SCRIPTS, f))),
+  ...batch.map((f) => path.relative(WEB, path.join(SCRIPTS, f))),
 ];
 
 // เรียก CLI ของ dependency ผ่าน Node โดยตรง ไม่ผ่าน cmd.exe: รายชื่อ pure suites เกิน
 // เพดาน command line 8,191 ตัวของ cmd แล้ว แม้ตัว CreateProcess เองรับได้ราว 32K.
-// ถ้าโตใกล้เพดานจริงค่อยแบ่ง batch; อย่ากลับไป shell:true เพราะจะทำให้ gate Windows
-// หยุดก่อนรันเทสทันที.
+// เกินนั้นแบ่งเป็นหลายคำสั่งแล้วรวม exit/TAP (2026-12-30: รายชื่อ pure ยาว 30,010 ตัว); อย่ากลับไป
+// shell:true เพราะจะทำให้ gate Windows หยุดก่อนรันเทสทันที.
 const tsxCli = path.join(WEB, "node_modules", "tsx", "dist", "cli.mjs");
-const commandLength = [tsxCli, ...args.slice(1)].reduce((sum, arg) => sum + arg.length + 3, 4);
-if (process.platform === "win32" && commandLength > 30_000) {
-  console.error(`คำสั่งยาว ${commandLength} ตัวอักษร ใกล้เพดาน CreateProcess แล้ว`);
-  console.error("ต้องแบ่ง test files เป็นหลาย batch โดยรวม exit/TAP ให้ครบก่อนเพิ่ม suite ใหม่");
-  process.exit(2);
-}
+const lengthOf = (values) => values.reduce((sum, arg) => sum + arg.length + 3, 4);
+const commandLimit = Number(process.env.BMS_TEST_COMMAND_LIMIT) || (process.platform === "win32" ? 28_000 : Infinity);
+const partFile = (index) => `${tapFile}.part-${index + 1}`;
+const batches = planBatches(files, (f) => path.relative(WEB, path.join(SCRIPTS, f)).length + 3,
+  commandLimit - lengthOf([process.execPath, tsxCli, ...argsFor([], partFile(98)).slice(1)]));
 
 console.log(
   `[gate] โหมด ${mode} — ${files.length} ไฟล์` +
     (filter ? ` (กรองด้วย "${filter}" จาก ${inMode.length})` : "")
 );
-const run = spawnSync(process.execPath, [tsxCli, ...args.slice(1)], {
-  cwd: WEB,
-  stdio: "inherit",
-  shell: false,
-});
-const exitCode = run.status ?? 1;
+let exitCode = 0;
+for (const [index, batch] of batches.entries()) {
+  if (batches.length > 1) console.log(`[gate] ชุดย่อย ${index + 1}/${batches.length} — ${batch.length} ไฟล์`);
+  const args = argsFor(batch, batches.length > 1 ? partFile(index) : tapFile);
+  // A part left by a killed run must not stand in for this one.
+  if (batches.length > 1) rmSync(partFile(index), { force: true });
+  const run = spawnSync(process.execPath, [tsxCli, ...args.slice(1)], {
+    cwd: WEB,
+    stdio: "inherit",
+    shell: false,
+  });
+  // A red batch does not stop the others: one run must name every failure.
+  exitCode ||= run.status ?? 1;
+}
+if (batches.length > 1) {
+  const parts = batches.map((_, index) => {
+    try { return readFileSync(partFile(index), "utf8"); } catch { return ""; }
+  });
+  const merged = mergeTap(parts);
+  writeFileSync(tapFile, merged);
+  batches.forEach((_, index) => rmSync(partFile(index), { force: true }));
+  console.log(`[gate] รวม ${batches.length} ชุดย่อย: ${[...merged.matchAll(/^# (tests|pass|fail|skipped) (\d+)$/gm)].map((m) => `${m[1]} ${m[2]}`).join(" · ")}`);
+}
 const finishedAt = new Date();
 appendFileSync(runFile, [
   `finished=${finishedAt.toISOString()}`,

@@ -11,6 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
+import { mergeTap, planBatches } from './testing/tapBatches.mjs';
 import { summarizeTapFailures } from './testing/tapFailures.mjs';
 
 const SCRIPTS = path.resolve(import.meta.dirname);
@@ -178,6 +179,28 @@ test('the Windows runner bypasses cmd.exe so the full suite is not capped at 8,1
   assert.doesNotMatch(source, /7_500/);
 });
 
+test('a file list too long for one command runs in batches that lose no file and no failure', () => {
+  const files = ['a', 'bb', 'ccc', 'dddddddd', 'e'];
+  const batches = planBatches(files, (file) => file.length, 5);
+  assert.deepEqual(batches, [['a', 'bb'], ['ccc'], ['dddddddd'], ['e']]);
+  assert.deepEqual(planBatches(files, (file) => file.length, Infinity), [files]);
+
+  const part = (results: string[], plan = true) => ['TAP version 13', ...results.map((line, index) => `${line.split(' ')[0] === 'bad' ? 'not ok' : 'ok'} ${index + 1} - ${line}`),
+    ...(plan ? [`1..${results.length}`] : []), `# tests ${results.length}`, `# pass ${results.filter((line) => !line.startsWith('bad')).length}`, `# fail ${results.filter((line) => line.startsWith('bad')).length}`, ''].join('\n');
+  const merged = mergeTap([part(['one', 'two']), part(['bad three'])]);
+  assert.match(merged, /^not ok 3 - bad three$/m); assert.match(merged, /^1\.\.3$/m);
+  assert.match(summarizeTapFailures(merged, { exit: 1 }), /tests=3 pass=2 fail=1/);
+  // A batch that died or never wrote its file must not look like a finished run.
+  for (const lost of [part(['three'], false), '']) assert.doesNotMatch(mergeTap([part(['one']), lost]), /^1\.\./m);
+
+  withOutputDir((dir) => {
+    const once = run(['pure', 'migration-order-contract'], { BMS_TEST_OUTPUT_DIR: dir, BMS_TEST_COMMAND_LIMIT: '1' });
+    assert.equal(once.status, 0, once.stderr);
+    assert.match(readFileSync(path.join(dir, 'pure.tap'), 'utf8'), /^1\.\.\d+$/m);
+    assert.deepEqual(readdirSync(dir).filter((name) => name.includes('.part-')), []);
+  });
+});
+
 // =============================================================
 // --test-force-exit + stdout แบบ pipe = ผลเทสหายเงียบ ๆ แล้วรายงานว่าผ่าน
 // -------------------------------------------------------------
@@ -194,7 +217,7 @@ const runChild = (code: string, preload = true) => spawnSync(process.execPath, [
 
 test('force-exit never runs without the blocking-stdio preload, and the preload loads before --test', () => {
   const source = readFileSync(RUNNER, 'utf8');
-  const args = source.slice(source.indexOf('const args = ['), source.indexOf('];', source.indexOf('const args = [')));
+  const args = source.slice(source.indexOf('const argsFor = '), source.indexOf('];', source.indexOf('const argsFor = ')));
   const preload = args.indexOf('"blocking-stdio.mjs"');
   assert.ok(preload > 0, 'ตัวรันต้อง --import testing/blocking-stdio.mjs');
   assert.match(args.slice(0, preload), /"--import",\s*(?:\/\/[^\n]*\n\s*)*pathToFileURL\(path\.join\(SCRIPTS, "testing", $/);
