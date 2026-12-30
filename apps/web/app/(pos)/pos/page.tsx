@@ -106,6 +106,7 @@ import { browserPairingCodeFrom, redeemBrowserPairingCode } from "@/lib/pos/brow
 import { PosWorkspaceContext, type PosIncomingFeedHealth, type PosTab } from "@/components/pos/PosWorkspaceContext";
 import { PosConnectionStatus } from "@/components/realtime/RealtimeProvider";
 import { posDiagnosticFetch as fetch } from "@/lib/pos/diagnosticFetch";
+import { bangkokDateKey } from "@/lib/date";
 
 /**
  * แถบงานด้านซ้าย — จอ POS สูง 768px เป็นมาตรฐาน แกนตั้งจึงเป็นของหายาก
@@ -4284,7 +4285,9 @@ export default function PosPage() {
       }
       setVoidTarget(null); setVoidReason(""); setVoidApproverPin("");
       void refreshReturnState();
-      setNotice({ type: "ok", text: posText("ยกเลิกบิลแล้ว · คืนเงิน ฿{v0}", { v0: baht(data.refundAmount) }) });
+      setNotice({ type: "ok", text: Number(data.pendingRefundAmount ?? 0) > 0
+        ? posText("ยกเลิกบิลแล้ว · ยังไม่ได้คืนเงิน ฿{v0} · คืนเงินให้ลูกค้าก่อน แล้วกดยืนยันที่แท็บคืน", { v0: baht(Number(data.pendingRefundAmount)) })
+        : posText("ยกเลิกบิลแล้ว · คืนเงิน ฿{v0}", { v0: baht(data.refundAmount) }) });
     } catch (e: any) {
       setNotice({ type: "error", text: String(e?.message ?? e) });
     }
@@ -5098,6 +5101,11 @@ export default function PosPage() {
       setNotice({ type: "error", text: posText("ยังไม่มีสินค้าที่สแกนหรือระบุจำนวนรับ") });
       return;
     }
+    // A retry of an unconfirmed receipt must go out unchanged, so it is not asked about again.
+    const expired = stockReceiveUncertain ? [] : items.filter((line) => line.expiryDate && line.expiryDate < bangkokDateKey());
+    if (expired.length && !window.confirm(posText("{v0} หมดอายุไปแล้ว ตรวจวันบนฉลากอีกครั้ง ต้องการรับเข้าสต็อกต่อไหม", {
+      v0: expired.map((line) => `${line.sku}/${line.size} (${line.expiryDate})`).join(", "),
+    }))) return;
     const signature = JSON.stringify({ poId: stockOrder.id, items });
     if (!stockReceiveRequestRef.current || stockReceiveRequestRef.current.signature !== signature) {
       stockReceiveRequestRef.current = {
@@ -7808,6 +7816,11 @@ export default function PosPage() {
                             placeholder={posText("รายละเอียดเหตุผล (บังคับและแสดงในประวัติ)")}
                           />
                         </div>
+                        {["DAMAGED", "QUALITY_ISSUE"].includes(returnReasonCodes[row.orderId!] ?? "") && (
+                          <div className="pos-stock-confirm-note" role="note">
+                            {posText("ของที่รับคืนจะกลับเข้าสต็อกพร้อมขาย ถ้าขายต่อไม่ได้ ให้แยกไว้และแจ้งหัวหน้าให้ตัดออกที่หน้าของเสีย")}
+                          </div>
+                        )}
                         {refundPaymentOptions.length > 0 && (
                           <div className="pos-ret-method">
                             <label className="pos-ret-method-label">

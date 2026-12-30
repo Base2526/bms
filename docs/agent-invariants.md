@@ -405,7 +405,8 @@ Invariants to preserve when touching `lib/bms/checkout.ts`, `lib/bms/checkoutTok
   (`SELECT ... FOR UPDATE`) and returns an existing `PENDING`/`CONFIRMED` payment as
   `ALREADY_SUBMITTED` instead of creating a duplicate. A `REJECTED` payment is deliberately _not_
   active, so a customer can upload a replacement slip. Keep `submitPayment()` (staff path)
-  non-reusing; the two behaviors share `submitPaymentInternal()` via overloads.
+  non-reusing; the two behaviors share `submitPaymentInternal()` via overloads. `/admin/payment` asks
+  before staff record a second payment while one is waiting; the server still accepts it.
 - **Uploads stay untrusted.** Slips are limited to JPG/PNG/WEBP, 8 MB, and a pixel bound, and are
   re-validated by decoding with `sharp` — MIME type alone is not proof of an image. The multipart
   request body is capped while streaming before `formData()` runs, even without `Content-Length`.

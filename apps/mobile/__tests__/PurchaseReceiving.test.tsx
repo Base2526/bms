@@ -1,5 +1,5 @@
 import React from 'react';
-import { TextInput } from 'react-native';
+import { Alert, TextInput } from 'react-native';
 import Renderer, { act } from 'react-test-renderer';
 import { PurchaseReceiving } from '../src/screens/operations/PurchaseReceiving';
 import { Button } from '../src/components/Button';
@@ -76,7 +76,7 @@ test('receipt forwards entered quantity and lot evidence and shows plain status'
   for (const [label, value] of [
     ['จำนวนรับ SKU BASE', '1'],
     ['เลขล็อต SKU BASE', 'LOT-A'],
-    ['วันหมดอายุ SKU BASE', '2027-01-01'],
+    ['วันหมดอายุ SKU BASE', '2099-01-01'],
   ]) {
     await act(async () =>
       tree.root
@@ -95,11 +95,34 @@ test('receipt forwards entered quantity and lot evidence and shows plain status'
       qty: 1,
       supplierQty: null,
       lotNo: 'LOT-A',
-      expiryDate: '2027-01-01',
+      expiryDate: '2099-01-01',
     },
   ]);
   expect(mockSaved).toBeNull();
   expect(text()).toContain('บันทึกรับสินค้าแล้ว');
+});
+test('an expired lot asks first; going back sends and saves nothing', async () => {
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+  try {
+    mockReceive.mockResolvedValue({ data: { bmsPosReceivePurchase: { status: 'PARTIAL' } } });
+    await act(async () => tree.root.findAllByType(TextInput)
+      .find(n => n.props.accessibilityLabel === 'วันหมดอายุ SKU BASE')!.props.onChangeText('2020-01-01'));
+    const answer = async (index: number) => {
+      let pending: any;
+      await act(async () => { pending = button(confirm).props.onPress(); });
+      expect(alert.mock.calls.at(-1)![1]).toContain('SKU/BASE (2020-01-01)');
+      expect(mockReceive).not.toHaveBeenCalled();
+      await act(async () => { alert.mock.calls.at(-1)![2]![index].onPress!(); await pending; });
+    };
+    await answer(0);
+    expect(mockReceive).not.toHaveBeenCalled();
+    expect(mockSave).not.toHaveBeenCalled();
+    await answer(1);
+    expect(mockReceive).toHaveBeenCalledTimes(1);
+    expect(mockReceive.mock.calls[0][0].variables.input.items[0].expiryDate).toBe('2020-01-01');
+  } finally {
+    alert.mockRestore();
+  }
 });
 test('supplier package receipt derives base stock quantity and freezes both quantities for retry', async () => {
   props.orders = [{ ...order, qtyOrdered: 80, items: [{

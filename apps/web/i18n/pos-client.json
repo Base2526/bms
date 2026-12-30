@@ -3891,5 +3891,10 @@
   "ชื่อที่ใช้เรียกบิลกลับ": "Name to find this bill again",
   "เช่น ชื่อลูกค้า หรือสีเสื้อ": "e.g. customer name or shirt colour",
   "ยังไม่ใช่การขาย ไม่จองสต็อก และบิลที่พักไว้จะหายไปเมื่อปิดกะ": "This is not a sale yet and holds no stock. Parked bills are cleared when the shift closes",
-  "พักบิลนี้": "Park this bill"
+  "พักบิลนี้": "Park this bill",
+  "ยกเลิกบิลแล้ว · ยังไม่ได้คืนเงิน ฿{v0} · คืนเงินให้ลูกค้าก่อน แล้วกดยืนยันที่แท็บคืน": "Bill voided · ฿{v0} not refunded yet · Return the money to the customer first, then confirm it in the Returns tab",
+  "ของที่รับคืนจะกลับเข้าสต็อกพร้อมขาย ถ้าขายต่อไม่ได้ ให้แยกไว้และแจ้งหัวหน้าให้ตัดออกที่หน้าของเสีย": "Returned goods go back into sellable stock. If they cannot be sold, set them aside and ask a supervisor to remove them on the Wastage page",
+  "{v0} หมดอายุไปแล้ว ตรวจวันบนฉลากอีกครั้ง ต้องการรับเข้าสต็อกต่อไหม": "{v0} already expired. Check the date on the label. Receive into stock anyway?",
+  "ยอด ฿{v0} · ยังมีช่องทางที่ต้องคืนเงินจริงให้ลูกค้า": "Amount ฿{v0} · Some of it still has to be returned to the customer",
+  "มีสินค้าที่หมดอายุแล้ว": "Some goods have already expired"
 }

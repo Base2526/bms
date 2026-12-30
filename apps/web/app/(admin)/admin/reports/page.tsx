@@ -734,8 +734,8 @@ export default function Page() {
         <Row gutter={[16, 16]}>
           <Col xs={12} md={6}><Statistic title={t("admin_reports.profit_revenue")} value={management?.profit?.revenue ?? 0} precision={2} suffix="฿" /></Col>
           <Col xs={12} md={6}><Statistic title={t("admin_reports.profit_known_cost")} value={management?.profit?.knownCost ?? 0} precision={2} suffix="฿" /></Col>
-          <Col xs={12} md={6}><Statistic title={t("admin_reports.profit_gross")} value={management?.profit?.profit ?? 0} precision={2} suffix="฿" /></Col>
-          <Col xs={12} md={6}><Statistic title={t("admin_reports.profit_margin")} value={management?.profit?.marginPct ?? 0} precision={1} suffix="%" /></Col>
+          <Col xs={12} md={6}><Statistic title={t("admin_reports.profit_gross")} value={management?.profit?.profit ?? t("admin_reports.profit_unknown")} precision={2} suffix={management?.profit?.profit == null ? undefined : "฿"} /></Col>
+          <Col xs={12} md={6}><Statistic title={t("admin_reports.profit_margin")} value={management?.profit?.marginPct ?? t("admin_reports.profit_unknown")} precision={1} suffix={management?.profit?.marginPct == null ? undefined : "%"} /></Col>
         </Row>
         {management?.profit && (
           <Alert

@@ -551,7 +551,9 @@ export default function SaleDetailScreen({ route, navigation }: Props) {
         pendingJournal.current = null;
         Alert.alert(
           posText("Void สำเร็จ"),
-          posText("ยอดคืน ฿{v0}", { v0: (result.refundAmount ?? 0).toFixed(2) }),
+          result.settlementStatus === 'PENDING'
+            ? posText("ยอด ฿{v0} · ยังมีช่องทางที่ต้องคืนเงินจริงให้ลูกค้า", { v0: (result.refundAmount ?? 0).toFixed(2) })
+            : posText("ยอดคืน ฿{v0}", { v0: (result.refundAmount ?? 0).toFixed(2) }),
         );
       }
       await refresh().catch(() => undefined);
@@ -879,6 +881,10 @@ export default function SaleDetailScreen({ route, navigation }: Props) {
                       />
                     ))}
                   </View>
+                  {returnReason === 'DAMAGED' || returnReason === 'QUALITY_ISSUE' ? (
+                    <Text style={[typography.caption, { color: colors.textMuted }]}>
+                      {posText("ของที่รับคืนจะกลับเข้าสต็อกพร้อมขาย ถ้าขายต่อไม่ได้ ให้แยกไว้และแจ้งหัวหน้าให้ตัดออกที่หน้าของเสีย")}</Text>
+                  ) : null}
                   {refundOptions.length > 1 ? (
                     <>
                       <Text

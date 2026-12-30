@@ -1,7 +1,7 @@
 "use client";
 
 import { useUiText } from "@/lib/useUiText";
-import { gql, useQuery, useMutation } from "@apollo/client";
+import { gql, useApolloClient, useQuery, useMutation } from "@apollo/client";
 import {
   Table, Button, Space, Tag, message, Alert, Popconfirm,
   Typography, Modal, Form, Input, InputNumber, Select,
@@ -44,6 +44,11 @@ const Q_PAYMENTS = gql`
 const Q_PENDING_ORDERS = gql`
   query PendingPaymentOrders($search: String) {
     bmsOrders(status: PENDING, search: $search, limit: 200) { id customer_ref total_amount shipping_fee amount_due }
+  }
+`;
+const Q_ORDER_PENDING_PAYMENTS = gql`
+  query OrderPendingPayments($orderId: ID!) {
+    bmsPayments(orderId: $orderId, status: PENDING, limit: 1) { id method amount createdAt }
   }
 `;
 const M_SUBMIT = gql`
@@ -351,6 +356,7 @@ function SubmitPaymentModal({ open, initialOrderId, onClose, onDone }: {
 }) {
   const { t } = useI18n();
   const isMobile = useIsMobile();
+  const client = useApolloClient();
   const [form] = Form.useForm();
   const { data } = useQuery(Q_PENDING_ORDERS, {
     variables: { search: initialOrderId }, fetchPolicy: "cache-and-network", skip: !open,
@@ -374,6 +380,18 @@ function SubmitPaymentModal({ open, initialOrderId, onClose, onDone }: {
 
   const submitForm = async () => {
     const v = await form.validateFields();
+    // Staff may still record a second payment (a customer's slip can be wrong), but never without knowing.
+    let waiting: { method: PayMethod; amount: number } | undefined;
+    try {
+      const found = await client.query({ query: Q_ORDER_PENDING_PAYMENTS, variables: { orderId: v.orderId }, fetchPolicy: "network-only" });
+      waiting = found.data?.bmsPayments?.[0];
+    } catch (e: any) { message.error(e?.message || t("admin_payment.submit_failed")); return; }
+    if (waiting && !(await new Promise<boolean>((resolve) => Modal.confirm({
+      title: t("admin_payment.duplicate_title"),
+      content: t("admin_payment.duplicate_body", { method: methodLabelMap[waiting!.method] ?? waiting!.method, amount: Number(waiting!.amount).toLocaleString() }),
+      okText: t("admin_payment.duplicate_ok"), cancelText: t("admin_payment.duplicate_cancel"),
+      onOk: () => resolve(true), onCancel: () => resolve(false),
+    })))) return;
     submit({ variables: {
       orderId: v.orderId, method: v.method,
       amount: v.amount != null ? Number(v.amount) : null,

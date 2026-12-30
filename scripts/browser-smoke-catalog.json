@@ -1625,6 +1625,20 @@
       "fixture": "Playwright synthetic HTTP fixture"
     },
     {
+      "file": "scripts/staff-action-warning-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://127.0.0.1:3112",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
       "file": "scripts/stock-first-browser-smoke.mjs",
       "group": "pr",
       "server": "web-next",

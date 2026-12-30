@@ -5,6 +5,7 @@ import { beginTenantTx } from "./tenant";
 import { assertWeightedKgSalesSurfacesSupportedInTx } from "./weightedKgPricing";
 import { isCapabilityEnabledInTx } from "./storeCapabilities";
 import { enforceProductQuota } from "./plans";
+import { duplicateProductRecipesInTx } from "./recipeComposition";
 import {
   PRODUCT_SALES_SURFACES,
   productTemplateDefaults,
@@ -644,31 +645,14 @@ export async function duplicateProductConfiguration(
     );
     await client.query(
       `INSERT INTO bms_product_packs
-         (tenant_id, product_sku, size, pack_code, unit_name, base_qty, barcode, price, is_base, active)
-       SELECT tenant_id, $3, size, pack_code, unit_name, base_qty, NULL, price, is_base, active
+         (tenant_id, product_sku, size, pack_code, unit_name, unit_code, base_qty, barcode, price, is_base, active)
+       SELECT tenant_id, $3, size, pack_code, unit_name, unit_code, base_qty, NULL, price, is_base, active
          FROM bms_product_packs
         WHERE tenant_id = $1 AND product_sku = $2`,
       [tenantId, sourceSku, targetSku]
     );
 
-    const recipes = await client.query<{ id: string; size: string; version: number; output_qty: number; active: boolean }>(
-      `SELECT id, size, version, output_qty, active FROM bms_product_recipes
-        WHERE tenant_id = $1 AND product_sku = $2 ORDER BY size, version`,
-      [tenantId, sourceSku]
-    );
-    for (const recipe of recipes.rows) {
-      const cloned = await client.query<{ id: string }>(
-        `INSERT INTO bms_product_recipes (tenant_id, product_sku, size, version, output_qty, active)
-         VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`,
-        [tenantId, targetSku, recipe.size, recipe.version, recipe.output_qty, recipe.active]
-      );
-      await client.query(
-        `INSERT INTO bms_product_recipe_items (tenant_id, recipe_id, component_sku, component_size, qty)
-         SELECT tenant_id, $3, component_sku, component_size, qty
-           FROM bms_product_recipe_items WHERE tenant_id = $1 AND recipe_id = $2`,
-        [tenantId, recipe.id, cloned.rows[0]!.id]
-      );
-    }
+    await duplicateProductRecipesInTx(client, tenantId, sourceSku, targetSku);
 
     const groups = await client.query<{
       id: string; size: string; code: string; name: string; selection_type: string;

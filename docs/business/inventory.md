@@ -642,6 +642,8 @@ pack lines for the same SKU/size remain distinct order lines, while inventory up
 base quantities before changing the stock row.
 
 Full and partial returns restore both the inventory total and the exact source-lot allocation.
+This is the same for every reason, damaged goods included: the item is sellable again until someone records
+wastage. The register and mobile say so when staff choose a damaged or quality reason.
 `bms_pos_return_item_lots` records what has already been restored so repeated partial returns cannot
 credit one lot twice. Since `9.34`, a counter return restores stock at the authenticated receiving
 register's branch, which may differ from the sale branch. The row keeps the source lot and destination

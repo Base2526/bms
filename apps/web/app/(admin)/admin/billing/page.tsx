@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { gql, useQuery, useMutation } from "@apollo/client";
 import { Card, Row, Col, Button, Tag, Progress, message, Alert, Typography, Space, Divider, List, Input, InputNumber, Modal } from "antd";
-import { CheckOutlined, ReloadOutlined, RobotOutlined, ThunderboltOutlined, KeyOutlined, BarChartOutlined, WarningOutlined } from "@ant-design/icons";
+import { CheckOutlined, ReloadOutlined, RobotOutlined, ThunderboltOutlined, BarChartOutlined } from "@ant-design/icons";
 import { useI18n } from "@/lib/i18nContext";
 import { aiCreditCapacity } from "@/lib/aiUsageClient";
 import PlanAiChangeNotice from "@/components/billing/PlanAiChangeNotice";
@@ -600,19 +600,6 @@ function CloudBilling() {
           </Col>
         </Row>
 
-        <Divider />
-
-        <Row gutter={[16, 16]}>
-          <Col xs={24} md={8}>
-            <Alert closable type="success" showIcon icon={<KeyOutlined />} style={{ borderRadius: 14 }} message={t("admin_billing.advice_credits_title")} description={t("admin_billing.advice_credits_desc")} />
-          </Col>
-          <Col xs={24} md={8}>
-            <Alert closable type="warning" showIcon icon={<WarningOutlined />} style={{ borderRadius: 14 }} message={t("admin_billing.advice_ledger_title")} description={t("admin_billing.advice_ledger_desc")} />
-          </Col>
-          <Col xs={24} md={8}>
-            <Alert closable type="info" showIcon icon={<RobotOutlined />} style={{ borderRadius: 14 }} message={t("admin_billing.advice_byok_title")} description={t("admin_billing.advice_byok_desc")} />
-          </Col>
-        </Row>
         </div>
       </Card>
 

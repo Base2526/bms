@@ -114,3 +114,18 @@ test("admin UI translations preserve placeholders and interpolate values once", 
   const entry = Object.entries(messages.en.admin_ui).find(([, value]) => value.includes("{v0}"))!;
   assert.equal(getMessage("en", `admin_ui.${entry[0]}`, { v0: "{v1}" }), entry[1].replaceAll("{v0}", "{v1}"));
 });
+
+test("text that takes values uses single braces; only the pharmacy template help shows double ones", () => {
+  const doubled: string[] = [];
+  (function walk(value: any, key = "") {
+    if (typeof value === "string") { if (/\{\{\w+\}\}/.test(value)) doubled.push(key); return; }
+    for (const [name, child] of Object.entries(value ?? {})) walk(child, key ? `${key}.${name}` : name);
+  })(messages.th);
+  assert.equal(doubled.length, 1, doubled.join(", "));
+  assert.match(getMessage("th", doubled[0]), /\{\{shop_phone\}\}/);
+  for (const lang of LANGS) {
+    const shown = getMessage(lang, "admin_business_modules.deployment_status", { mode: "Cloud", branch: "A", enforced: "B" });
+    assert.match(shown, /Cloud/);
+    assert.doesNotMatch(shown, /[{}]/);
+  }
+});
