@@ -118,6 +118,15 @@ test('VOIDED closes the void action after an approved mutation', async () => {
   expect(renderer.root.findByType(Modal).props.visible).toBe(false);
 });
 
+test('a void with money still owed says so instead of reporting a finished refund', async () => {
+  mockVoid.mockResolvedValue({ data: { bmsPosVoid: { status: 'VOIDED', refundAmount: 100, settlementStatus: 'PENDING' } } });
+  await openAction('Void ทั้งบิล');
+  await act(() => button('Manager').props.onPress());
+  await act(() => input('PIN ผู้อนุมัติ').props.onChangeText('5678'));
+  await act(async () => { await button('ยืนยัน').props.onPress(); });
+  expect(Alert.alert).toHaveBeenCalledWith('Void สำเร็จ', expect.stringContaining('ต้องคืนเงินจริงให้ลูกค้า'));
+});
+
 test('an open item cannot start an exchange return before a replacement SKU exists', async () => {
   const originalId = mockSale.lines[0].orderItemId;
   mockSale.lines[0].orderItemId = '-1';
