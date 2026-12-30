@@ -1160,6 +1160,19 @@
       "fixture": "Playwright synthetic HTTP/WebSocket fixture"
     },
     {
+      "file": "scripts/video-guide-pdf-browser-smoke.mjs",
+      "group": "pr",
+      "server": "local-file",
+      "browser": "chrome",
+      "defaultOrigin": "local file",
+      "services": [
+        "video guide page under its own policy, served by the test"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "the page itself; no backend and no shop data"
+    },
+    {
       "file": "scripts/restaurant-kiosk-desktop-browser-smoke.mjs",
       "group": "pr",
       "server": "local-file",
