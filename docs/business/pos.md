@@ -1137,6 +1137,10 @@ then flags the row `bms_pos_returns.is_void`. All five return-report queries fil
 second reversal path for voids would mean a second path that has to be equally correct and is tested
 half as much.
 
+The result also carries `settlementStatus` and `pendingRefundAmount`. QR, card and transfer refunds are
+still `PENDING` after a void, so the register says how much is owed to the customer instead of reporting
+the refund as done; a retry returns the same amounts.
+
 The scope is deliberately narrow, so that void is this minute's eraser and not a back door for
 deleting old sales:
 
