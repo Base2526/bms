@@ -43,11 +43,52 @@ type FileRow = {
   thumb?: string | null;
 };
 
+function InstallerWindowIcon() {
+  return (
+    <svg
+      aria-hidden="true"
+      width="24"
+      height="24"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M3 9h18M6.5 6.5h.1M9.5 6.5h.1" />
+    </svg>
+  );
+}
+
+function InstallerPackageIcon() {
+  return (
+    <svg
+      aria-hidden="true"
+      width="24"
+      height="24"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M12 2.5 21 7.5v9l-9 5-9-5v-9zM3 7.5l9 5 9-5M12 12.5v9M7.5 5l9 5v3" />
+    </svg>
+  );
+}
+
 const FILE_PREVIEWS = {
   dmg: { Icon: HddOutlined, className: styles.dmg },
+  exe: { Icon: InstallerWindowIcon, className: styles.exe },
   pdf: { Icon: FilePdfOutlined, className: styles.pdf },
+  pkg: { Icon: InstallerPackageIcon, className: styles.pkg },
   zip: { Icon: FileZipOutlined, className: styles.zip },
 };
+
+const FILE_EXTENSION = /\.([a-z0-9]+)$/i;
 
 // Add the detail columns after the visible area reserved for selection, preview and name.
 const MOBILE_DETAIL_WIDTHS = { type: 196, size: 104, created: 152, actions: 208 };
@@ -59,17 +100,25 @@ function getPreviewKind(file: FileRow): PreviewKind {
   const mime = file.mimetype?.split(";", 1)[0].trim().toLowerCase();
   if (file.thumb || mime?.startsWith("image/")) return "image";
 
+  const filename = file.original_name || file.filename;
+  const extension = filename.match(FILE_EXTENSION)?.[1].toLowerCase();
+  // The stored name retains the installer suffix after a display-name edit.
+  const installerExtension = file.filename.match(FILE_EXTENSION)?.[1].toLowerCase() ?? extension;
+
   switch (mime) {
     case "application/x-apple-diskimage": return "dmg";
     case "application/pdf": return "pdf";
     case "application/zip":
     case "application/x-zip-compressed": return "zip";
+    case "application/vnd.apple.installer+xml": return "pkg";
+    case "application/x-msdownload":
+    case "application/vnd.microsoft.portable-executable":
+      return installerExtension === "exe" ? "exe" : "file";
   }
 
   // Legacy uploads can have only an extension and a generic MIME type.
   if (!mime || mime === "application/octet-stream") {
-    const filename = file.original_name || file.filename;
-    const extension = filename.match(/\.([a-z0-9]+)$/i)?.[1].toLowerCase();
+    if (installerExtension === "exe" || installerExtension === "pkg") return installerExtension;
     if (extension === "dmg" || extension === "pdf" || extension === "zip") return extension;
     if (/\.(avif|bmp|gif|ico|jpe?g|png|svg|webp)$/i.test(filename)) return "image";
   }

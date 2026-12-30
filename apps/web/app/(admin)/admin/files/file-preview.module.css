@@ -13,7 +13,9 @@
 }
 
 .dmg,
+.exe,
 .pdf,
+.pkg,
 .zip {
   border-color: color-mix(in srgb, var(--file-accent) 17%, var(--app-surface));
   background: color-mix(in srgb, var(--file-accent) 9%, var(--app-surface));
@@ -21,11 +23,15 @@
 }
 
 .dmg { --file-accent: #145dc2; }
+.exe { --file-accent: #086a66; }
 .pdf { --file-accent: #a72b34; }
+.pkg { --file-accent: #6742b7; }
 .zip { --file-accent: #855300; }
 
 :global(html.dark) .dmg { --file-accent: #9bc7ff; }
+:global(html.dark) .exe { --file-accent: #77ded2; }
 :global(html.dark) .pdf { --file-accent: #ffabb2; }
+:global(html.dark) .pkg { --file-accent: #caafff; }
 :global(html.dark) .zip { --file-accent: #ffd08a; }
 
 .extension {
