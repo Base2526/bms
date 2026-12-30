@@ -6,6 +6,8 @@ import type { CSSProperties } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { RecordedNarration } from "@/components/marketing/restaurant/recordedNarration";
 import { recipeFoodCostAi as ai, recipeFoodCostExample as example, recipeFoodCostLanes, recipeFoodCostNodes as nodes } from "@/lib/learning/recipeFoodCostFlow";
+import { recipeWorkbookIssueText } from "@/lib/bms/recipeWorkbookMessages";
+import { FOOD_COST_WORKBOOK } from "@/lib/learning/downloads";
 import { localizedPublicPath } from "@/lib/publicSeo";
 import { LearningFlowFullscreen } from "./LearningFlowFullscreen";
 import audioManifest from "./recipeFoodCostThaiAudio.json";
@@ -28,6 +30,23 @@ const screens = [
     th: ["3. อ่านต้นทุนอาหารและ Food cost %", "ต้นทุนอาหาร 50.95 บาท รายรับก่อน VAT 129.91 บาท Food cost 39.22%"], en: ["3. Read food cost and food cost %", "Food cost ฿50.95, revenue before VAT ฿129.91, food cost 39.22%"] },
   { file: "price", lesson: "recipe-target-price", width: 876, height: 556,
     th: ["4. จำลองราคาจากเป้า 35%", "ราคาขั้นต่ำรวม VAT 155.77 บาท ยังไม่เปลี่ยนราคาขายจริง"], en: ["4. Try prices against a 35% target", "Minimum price ฿155.77 including VAT. The real price has not changed"] },
+  { file: "import-errors", lesson: "recipe-excel-import", width: 896, height: 246,
+    th: ["5. นำเข้า Excel: ดูจุดที่ต้องแก้", "บอกช่อง ค่าที่พบ ผิดอะไร และแก้อย่างไร ยังไม่บันทึกอะไร"], en: ["5. Excel import: see what to fix", "Shows the cell, the value found, the problem and the fix. Nothing is saved"] },
+  { file: "import-compare", lesson: "recipe-excel-import", width: 896, height: 477,
+    th: ["6. นำเข้า Excel: เทียบผลก่อนยืนยัน", "ผลในไฟล์กับผลที่ BMS คิดใหม่ตรงกันทุกบรรทัด"], en: ["6. Excel import: compare before confirming", "The file and the fresh BMS calculation agree on every line"] },
+] as const;
+
+const dineIn = example.scenarios[0];
+// Worded by the import screen itself, so the guide cannot drift from what the shop sees.
+const wrongCells = [
+  { cell: "D5", found: "80 กรัม", code: "NOT_A_NUMBER", params: { label: "ใช้ได้จริง" } },
+  { cell: "E8", found: "180", code: "YIELD_RANGE", params: { label: "Yield %" } },
+] as const;
+const excelSteps = [
+  { th: ["ดาวน์โหลด", "ไม่ต้องสมัคร ใช้ตัวอย่างข้าวผัดกุ้ง"], en: ["Download", "No account needed. Uses the shrimp fried rice example (file in Thai)"] },
+  { th: ["คิดเอง", "กรอกช่องเหลือง 25 ข้อ ไฟล์บอกว่าตรงไหม และมีเฉลยพร้อมสูตร"], en: ["Work it out", "Fill in 25 yellow cells. The file marks each one and shows the formula"] },
+  { th: ["ใส่เมนูของร้าน", "แก้ชีต “4 เมนูของคุณ” 1 ไฟล์ = 1 เมนู"], en: ["Add your own item", "Edit the last sheet. One file = one menu item"] },
+  { th: ["นำเข้าและเทียบ", "BMS คิดใหม่ทุกค่า ตรงกันจึงกดบันทึกได้"], en: ["Import and compare", "BMS recalculates everything. You can save only when it agrees"] },
 ] as const;
 
 export function RecipeFoodCostOverview({ lang }: { lang: "th" | "en" }) {
@@ -116,6 +135,16 @@ export function RecipeFoodCostOverview({ lang }: { lang: "th" | "en" }) {
   }
 
   return <>
+    <section className={r.section} id="recipe-excel" aria-labelledby="recipe-excel-title">
+      <h2 id="recipe-excel-title">{th ? "คิดเองก่อน แล้วค่อยเชื่อระบบ" : "Work it out first, then trust the system"}</h2>
+      <ol className={r.path}>{excelSteps.map((item, index) => <li key={item.en[0]}>
+        <b aria-hidden="true">{index + 1}</b><div><strong>{item[lang][0]}</strong><span>{item[lang][1]}</span></div>
+      </li>)}</ol>
+      <dl className={r.proof}>
+        {([[th ? "ต้นทุนอาหารต่อจาน" : "Food cost per plate", example.foodCost], ["Food cost %", dineIn.percent]] as const).map(([label, value]) => <div key={label}>
+          <dt>{label}</dt><dd>{th ? "ในไฟล์" : "File"} {value} · BMS {value} <span>✓ {th ? "ตรงกัน" : "Match"}</span></dd></div>)}
+      </dl>
+    </section>
     <section className={`${s.inventoryOverview} ${s.businessOverview} ${k.overview} ${r.overview}`} aria-labelledby="recipe-overview-title">
       <div className={s.inventoryOverviewHeading}>
         <div><span className={s.inventoryAiEyebrow}>AI · FOOD COST</span>
@@ -130,6 +159,7 @@ export function RecipeFoodCostOverview({ lang }: { lang: "th" | "en" }) {
       {recorded && <audio ref={audioElement} preload="none" data-recipe-recorded-narration />}
       <nav className={`${k.tabs} ${r.tabs}`} aria-label={th ? "หัวข้อคู่มือต้นทุนสูตร" : "Recipe cost guide sections"}>
         <a href="#recipe-flow">{th ? "ภาพรวม" : "Overview"}</a>
+        <a href="#recipe-workbook">{th ? "นำเข้าจาก Excel" : "Import from Excel"}</a>
         <a href="#recipe-customer-ai">{th ? "สำหรับลูกค้า" : "For customers"}</a>
         <a href="#recipe-owner-ai">{th ? "สำหรับเจ้าของร้าน" : "For owners"}</a>
         <a href="#recipe-example">{th ? "ตัวอย่างคำนวณ" : "Worked example"}</a>
@@ -156,6 +186,7 @@ export function RecipeFoodCostOverview({ lang }: { lang: "th" | "en" }) {
           <Link className={k.lessonLink} href={lesson(current.lesson)}>{th ? "อ่านบทเรียนขั้นนี้" : "Read this lesson"} →</Link>
         </div>
         {renderDiagram()}
+        <p className={s.inventoryFlowNote}><span aria-hidden="true">⇪</span> <span>{th ? "ขั้น 1 ถึง 4 กรอกเองในระบบ หรือนำเข้าจาก Excel แทนได้" : "Enter steps 1 to 4 yourself, or import them from Excel."} <a className={r.inlineLink} href="#recipe-workbook">{th ? "ดูวิธีนำเข้า" : "See how"}</a></span></p>
         <p className={s.inventoryFlowNote}><span aria-hidden="true">▣</span> {th ? "ทั้งสามค่าใช้วางแผน ไม่เปลี่ยนบิล ราคาขาย หรือรายงานต้นทุนจริง มีเพียงจำนวนในสูตรที่กำหนดการตัดสต็อก" : "All three values are for planning. They do not change bills, prices or actual cost reports. Only the recipe quantity controls stock."}</p>
       </section>
 
@@ -222,6 +253,34 @@ export function RecipeFoodCostOverview({ lang }: { lang: "th" | "en" }) {
         </tbody></table>
       </div>
       <p className={r.note}>{th ? `กำไรส่วนเกินหักค่าแรง ${example.labor.toFixed(2)} บาท แก๊ส ${example.gas.toFixed(2)} บาท GP และค่ากล่องแล้ว แต่ยังไม่หักค่าเช่า เดลิเวอรีมี Food cost % ต่ำกว่าแต่เหลือเงินน้อยกว่า จึงต้องดูสองค่านี้คู่กัน` : `Contribution is after ฿${example.labor.toFixed(2)} labor, ฿${example.gas.toFixed(2)} gas, GP and packaging, but before rent. Delivery has the lower food cost % yet leaves less money, so read both together.`}</p>
+    </section>
+
+    <section className={r.section} id="recipe-workbook" aria-labelledby="recipe-workbook-title">
+      <h2 id="recipe-workbook-title">{th ? "นำเข้าสูตรจาก Excel" : "Import a recipe from Excel"}</h2>
+      <p className={r.note}>{th ? "BMS อ่านเฉพาะชีต “4 เมนูของคุณ” จะนำเข้าตัวอย่างข้าวผัดกุ้งที่มีอยู่แล้ว หรือแก้เป็นเมนูของร้านก่อนก็ได้ 1 ไฟล์ = 1 เมนู วัตถุดิบไม่เกิน 12 รายการ" : "BMS reads only the last sheet, “4 เมนูของคุณ” (your menu item). Import the shrimp fried rice already in it, or change it to your own item first. One file holds one menu item with up to 12 ingredients."}</p>
+      <ol className={r.steps}>
+        <li>{th ? "เปิดหลังบ้าน → รูปแบบสต็อก แล้วเปิดความสามารถ “สูตร” ถ้ายังไม่เปิด" : "Open back office → Stock models and turn on the Recipe capability if it is off."}</li>
+        <li>{th ? "กด นำเข้าสูตรจาก Excel แล้วเลือกไฟล์ที่บันทึกไว้" : "Select Import a recipe from Excel and choose your saved file."}</li>
+        <li>{th ? "ถ้ามีจุดผิด แก้ในไฟล์แล้วเลือกใหม่ ถ้าไม่มี ดูผลเทียบทีละบรรทัดแล้วกดยืนยัน" : "If anything is wrong, fix it in the file and choose the file again. Otherwise read the line-by-line comparison and confirm."}</li>
+        <li>{th ? `เพิ่มค่าแรงและค่าแก๊สที่หน้าสูตร เพราะไฟล์ไม่มีสองค่านี้ กำไรส่วนเกิน ${dineIn.contribution} บาทในตัวอย่างจึงจะตรง` : `Add labor and gas on the recipe screen. The file has neither, and the example contribution of ฿${dineIn.contribution} needs both.`}</li>
+      </ol>
+      <h3>{th ? "ถ้ากรอกผิด ระบบบอกช่องที่ต้องแก้" : "A wrong entry is reported by its cell"}</h3>
+      <ul className={r.issues}>{wrongCells.map((item) => {
+        const { problem, fix } = recipeWorkbookIssueText(item, lang);
+        return <li key={item.cell}><b>{item.cell}</b><span>{th ? "พบ" : "Found"} “{item.found}”</span><span>{problem}</span><span>{th ? "แก้: " : "Fix: "}{fix}</span></li>;
+      })}</ul>
+      <p className={r.note}>{th ? "ระบบบอกครบทุกจุดในครั้งเดียว และยังไม่บันทึกอะไรจนกว่าจะแก้หมด" : "Every problem is listed at once, and nothing is saved until all are fixed. The file is in Thai, so column names appear in Thai."}</p>
+      <h3>{th ? "การนำเข้าไม่เปลี่ยนอะไรเอง" : "What an import never changes by itself"}</h3>
+      <ul className={r.kept}>{(th ? [
+        "วัตถุดิบและเมนูใหม่เป็นฉบับร่าง ยังไม่ขาย", "ต้นทุนของร้านเปลี่ยนเฉพาะรายการที่ติ๊กเลือก", "ราคาขายและสูตรที่ใช้อยู่ไม่ถูกแตะ", "นำเข้าไฟล์เดิมซ้ำ ไม่สร้างอะไรเพิ่ม",
+      ] : [
+        "New ingredients and menu items are drafts, not on sale", "Shop costs change only for the items you tick", "Selling prices and the recipe in use stay as they are", "Importing the same file again adds nothing",
+      ]).map((item) => <li key={item}><span aria-hidden="true">✓</span> {item}</li>)}</ul>
+      <div className={r.actions}>
+        <a className={s.businessDownload} href={FOOD_COST_WORKBOOK} download>{th ? "ดาวน์โหลดแบบฝึก Excel (.xlsx)" : "Download the Excel exercise in Thai (.xlsx)"} ↓</a>
+        <Link className={s.inventoryGuideLink} href={lesson("recipe-excel-import")}>{th ? "อ่านบทเรียนนำเข้า" : "Read the import lesson"} →</Link>
+      </div>
+      <p className={r.note}>{th ? "ข้อมูลในไฟล์เป็นข้อมูลสมมติ ข้อ 20 ถึง 25 ต้องรับของและขายจริง ให้ใช้ร้านทดลอง เพราะยอดขายจะอยู่ในรายงานของร้านนั้น" : "The data in the file is fictional. Use a trial shop for questions 20 to 25, because their purchases and sale stay in that shop's reports."}</p>
     </section>
 
     <section className={r.section} id="recipe-screens" aria-labelledby="recipe-screens-title">

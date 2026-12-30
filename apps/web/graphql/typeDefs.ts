@@ -2709,6 +2709,32 @@ export const typeDefs = /* GraphQL */ `
     errorCount: Int!
   }
 
+  "One cell of the food cost workbook. The server judges it again; the browser only copies it."
+  input BmsRecipeWorkbookCellInput { ref: String!, text: String, number: Float, formula: Boolean, error: Boolean }
+  "level: ERROR stops the import, WARNING needs acknowledgeWarnings. code + params build the message in the reader's language."
+  type BmsRecipeWorkbookIssue { level: String!, code: String!, cell: String, found: String, params: JSON! }
+  type BmsRecipeWorkbookComparison { metric: String!, name: String, cell: String!, file: Float, bms: Float!, matches: Boolean! }
+  "action: CREATE | USE_EXISTING | UPDATE_COST | NEW_VERSION"
+  type BmsRecipeWorkbookItem { sku: String!, name: String!, role: String!, action: String!, fileCost: Float, shopCost: Float }
+  "The figures the recipe screen of this shop will show: its costs, price and VAT."
+  type BmsRecipeWorkbookShopFigures {
+    price: Float!, vatMode: String!, vatPercent: Float!
+    ingredients: Float, qFactor: Float, foodCost: Float, net: Float, percent: Float, target: Float
+  }
+  "status: INVALID | READY | CHANGED (shop data moved since the preview; nothing written) | IMPORTED | UNCHANGED"
+  type BmsRecipeWorkbookResult {
+    status: String!
+    issues: [BmsRecipeWorkbookIssue!]!
+    comparison: [BmsRecipeWorkbookComparison!]!
+    items: [BmsRecipeWorkbookItem!]!
+    shop: BmsRecipeWorkbookShopFigures
+    previewToken: String
+    menuSku: String
+    recipeId: ID
+    recipeVersion: Int
+    recipeActive: Boolean
+  }
+
   type BmsProductCategory {
     id: ID!
     name: String!
@@ -6104,6 +6130,8 @@ export const typeDefs = /* GraphQL */ `
     bmsResetStoreCapability(capability: String!): BmsStoreCapability!
     bmsUpsertProductStockPolicy(input: BmsProductStockPolicyInput!): BmsProductStockPolicy!
     bmsUpsertProductRecipe(input: BmsProductRecipeInput!): BmsProductRecipe!
+    "commit: false only previews. A commit needs the previewToken of the preview the person confirmed, and writes everything or nothing."
+    bmsImportRecipeWorkbook(cells: [BmsRecipeWorkbookCellInput!]!, commit: Boolean = false, previewToken: String, updateCostSkus: [String!], acknowledgeWarnings: Boolean): BmsRecipeWorkbookResult!
     bmsReviewOperatingCost(input: BmsOperatingCostReviewInput!): BmsOperatingCostReviewResult!
     bmsSaveRestaurantLaunchScenario(input: BmsRestaurantLaunchSaveInput!): BmsRestaurantLaunchSaveResult!
     bmsSaveBuffetPackage(input: JSON!): BmsBuffetResult!

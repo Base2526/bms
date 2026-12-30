@@ -100,7 +100,9 @@ export async function getVariantBasePriceInTx(
   tenantId: string,
   productSku: string,
   size: string,
-  locationId?: string | null
+  locationId?: string | null,
+  /** Planning only: also answer for a draft. Selling paths must leave this off. */
+  includeDraft = false
 ): Promise<number | null> {
   const override = await branchPrice(client, tenantId, locationId, productSku, size);
   if (override != null) return override;
@@ -117,9 +119,9 @@ export async function getVariantBasePriceInTx(
         AND shared.product_sku = p.sku
         AND shared.size IS NULL
         AND shared.is_base AND shared.active
-      WHERE p.tenant_id = $1 AND p.sku = $2 AND p.active
+      WHERE p.tenant_id = $1 AND p.sku = $2 AND (p.active OR $4::boolean)
       LIMIT 1`,
-    [tenantId, productSku, size]
+    [tenantId, productSku, size, includeDraft]
   );
   return res.rows[0] ? Number(res.rows[0].price) : null;
 }
@@ -128,9 +130,10 @@ export async function getVariantBasePrice(
   tenantId: string,
   productSku: string,
   size: string,
-  locationId?: string | null
+  locationId?: string | null,
+  includeDraft = false
 ): Promise<number | null> {
-  return getVariantBasePriceInTx({ query }, tenantId, productSku, size, locationId);
+  return getVariantBasePriceInTx({ query }, tenantId, productSku, size, locationId, includeDraft);
 }
 
 /**

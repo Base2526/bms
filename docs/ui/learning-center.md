@@ -67,8 +67,12 @@ operator instructions remain in `docs/business/android-kiosk-operator-guide-th.m
 ## Recipe and food cost guide
 
 `/learn/recipe-food-cost` is a bilingual specialist path for Yield, Q-Factor and food cost %.
-It has ten lessons in `apps/web/lib/learning/recipeFoodCostLessons.ts`, a 12-node, three-lane Flow in
-`recipeFoodCostFlow.ts`, a worked shrimp fried rice example and four real screens per language.
+It has eleven lessons in `apps/web/lib/learning/recipeFoodCostLessons.ts`, a 12-node, three-lane Flow in
+`recipeFoodCostFlow.ts`, a worked shrimp fried rice example and six real screens per language.
+The page opens with four Excel steps (download, work it out, add your own item, import and compare); `#recipe-workbook` explains
+the import. Its two wrong-cell examples use the import screen's own messages, and `recipe-workbook-contract` compares them with
+the real importer. The Excel steps are not Flow nodes: a new node needs a Thai recording, or the page returns to the device voice.
+Publish this page together with the import feature, because it tells readers to use that button.
 The example figures are fictional. `learning-center-contract` recalculates them with the production
 recipe and price calculators, so a formula change fails the test instead of leaving the guide wrong.
 Like the business guides, it has customer and owner AI sections with badges on two Flow nodes. They state
@@ -79,9 +83,17 @@ If a Thai line changes, the page returns to the device voice and the contract te
 recorded again and `scripts/import-recipe-food-cost-thai-audio.mts` republishes the pack. English uses the
 device speech engine. No Word/PDF download is offered.
 
+The page, its hero and the Stock models page offer one Thai Excel exercise,
+`apps/web/public/guides/recipe-food-cost/bms-food-cost-workbook-th.xlsx`: 25 questions to work out by hand, cells for
+what BMS shows, an answer sheet with live formulas, and an own-menu sheet that Stock models → Import a recipe from Excel
+accepts. That sheet's cell positions are a contract with `recipeWorkbook.ts`: moving one needs a new version id on both sides.
+Build it with `python scripts/build-food-cost-workbook.py` (needs `xlsxwriter==3.2.0`) and commit the result.
+`food-cost-workbook-contract` compares every answer and formula with the production calculators;
+`food-cost-workbook-db-contract` imports the file, receives, sells and compares again in a real database.
+
 The screens in `apps/web/public/guides/recipe-food-cost/` come from
 `scripts/capture-recipe-food-cost-guide.mjs`, which opens the real Stock models page with mocked API
-answers and the same example. Run it against a local production build after changing those screens,
+answers and the same example. `--import-only` retakes just the two Excel import screens, judged by the real evaluator. Run it against a local production build after changing those screens,
 then look at every image before committing. The Stock models page and `/admin/manual` link to the
 guide. The full Thai text, including administrator and rollback notes, is in
 `docs/manual/recipe-food-cost.md`.

@@ -489,6 +489,7 @@ AI ซักประวัติได้ แต่**การตัดสิ�
 | Action Center ผูกกับรายการต้นทางจริง | 🧪 | `10.168` · `/admin/dashboard` | `dashboard.action-center-sources` |
 | ใบขอเบิกของสาขาและแผนจัดสรร | 🧪 | `10.87`–`10.88` | `inventory.branch-requisitions` |
 | ต้นทุนสูตรอาหาร ค่าดำเนินงาน และกำไรสุทธิโดยประมาณ | 🧪 | `10.62`–`10.72` | `restaurant.recipe-costing` |
+| นำเข้าเมนูและสูตรจาก Excel: ตรวจทุกช่อง เทียบผลในไฟล์กับ BMS แล้วบันทึกครบหรือไม่บันทึกเลย | 🧪 | ไม่มี migration ใหม่ | `restaurant.recipe-excel-import` |
 | ตารางเวร มอบหมาย และส่งมอบกะ | 🧪 | `10.93` · `/admin/operations` | `operations.team` |
 | ใบผลิต ล็อต และ BOM โรงงาน | 🧪 | `10.94` `10.122`–`10.127` · [operation-production](business/operation-production.md) | `operations.production` |
 | แผนวัตถุดิบและตรวจรับ | 🧪 | `10.97` · `/admin/operations` | `operations.materials` |

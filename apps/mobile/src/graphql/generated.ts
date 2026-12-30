@@ -9088,6 +9088,75 @@ export type SchemaBmsRecipeReferenceInput = {
   recipeId: Scalars['ID']['input'];
 };
 
+/** One cell of the food cost workbook. The server judges it again; the browser only copies it. */
+export type SchemaBmsRecipeWorkbookCellInput = {
+  error: InputMaybe<Scalars['Boolean']['input']>;
+  formula: InputMaybe<Scalars['Boolean']['input']>;
+  number: InputMaybe<Scalars['Float']['input']>;
+  ref: Scalars['String']['input'];
+  text: InputMaybe<Scalars['String']['input']>;
+};
+
+export type SchemaBmsRecipeWorkbookComparison = {
+  __typename?: 'BmsRecipeWorkbookComparison';
+  bms: Scalars['Float']['output'];
+  cell: Scalars['String']['output'];
+  file: Maybe<Scalars['Float']['output']>;
+  matches: Scalars['Boolean']['output'];
+  metric: Scalars['String']['output'];
+  name: Maybe<Scalars['String']['output']>;
+};
+
+/** level: ERROR stops the import, WARNING needs acknowledgeWarnings. code + params build the message in the reader's language. */
+export type SchemaBmsRecipeWorkbookIssue = {
+  __typename?: 'BmsRecipeWorkbookIssue';
+  cell: Maybe<Scalars['String']['output']>;
+  code: Scalars['String']['output'];
+  found: Maybe<Scalars['String']['output']>;
+  level: Scalars['String']['output'];
+  params: Scalars['JSON']['output'];
+};
+
+/** action: CREATE | USE_EXISTING | UPDATE_COST | NEW_VERSION */
+export type SchemaBmsRecipeWorkbookItem = {
+  __typename?: 'BmsRecipeWorkbookItem';
+  action: Scalars['String']['output'];
+  fileCost: Maybe<Scalars['Float']['output']>;
+  name: Scalars['String']['output'];
+  role: Scalars['String']['output'];
+  shopCost: Maybe<Scalars['Float']['output']>;
+  sku: Scalars['String']['output'];
+};
+
+/** status: INVALID | READY | CHANGED (shop data moved since the preview; nothing written) | IMPORTED | UNCHANGED */
+export type SchemaBmsRecipeWorkbookResult = {
+  __typename?: 'BmsRecipeWorkbookResult';
+  comparison: Array<SchemaBmsRecipeWorkbookComparison>;
+  issues: Array<SchemaBmsRecipeWorkbookIssue>;
+  items: Array<SchemaBmsRecipeWorkbookItem>;
+  menuSku: Maybe<Scalars['String']['output']>;
+  previewToken: Maybe<Scalars['String']['output']>;
+  recipeActive: Maybe<Scalars['Boolean']['output']>;
+  recipeId: Maybe<Scalars['ID']['output']>;
+  recipeVersion: Maybe<Scalars['Int']['output']>;
+  shop: Maybe<SchemaBmsRecipeWorkbookShopFigures>;
+  status: Scalars['String']['output'];
+};
+
+/** The figures the recipe screen of this shop will show: its costs, price and VAT. */
+export type SchemaBmsRecipeWorkbookShopFigures = {
+  __typename?: 'BmsRecipeWorkbookShopFigures';
+  foodCost: Maybe<Scalars['Float']['output']>;
+  ingredients: Maybe<Scalars['Float']['output']>;
+  net: Maybe<Scalars['Float']['output']>;
+  percent: Maybe<Scalars['Float']['output']>;
+  price: Scalars['Float']['output'];
+  qFactor: Maybe<Scalars['Float']['output']>;
+  target: Maybe<Scalars['Float']['output']>;
+  vatMode: Scalars['String']['output'];
+  vatPercent: Scalars['Float']['output'];
+};
+
 export type SchemaBmsReconciliationReport = {
   __typename?: 'BmsReconciliationReport';
   cashDifference: Scalars['Float']['output'];
@@ -11632,6 +11701,8 @@ export type SchemaMutation = {
   bmsHandoverRetailPickup: Scalars['Boolean']['output'];
   bmsIgnoreBankStatementEntry: SchemaBmsBankMutationResult;
   bmsImportProducts: SchemaBmsProductImportResult;
+  /** commit: false only previews. A commit needs the previewToken of the preview the person confirmed, and writes everything or nothing. */
+  bmsImportRecipeWorkbook: SchemaBmsRecipeWorkbookResult;
   bmsImportRosterTimeEntries: SchemaBmsPayrollResult;
   bmsImprovementCommand: SchemaBmsChecklistCommandResult;
   bmsIssueBuffetStock: SchemaBmsBuffetResult;
@@ -12609,6 +12680,15 @@ export type SchemaMutationBmsIgnoreBankStatementEntryArgs = {
 export type SchemaMutationBmsImportProductsArgs = {
   commit?: InputMaybe<Scalars['Boolean']['input']>;
   items: Array<SchemaBmsProductImportRowInput>;
+};
+
+
+export type SchemaMutationBmsImportRecipeWorkbookArgs = {
+  acknowledgeWarnings: InputMaybe<Scalars['Boolean']['input']>;
+  cells: Array<SchemaBmsRecipeWorkbookCellInput>;
+  commit?: InputMaybe<Scalars['Boolean']['input']>;
+  previewToken: InputMaybe<Scalars['String']['input']>;
+  updateCostSkus: InputMaybe<Array<Scalars['String']['input']>>;
 };
 
 

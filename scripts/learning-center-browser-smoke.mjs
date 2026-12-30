@@ -259,7 +259,7 @@ try {
     assert.equal(await recipeFlow.locator('[data-track="recipe-food-cost"] li[data-flow-active="true"]').count(), 1);
     assert.equal(await recipeFlow.locator('[data-track="recipe-food-cost"] [class*="inventoryFlowAiBadge"]').count(), 2);
     const recipeTabs = await recipeFlow.locator("nav a").evaluateAll((links) => links.map((link) => link.getAttribute("href")));
-    assert.deepEqual(recipeTabs, ["#recipe-flow", "#recipe-customer-ai", "#recipe-owner-ai", "#recipe-example", "#recipe-screens"]);
+    assert.deepEqual(recipeTabs, ["#recipe-flow", "#recipe-workbook", "#recipe-customer-ai", "#recipe-owner-ai", "#recipe-example", "#recipe-screens"]);
     for (const target of recipeTabs) assert.equal(await page.locator(target).count(), 1, `${target}: missing section`);
     await recipeFlow.locator('[data-track="recipe-food-cost"] li').nth(11).getByRole("button").click();
     assert.equal(await page.locator("#recipe-customer-ai").getAttribute("data-active"), "true");
@@ -282,9 +282,27 @@ try {
       assert.equal(await playButton.getAttribute("aria-pressed"), "false");
     }
     assert.equal(await page.locator("main table").count(), 2);
-    assert.equal(await page.locator("main a[download]").count(), 0, "No unverified recipe handbook download");
+    const workbooks = await page.locator("main a[download]").evaluateAll((links) => links.map((link) => link.getAttribute("href")));
+    assert.deepEqual(workbooks, Array(2).fill("/guides/recipe-food-cost/bms-food-cost-workbook-th.xlsx"));
+    const workbook = await page.request.get(`${baseURL}${workbooks[0]}`);
+    assert.equal(workbook.status(), 200);
+    assert.equal((await workbook.body()).subarray(0, 2).toString(), "PK", "The exercise must be a real Excel file");
+    // Excel comes first, and the button beside the download leads to how to import it.
+    const headings = await page.locator("main h2").evaluateAll((items) => items.map((item) => item.id));
+    assert.ok(headings.indexOf("recipe-excel-title") >= 0 && headings.indexOf("recipe-excel-title") < headings.indexOf("recipe-overview-title"));
+    assert.equal(await page.locator("#recipe-excel li").count(), 4);
+    assert.ok(await page.locator('main a[href="#recipe-workbook"]').count() >= 2);
+    assert.match(await page.locator("#recipe-workbook").innerText(), /D5[\s\S]*80 กรัม[\s\S]*E8[\s\S]*180/);
+    const viewport = page.viewportSize();
+    for (const width of [390, 1280]) {
+      await page.setViewportSize({ width, height: 900 });
+      const size = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, width: innerWidth }));
+      assert.ok(size.scroll <= size.width + 1, `recipe guide overflows at ${width}px`);
+      if (process.env.BMS_LEARN_SHOTS) await page.screenshot({ path: `${process.env.BMS_LEARN_SHOTS}/recipe-${lang}-${width}.png`, fullPage: true });
+    }
+    if (viewport) await page.setViewportSize(viewport);
     const screens = page.locator('#recipe-screens img');
-    assert.equal(await screens.count(), 4);
+    assert.equal(await screens.count(), 6);
     for (const image of await screens.all()) {
       await image.scrollIntoViewIfNeeded();
       await page.waitForFunction((element) => element.complete && element.naturalWidth > 0, await image.elementHandle());
@@ -292,7 +310,7 @@ try {
     }
     const recipePaths = await page.locator('section[aria-labelledby="recipe-food-cost-lessons-title"] a[href*="track=recipe-food-cost"]').evaluateAll((links) =>
       [...new Set(links.map((link) => link.getAttribute("href")))]);
-    assert.equal(recipePaths.length, 10, "Recipe cost path must have ten lessons");
+    assert.equal(recipePaths.length, 11, "Recipe cost path must have eleven lessons");
     for (const articlePath of recipePaths) {
       const response = await page.goto(`${baseURL}${articlePath}`);
       assert.equal(response.status(), 200, articlePath);

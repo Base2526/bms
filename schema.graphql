@@ -8716,6 +8716,78 @@ input BmsRecipeReferenceInput {
   recipeId: ID!
 }
 
+"""
+One cell of the food cost workbook. The server judges it again; the browser only copies it.
+"""
+input BmsRecipeWorkbookCellInput {
+  error: Boolean
+  formula: Boolean
+  number: Float
+  ref: String!
+  text: String
+}
+
+type BmsRecipeWorkbookComparison {
+  bms: Float!
+  cell: String!
+  file: Float
+  matches: Boolean!
+  metric: String!
+  name: String
+}
+
+"""
+level: ERROR stops the import, WARNING needs acknowledgeWarnings. code + params build the message in the reader's language.
+"""
+type BmsRecipeWorkbookIssue {
+  cell: String
+  code: String!
+  found: String
+  level: String!
+  params: JSON!
+}
+
+"""action: CREATE | USE_EXISTING | UPDATE_COST | NEW_VERSION"""
+type BmsRecipeWorkbookItem {
+  action: String!
+  fileCost: Float
+  name: String!
+  role: String!
+  shopCost: Float
+  sku: String!
+}
+
+"""
+status: INVALID | READY | CHANGED (shop data moved since the preview; nothing written) | IMPORTED | UNCHANGED
+"""
+type BmsRecipeWorkbookResult {
+  comparison: [BmsRecipeWorkbookComparison!]!
+  issues: [BmsRecipeWorkbookIssue!]!
+  items: [BmsRecipeWorkbookItem!]!
+  menuSku: String
+  previewToken: String
+  recipeActive: Boolean
+  recipeId: ID
+  recipeVersion: Int
+  shop: BmsRecipeWorkbookShopFigures
+  status: String!
+}
+
+"""
+The figures the recipe screen of this shop will show: its costs, price and VAT.
+"""
+type BmsRecipeWorkbookShopFigures {
+  foodCost: Float
+  ingredients: Float
+  net: Float
+  percent: Float
+  price: Float!
+  qFactor: Float
+  target: Float
+  vatMode: String!
+  vatPercent: Float!
+}
+
 type BmsReconciliationReport {
   cashDifference: Float!
   completedRefundAmount: Float!
@@ -11146,6 +11218,11 @@ type Mutation {
   bmsHandoverRetailPickup(confirmed: Boolean!, id: ID!, proofMethod: String!): Boolean!
   bmsIgnoreBankStatementEntry(confirmed: Boolean!, id: ID!, reason: String!): BmsBankMutationResult!
   bmsImportProducts(commit: Boolean = false, items: [BmsProductImportRowInput!]!): BmsProductImportResult!
+
+  """
+  commit: false only previews. A commit needs the previewToken of the preview the person confirmed, and writes everything or nothing.
+  """
+  bmsImportRecipeWorkbook(acknowledgeWarnings: Boolean, cells: [BmsRecipeWorkbookCellInput!]!, commit: Boolean = false, previewToken: String, updateCostSkus: [String!]): BmsRecipeWorkbookResult!
   bmsImportRosterTimeEntries(input: JSON!): BmsPayrollResult!
   bmsImprovementCommand(input: BmsImprovementInput!): BmsChecklistCommandResult!
   bmsIssueBuffetStock(input: JSON!): BmsBuffetResult!

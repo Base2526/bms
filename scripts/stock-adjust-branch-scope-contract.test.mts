@@ -64,6 +64,7 @@ test("a branch-restricted actor cannot record wastage in another branch", async 
     "@/lib/bms/locations": {
       userCanAccessLocation: async (_tenant: string, _user: string, locationId: string) => locationId === "FAKE-branch-A",
     },
+    "@/lib/bms/recipeWorkbookImport": {},
     "@/lib/bms/wastage": {
       listInventoryWastage: async () => [],
       recordInventoryWastage: async (input: any) => { calls.push(`waste:${input.locationId}:${"lotId" in input}`); return { id: "FAKE-waste" }; },

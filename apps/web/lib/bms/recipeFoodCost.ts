@@ -25,7 +25,8 @@ export async function getRecipeFoodCost(tenantId: string,
        LEFT JOIN bms_store_profile s ON s.tenant_id = r.tenant_id
       WHERE r.tenant_id = $1 AND r.id = $2`, [tenantId, estimate.recipeId])).rows[0];
   if (!row) return unknown("PRICE_UNKNOWN");
-  const price = await getVariantBasePrice(tenantId, row.product_sku, row.size, estimate.locationId);
+  // A menu is costed before it goes on sale, so a draft's price counts here.
+  const price = await getVariantBasePrice(tenantId, row.product_sku, row.size, estimate.locationId, true);
   // Products may be saved without a selling price (10.177), which is stored as 0.
   if (price == null || price <= 0) return unknown("PRICE_UNKNOWN");
   if (row.vat_registered == null || (row.vat_registered && !["V", "N"].includes(row.vat_category ?? ""))) {

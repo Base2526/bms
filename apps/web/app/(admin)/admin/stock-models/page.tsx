@@ -3,6 +3,7 @@
 import { useUiText } from "@/lib/useUiText";
 import RestaurantPricePlan from "./RestaurantPricePlan";
 import RestaurantMenuPlan from "./RestaurantMenuPlan";
+import RecipeImportModal from "./RecipeImportModal";
 
 import { gql, useLazyQuery, useMutation, useQuery } from "@apollo/client";
 import {
@@ -17,6 +18,7 @@ import { useI18n } from "@/lib/i18nContext";
 import { operatorMessage } from "@/lib/operatorMessage";
 import { shopExperienceForArchetype, type StockExperienceSection } from "@/lib/bms/shopExperience";
 import { POLICY_REQUIRED_CAPABILITY, PRODUCT_STOCK_POLICIES } from "@/lib/bms/productStockPolicyOptions";
+import { FOOD_COST_WORKBOOK } from "@/lib/learning/downloads";
 import styles from "./page.module.css";
 import type { RecipeCostAssumptions } from "@/lib/bms/recipeCosting";
 
@@ -258,6 +260,7 @@ export default function StockModelsPage() {
   const canView = can("product.view");
   const canEdit = can("product.edit");
   const [selectedSku, setSelectedSku] = useState<string | null>(null);
+  const [recipeImportOpen, setRecipeImportOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [recipeOpen, setRecipeOpen] = useState(false);
   const [costRecipeId, setCostRecipeId] = useState<string | null>(null);
@@ -689,6 +692,8 @@ export default function StockModelsPage() {
       <h1>{t("admin_stock.title")}</h1>
       <p>{t("admin_stock.subtitle")}</p>
       <Button href="/learn/recipe-food-cost" target="_blank" rel="noopener noreferrer" style={{ marginTop: 12 }}>{t("admin_stock.food_cost_guide")}</Button>
+      <Button href={FOOD_COST_WORKBOOK} download style={{ marginTop: 12, marginInlineStart: 8 }}>{t("admin_stock.food_cost_workbook")}</Button>
+      {canEdit && <Button type="primary" onClick={() => setRecipeImportOpen(true)} style={{ marginTop: 12, marginInlineStart: 8 }}>{t("recipe_import.open")}</Button>}
     </section>
 
     <section>
@@ -1173,5 +1178,11 @@ export default function StockModelsPage() {
         </Space>
       </Form>
     </Modal>
+    <RecipeImportModal open={recipeImportOpen} onClose={() => setRecipeImportOpen(false)} onImported={(sku) => {
+      // Show the imported menu behind the result, so closing the dialog lands on its recipe.
+      setSearch(sku);
+      void loadProducts({ variables: { search: sku } });
+      if (selectedSku === sku) void model.refetch(); else setSelectedSku(sku);
+    }} />
   </div>;
 }

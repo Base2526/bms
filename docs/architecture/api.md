@@ -1050,6 +1050,11 @@ Recipe planning (`10.63`): `bmsRecipeCostEstimate(recipeId: ID!)` requires `prod
 tenant from context. Missing/foreign ids return null; malformed UUIDs are `BAD_USER_INPUT`. Output
 includes version, current-catalog observation time, leaf cost provenance, known subtotal, missing
 ingredient count and nullable complete batch/unit totals. It never writes or supplies bill costs.
+`bmsImportRecipeWorkbook(cells, commit, previewToken, updateCostSkus, acknowledgeWarnings)` needs `product.edit`. The browser
+sends only the known cells of the workbook; the server validates and recalculates them. `commit: false` writes nothing. A commit
+needs the token of the preview that was confirmed; otherwise it returns `CHANGED` with a new preview. Issues carry a code, a cell
+and parameters, and `recipeWorkbookMessages.ts` words them.
+
 `bmsUpsertProductRecipe` adds optional `costAssumptions { labor electricity gas }`, each null or
 `{quantity rate source}`. Omission preserves existing assumptions; explicit null clears all; a provided
 object replaces all three categories. These are whole-batch values INCLUDING child preparation;

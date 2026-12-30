@@ -21,6 +21,7 @@ import {
   upsertProductModifier,
   upsertProductRecipe,
 } from "@/lib/bms/productRecipes";
+import { importRecipeWorkbook } from "@/lib/bms/recipeWorkbookImport";
 import { listProductBundleItems, setProductBundleItems } from "@/lib/bms/productBundles";
 import {
   listKitchenTickets,
@@ -234,6 +235,15 @@ export const bmsStockCapabilityResolvers = {
         return result;
       } catch (error) {
         badInput(error, "บันทึกสูตรไม่สำเร็จ");
+      }
+    },
+    async bmsImportRecipeWorkbook(_p: unknown, args: { cells: any[]; commit?: boolean; previewToken?: string | null; updateCostSkus?: string[] | null; acknowledgeWarnings?: boolean | null }, ctx: any) {
+      // Creates products and recipe versions, so it needs what both of those screens need. The service audits inside its transaction.
+      await requirePermission(ctx, "product.edit");
+      try {
+        return await importRecipeWorkbook(getTenantId(ctx), args, { commit: args.commit === true, editorId: String(requireAuth(ctx).author_id) });
+      } catch (error) {
+        badInput(error, "นำเข้าสูตรไม่สำเร็จ");
       }
     },
     async bmsSetProductBundleItems(

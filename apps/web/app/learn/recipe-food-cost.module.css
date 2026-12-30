@@ -14,6 +14,26 @@
 .table tbody tr:last-child>*{border-bottom:0}
 .total>*{background:var(--learn-soft);font-weight:750}
 .note{margin:10px 0 0;color:var(--app-text-secondary);font-size:13px;line-height:1.75}
+.steps{display:grid;gap:8px;margin:12px 0;padding-left:22px;font-size:14px;line-height:1.75}
+.path{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:0;padding:0;list-style:none}
+.path li{display:flex;gap:10px;padding:12px;border:1px solid var(--app-border);border-radius:10px;background:var(--app-bg)}
+.path li>b{flex:none;width:24px;height:24px;border-radius:50%;background:var(--learn-soft);color:var(--learn-accent);font-size:13px;line-height:24px;text-align:center}
+.path strong{display:block;font-size:14px;line-height:1.7}
+.path span{color:var(--app-text-secondary);font-size:12px;line-height:1.65}
+.overview p a.inlineLink{color:var(--learn-accent);font-weight:700;text-decoration:underline;text-underline-offset:3px}
+.proof{display:flex;flex-wrap:wrap;gap:8px 32px;margin:14px 0 0;font-size:13px;line-height:1.7}
+.proof dt{color:var(--app-text-secondary);font-size:12px}
+.proof dd{margin:0;font-variant-numeric:tabular-nums}
+.proof span,.kept span{color:#15803d;font-weight:700}
+:global(html.dark) .proof span,:global(html.dark) .kept span{color:#4ade80}
+.issues{margin:0;padding:0;list-style:none;border:1px solid var(--app-border);border-radius:10px;font-size:13px;line-height:1.7}
+.issues li{display:grid;grid-template-columns:44px minmax(0,.7fr) minmax(0,1.2fr) minmax(0,1.4fr);gap:12px;padding:10px 12px}
+.issues li+li{border-top:1px solid var(--app-border)}
+.issues b{color:#b91c1c}
+:global(html.dark) .issues b{color:#f87171}
+.issues span:last-child{color:var(--app-text-secondary)}
+.kept{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 20px;margin:0 0 16px;padding:0;list-style:none;font-size:13px;line-height:1.7}
+.actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px}
 .screens{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:14px;align-items:start}
 .screens figure:nth-child(3){grid-column:2;grid-row:1/span 2}
 .screens figure:nth-child(4){grid-column:1/-1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:center}
@@ -29,7 +49,7 @@
 .flow li small{font-size:11px}
 :global(html.dark) .flow li{background:var(--app-surface)}
 :global(html.dark) .flow li strong{color:var(--app-text)}
-@media(max-width:760px){.section{padding:15px}.formulas{grid-template-columns:minmax(0,1fr)}.screens,.screens figure:nth-child(4){grid-template-columns:minmax(0,1fr)}.screens figure:nth-child(3){grid-column:auto;grid-row:auto}.table{min-width:0;font-size:12px}.table th,.table td{padding:8px 5px}.table thead th{font-size:11px}}
+@media(max-width:760px){.path{grid-template-columns:minmax(0,1fr)}.kept{grid-template-columns:minmax(0,1fr)}.issues li{grid-template-columns:36px minmax(0,1fr);gap:2px 8px}.issues li>b{grid-row:1/span 3}.issues li>span{grid-column:2}.section{padding:15px}.formulas{grid-template-columns:minmax(0,1fr)}.screens,.screens figure:nth-child(4){grid-template-columns:minmax(0,1fr)}.screens figure:nth-child(3){grid-column:auto;grid-row:auto}.table{min-width:0;font-size:12px}.table th,.table td{padding:8px 5px}.table thead th{font-size:11px}}
 /* The shared audience cards use 9-10px text. Keep this guide readable without restyling the others. */
 .overview ul li{font-size:12px}
 .overview blockquote{font-size:13px}

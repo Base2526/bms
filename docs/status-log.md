@@ -1872,3 +1872,22 @@ already at `FALSE` need their owner's decision. Rules: [pos.md § Blind close](b
   the second-payment question, unknown gross profit, "not refunded yet" after voiding a QR bill, and the billing page without internal notes.
 - Clips 11 and 26 now say what a damaged return does: it goes back to sellable stock first, then a supervisor cuts it on the Wastage page.
 - Wording was compared with source, not with the signed-in live site.
+
+**Food cost Excel exercise (2026-12-30; branch `claude/food-cost-workbook`, no migration, not deployed).**
+- `/learn/recipe-food-cost` and the Stock models page offer a Thai workbook: 25 questions to work out by hand, a place to type what BMS
+  shows, live answers and an own-menu sheet. Rebuilt with `scripts/build-food-cost-workbook.py`.
+- Two contracts tie the committed file to the calculators and to a real import, purchase and sale on a throwaway database.
+- The manual and lesson said the purchase average avoids the 2-decimal cost limit. Purchase order prices have the same limit; both now say so.
+
+**Excel recipe import (2026-12-30; branch `claude/food-cost-workbook`, no migration, not deployed).**
+- Stock models → Import a recipe from Excel takes the own-menu sheet of that workbook. It lists every wrong cell with the value found and
+  the fix, compares each result in the file with a fresh BMS calculation, and shows what this shop's own costs, price and VAT will give.
+- One transaction creates drafts, the recipe and the audit row. Shop costs change only when chosen; a menu with a recipe gets a waiting
+  version; a shop that changed since the preview is shown again. The browser's figures are never trusted.
+- Found while testing: the recipe screen showed no food cost % for a draft menu, because the shared price lookup skips drafts. It now
+  reads a draft's price for planning only; selling still ignores it.
+- Decisions D1–D3 and the rules: [requirements](business/recipe-excel-import-requirements-th.md).
+- The pure test list had reached the Windows command-length limit, so `run-contract-tests.mjs` now runs long lists in batches and merges
+  exit code, counts and TAP. A batch that dies leaves the merged result marked unfinished.
+- `/learn/recipe-food-cost` now leads with the Excel exercise: four steps under the hero, an import section, an eleventh lesson
+  (`recipe-excel-import`) and two import screens per language. The 12-step narrated Flow is unchanged. Not deployed.

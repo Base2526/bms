@@ -29,7 +29,12 @@ try {
     const response = await page.goto(`${base}/restaurant`);
     assert.equal(response.status(), 200);
     const guide = page.locator("[data-restaurant-guide]");
-    await guide.waitFor();
+    // While the page streams in, a hidden copy can sit beside the visible guide. Exactly one visible
+    // guide must remain, so a copy that never goes away still fails here.
+    await page.waitForFunction(() => {
+      const guides = document.querySelectorAll("[data-restaurant-guide]");
+      return guides.length === 1 && guides[0].checkVisibility();
+    });
     await guide.locator('a[href="/shop-signup"]').waitFor();
     assert.ok((await page.locator('link[rel="canonical"]').getAttribute("href")).endsWith("/restaurant"));
     assert.ok(await page.locator('meta[name="description"]').getAttribute("content"));

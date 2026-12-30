@@ -335,6 +335,8 @@ export const WORK_ASSISTANT_QUESTION_CORPUS: readonly CorpusCase[] = [
   { q: "ตั้งราคาจาก food cost ยังไง", locale: "th", context: GUIDES, expect: "answer", expectTop: "inventory.recipe-food-cost", origin: "coverage" },
   { q: "ใส่ yield ของวัตถุดิบยังไง", locale: "th", context: GUIDES, expect: "answer", expectTop: "inventory.recipe-food-cost", origin: "coverage" },
   { q: "q-factor ใส่ตรงไหน", locale: "th", context: GUIDES, expect: "answer", expectTop: "inventory.recipe-food-cost", origin: "coverage" },
+  { q: "นำเข้าสูตรจาก Excel ยังไง", locale: "th", context: GUIDES, expect: "answer", expectTop: "inventory.recipe-food-cost", origin: "coverage" },
+  { q: "how do I import a recipe from Excel", locale: "en", context: GUIDES, expect: "answer", expectTop: "inventory.recipe-food-cost", origin: "coverage" },
   { q: "how do I see food cost percent", locale: "en", context: GUIDES, expect: "answer", expectTop: "inventory.recipe-food-cost", origin: "coverage" },
   { q: "where do I enter ingredient yield", locale: "en", context: GUIDES, expect: "answer", expectTop: "inventory.recipe-food-cost", origin: "coverage" },
   { q: "how do I set the q-factor", locale: "en", context: GUIDES, expect: "answer", expectTop: "inventory.recipe-food-cost", origin: "coverage" },
