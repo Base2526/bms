@@ -2,11 +2,13 @@
 "use client";
 
 import { useUiText } from "@/lib/useUiText";
+import { useIsMobile } from "@/app/hooks/useMediaQuery";
 import React, { useMemo, useState } from "react";
 import { Input, Upload, Button, Table, Space, Modal, message, Popconfirm, Image } from "antd";
-import { UploadOutlined } from "@ant-design/icons";
+import { FileImageOutlined, FileOutlined, FilePdfOutlined, FileZipOutlined, HddOutlined, UploadOutlined } from "@ant-design/icons";
 import Link from "next/link";
 import { useQuery, useMutation } from "@apollo/client";
+import styles from "./file-preview.module.css";
 // import { Q_FILES_PAGED, M_DELETE_FILE, M_DELETE_FILES, M_RENAME_FILE } from "@/graphql/files";
 
 // graphql/files.ts
@@ -41,8 +43,88 @@ type FileRow = {
   thumb?: string | null;
 };
 
+const FILE_PREVIEWS = {
+  dmg: { Icon: HddOutlined, className: styles.dmg },
+  pdf: { Icon: FilePdfOutlined, className: styles.pdf },
+  zip: { Icon: FileZipOutlined, className: styles.zip },
+};
+
+// Add the detail columns after the visible area reserved for selection, preview and name.
+const MOBILE_DETAIL_WIDTHS = { type: 196, size: 104, created: 152, actions: 208 };
+const MOBILE_DETAILS_WIDTH = Object.values(MOBILE_DETAIL_WIDTHS).reduce((sum, width) => sum + width, 0);
+
+type PreviewKind = "image" | "file" | keyof typeof FILE_PREVIEWS;
+
+function getPreviewKind(file: FileRow): PreviewKind {
+  const mime = file.mimetype?.split(";", 1)[0].trim().toLowerCase();
+  if (file.thumb || mime?.startsWith("image/")) return "image";
+
+  switch (mime) {
+    case "application/x-apple-diskimage": return "dmg";
+    case "application/pdf": return "pdf";
+    case "application/zip":
+    case "application/x-zip-compressed": return "zip";
+  }
+
+  // Legacy uploads can have only an extension and a generic MIME type.
+  if (!mime || mime === "application/octet-stream") {
+    const filename = file.original_name || file.filename;
+    const extension = filename.match(/\.([a-z0-9]+)$/i)?.[1].toLowerCase();
+    if (extension === "dmg" || extension === "pdf" || extension === "zip") return extension;
+    if (/\.(avif|bmp|gif|ico|jpe?g|png|svg|webp)$/i.test(filename)) return "image";
+  }
+
+  return "file";
+}
+
+function FileThumbnail({ src, originalSrc, errorLabel }: { src: string; originalSrc: string; errorLabel: string }) {
+  const [failed, setFailed] = useState(false);
+
+  if (!src || failed) {
+    return (
+      <div className={`${styles.tile} ${styles.imageError}`}>
+        <FileImageOutlined aria-hidden="true" />
+        <span>{errorLabel}</span>
+      </div>
+    );
+  }
+
+  return (
+    <Image
+      src={src}
+      alt=""
+      width={64}
+      height={64}
+      className={styles.thumbnail}
+      preview={{ src: originalSrc || src }}
+      onError={() => setFailed(true)}
+    />
+  );
+}
+
+function FilePreview({ file, imageErrorLabel }: { file: FileRow; imageErrorLabel: string }) {
+  const kind = getPreviewKind(file);
+  if (kind === "image") {
+    const src = file.thumb || file.url;
+    return <FileThumbnail key={src} src={src} originalSrc={file.url} errorLabel={imageErrorLabel} />;
+  }
+
+  if (kind === "file") {
+    return <div className={styles.tile}><FileOutlined aria-hidden="true" /></div>;
+  }
+
+  const { Icon, className } = FILE_PREVIEWS[kind];
+  return (
+    <div className={`${styles.tile} ${className}`}>
+      <Icon aria-hidden="true" />
+      <span className={styles.extension}>{kind.toUpperCase()}</span>
+    </div>
+  );
+}
+
 export default function FilesPage(){
   const uiText = useUiText();
+  const isMobile = useIsMobile();
   const [q,setQ] = useState("");
   const [page,setPage] = useState(1);
   const [pageSize,setPageSize] = useState(20);
@@ -115,24 +197,42 @@ export default function FilesPage(){
       title: uiText("admin_ui.en_preview_f1fbb"),
       dataIndex: "thumb",
       key: "thumb",
-      render: (_: any, r: FileRow) =>{
-        return r.url ? (
-          <Image src={r.url} alt="" width={64} height={64} style={{ objectFit:'cover', borderRadius:6 }} />
-        ) : (
-          <div style={{ width:64, height:64, borderRadius:6, background:'var(--app-surface-2)', display:'flex', alignItems:'center', justifyContent:'center' }}>
-            <span style={{ color:'var(--app-muted)', fontSize:12 }}>{uiText("admin_ui.en_no_preview_00a6e")}</span>
-          </div>
-        )
-      },
-      width: 90,
+      render: (_: unknown, file: FileRow) => (
+        <FilePreview file={file} imageErrorLabel={uiText("admin_ui.file_image_load_failed")} />
+      ),
+      width: isMobile ? 88 : 90,
+      className: isMobile ? styles.mobilePreviewColumn : undefined,
     },
-    { title:uiText("admin_ui.en_name_709a2"), dataIndex:"original_name", key:"original_name", render:(v: string|null, r:FileRow)=> v || r.filename },
-    { title:uiText("admin_ui.en_type_3deb7"), dataIndex:"mimetype", key:"mimetype" },
-    { title:uiText("admin_ui.en_size_b7152"), dataIndex:"size", key:"size", render:(v:number)=> (v/1024).toFixed(1)+" KB" },
-    { title:uiText("admin_ui.en_created_accf4"), dataIndex:"created_at", key:"created_at" },
+    {
+      title: uiText("admin_ui.en_name_709a2"),
+      dataIndex: "original_name",
+      key: "original_name",
+      className: isMobile ? styles.mobileNameColumn : undefined,
+      render: (name: string | null, file: FileRow) => name || file.filename,
+    },
+    {
+      title: uiText("admin_ui.en_type_3deb7"),
+      dataIndex: "mimetype",
+      key: "mimetype",
+      width: isMobile ? MOBILE_DETAIL_WIDTHS.type : undefined,
+    },
+    {
+      title: uiText("admin_ui.en_size_b7152"),
+      dataIndex: "size",
+      key: "size",
+      width: isMobile ? MOBILE_DETAIL_WIDTHS.size : undefined,
+      render: (size: number) => (size / 1024).toFixed(1) + " KB",
+    },
+    {
+      title: uiText("admin_ui.en_created_accf4"),
+      dataIndex: "created_at",
+      key: "created_at",
+      width: isMobile ? MOBILE_DETAIL_WIDTHS.created : undefined,
+    },
     {
       title:uiText("admin_ui.en_actions_c3cd6"),
       key:"actions",
+      width: isMobile ? MOBILE_DETAIL_WIDTHS.actions : undefined,
       render: (_:any, r:FileRow)=> (
         <Space>
           <Link href={`${r.url}?mode=download`}>{uiText("admin_ui.en_download_a479c")}</Link>
@@ -143,7 +243,7 @@ export default function FilesPage(){
         </Space>
       )
     },
-  ],[uiText, ]);
+  ],[uiText, isMobile]);
 
   const rowSelection = {
     selectedRowKeys,
@@ -180,12 +280,15 @@ export default function FilesPage(){
         </Button>
       </Space>
 
+      {isMobile && <p className={styles.scrollHint}>{uiText("admin_ui.file_table_scroll_hint")}</p>}
       <Table
         rowKey="id"
         loading={loading}
         columns={columns as any}
         dataSource={items}
         rowSelection={rowSelection}
+        tableLayout={isMobile ? "fixed" : undefined}
+        scroll={{ x: isMobile ? `calc(100% + ${MOBILE_DETAILS_WIDTH}px)` : 720 }}
         pagination={{
           current: page,
           pageSize,

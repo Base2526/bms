@@ -367,6 +367,8 @@ const en = {
     en_renamed_e5ad1: "Renamed",
     en_rename_failed_85aa4: "Rename failed",
     en_no_preview_00a6e: "no preview",
+    file_image_load_failed: "Image failed to load",
+    file_table_scroll_hint: "Scroll the table horizontally to see more columns",
     en_rename_d3f4c: "Rename",
     en_delete_this_file_3cf37: "Delete this file?",
     en_uploaded_80c49: "Uploaded",

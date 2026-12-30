@@ -1,0 +1,69 @@
+.tile {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 4px;
+  width: 64px;
+  height: 64px;
+  border: 1px solid var(--app-border);
+  border-radius: 8px;
+  background: var(--app-surface-2);
+  color: var(--app-muted);
+  font-size: 22px;
+}
+
+.dmg,
+.pdf,
+.zip {
+  border-color: color-mix(in srgb, var(--file-accent) 17%, var(--app-surface));
+  background: color-mix(in srgb, var(--file-accent) 9%, var(--app-surface));
+  color: var(--file-accent);
+}
+
+.dmg { --file-accent: #145dc2; }
+.pdf { --file-accent: #a72b34; }
+.zip { --file-accent: #855300; }
+
+:global(html.dark) .dmg { --file-accent: #9bc7ff; }
+:global(html.dark) .pdf { --file-accent: #ffabb2; }
+:global(html.dark) .zip { --file-accent: #ffd08a; }
+
+.extension {
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.04em;
+}
+
+.thumbnail {
+  border-radius: 8px;
+  object-fit: cover;
+}
+
+.imageError {
+  grid-template-columns: minmax(0, 1fr);
+  padding-inline: 4px;
+  font-size: 11px;
+  line-height: 1.15;
+  text-align: center;
+}
+
+.imageError svg {
+  width: 16px;
+  height: 16px;
+}
+
+.mobilePreviewColumn:global(.ant-table-cell),
+.mobileNameColumn:global(.ant-table-cell) {
+  padding-inline: 12px;
+}
+
+.mobileNameColumn:global(.ant-table-cell) {
+  overflow-wrap: anywhere;
+}
+
+.scrollHint {
+  margin: 8px 0;
+  color: var(--text-muted);
+  font-size: 12px;
+}
