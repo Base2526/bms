@@ -4,10 +4,10 @@ import test from "node:test";
 import { stockQtyForUsable } from "../apps/web/lib/bms/recipeDefinition.ts";
 import { calculateRecipeCostEstimate } from "../apps/web/lib/bms/recipeCosting.ts";
 import { calculatePricePlan } from "../apps/web/lib/bms/restaurantPricePlanning.ts";
-import { parseProductImportWorkbook } from "../apps/web/lib/bms/productImportWorkbook.ts";
+import { evaluateRecipeWorkbook, readRecipeWorkbookCells } from "../apps/web/lib/bms/recipeWorkbook.ts";
 import { FOOD_COST_WORKBOOK } from "../apps/web/lib/learning/downloads.ts";
 import { recipeFoodCostExample as example } from "../apps/web/lib/learning/recipeFoodCostFlow.ts";
-import { KEY, OWN, TASK, WORK, answers, evaluateFormulas, foodCostWorkbook, formulasOf, givens, receipts, taskItems } from "./testing/foodCostWorkbook.mts";
+import { KEY, TASK, WORK, answers, evaluateFormulas, foodCostWorkbook, formulasOf, givens, receipts, taskItems } from "./testing/foodCostWorkbook.mts";
 
 // The file is a promise to the reader: work it out by hand, and BMS shows the same number.
 // A change to the calculators or to the generator that breaks the promise fails here.
@@ -78,31 +78,15 @@ test("the exercise starts empty, marks right and wrong answers and never shows t
   assert.equal(result.get(`${WORK}!F2`), "24/25"); assert.equal(result.get(`${WORK}!F${rows[8]}`), "ไม่ตรง"); assert.equal(result.get(`${WORK}!G2`), "0/25");
 });
 
-test("the visitor's own menu uses the 2-decimal cost BMS accepts and says how far that moves the result", () => {
-  const sheet = book.Sheets[OWN], value = (ref: string) => sheet[ref]?.v as number;
-  const ingredients = [5, 6, 7, 8].map((row) => {
-    const qty = quantity(value(`B${row}`), typeof sheet[`C${row}`]?.v === "number" ? value(`C${row}`) : null);
-    assert.equal(value(`D${row}`), qty); assert.equal(value(`H${row}`), Number(value(`H${row}`).toFixed(2)));
-    return { sku: `I${row}`, size: "STD", qty, unitCost: String(value(`H${row}`)) };
-  });
-  const cost = calculateRecipeCostEstimate({ outputQty: value("B19"), assumptions: { qFactor: { percent: value("B20"), source } }, ingredients });
-  const [price] = calculatePricePlan({ recipeId: "00000000-0000-4000-8000-000000000001", assumptionSource: source, dailyFixedCost: null, dailyTargetProfit: 0,
-    scenarios: [{ label: "own", price: value("B21"), vatMode: "INCLUSIVE", vatPercent: value("B23"), gpPercent: 0, gpBasis: "NET_REVENUE", extraUnitCost: 0, expectedDailyUnits: null, targetMarginPercent: null, targetFoodCostPercent: value("B24") }] }, null, cost.foodUnitCost);
-  assert.deepEqual([19, 20, 21, 22, 23, 24].map((row) => value(`G${row}`)),
-    [cost.ingredientBatchCost, cost.qFactor!.batchCost, cost.foodUnitCost, price.netRevenue, price.foodCostPercent, price.targetFoodCostPrice]);
-  // Rice at 45 baht per kilogram is 0.045 per gram: the row that shows the limit.
-  assert.deepEqual([value("G5"), value("H5"), value("J5")], [0.045, 0.05, 0.1111]);
-});
-
-test("the same file imports the five products of the exercise", () => {
-  const rows = parseProductImportWorkbook(book);
-  assert.equal(rows.length, 5);
-  for (const [index, item] of items.entries()) {
-    assert.deepEqual([rows[index].sku, rows[index].cost_price, rows[index].stock_policy, rows[index].variant_codes], [item.sku, item.cost, "DIRECT", ["STD"]]);
-  }
-  assert.deepEqual([rows[4].price, rows[4].stock_policy, rows[4].vat_category], [given["ราคาหน้าร้าน"], "RECIPE", "V"]);
-  assert.ok(rows.every((row) => row.sku.startsWith("DEMO-FC-")), "never collides with a shop's own SKU");
-  assert.equal(formulasOf(book.Sheets.Products).length, 0);
+test("the importable sheet starts as the exercise and gives the same answers", () => {
+  const { issues, input, comparison } = evaluateRecipeWorkbook(readRecipeWorkbookCells(book));
+  assert.deepEqual(issues, []);
+  assert.deepEqual(input!.ingredients.map(({ sku, usable, yieldPercent, unitCost }) => ({ sku, usable, yieldPercent, cost: unitCost })), items);
+  assert.deepEqual(comparison.map((row) => row.bms), [key[1], 100, 1, key[2], key[7], key[8], key[9], key[10], key[11], key[12]]);
+  assert.ok(comparison.every((row) => row.matches));
+  assert.equal(input!.menu.price, given["ราคาหน้าร้าน"]);
+  assert.ok([input!.menu.sku, ...input!.ingredients.map((row) => row.sku)].every((sku) => sku.startsWith("DEMO-FC-")), "never collides with a shop's own SKU");
+  assert.ok(!book.SheetNames.includes("Products"), "one way in, not two");
 });
 
 test("the guide and the recipe screen offer the file that is committed", () => {

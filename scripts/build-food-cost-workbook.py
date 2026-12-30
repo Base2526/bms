@@ -203,8 +203,8 @@ for heading, lines in [
         f"เปิดชีต “{TASK}” ดูราคาวัตถุดิบ สูตร และราคาขาย",
         f"เปิดชีต “{WORK}” คิดเอง แล้วกรอกคำตอบในช่องสีเหลือง ช่องผลตรวจจะบอกทันทีว่าตรงหรือไม่",
         f"ข้อไหนไม่ตรง เปิดชีต “{KEY}” ดูวิธีคิดทีละขั้น คลิกที่คำตอบจะเห็นสูตร Excel จริง",
-        f"กรอกข้อมูลชุดเดียวกันใน BMS ตามขั้นตอนท้ายชีต “{TASK}” แล้วพิมพ์ตัวเลขที่ BMS แสดงลงช่องสีฟ้า",
-        f"พร้อมแล้วลองเมนูของร้านคุณในชีต “{OWN}”",
+        f"นำเข้าไฟล์นี้ใน BMS ตามขั้นตอนท้ายชีต “{TASK}” แล้วพิมพ์ตัวเลขที่ BMS แสดงลงช่องสีฟ้า",
+        f"แก้ตัวเลขหรือเปลี่ยนเป็นเมนูของร้านในชีต “{OWN}” แล้วนำเข้าอีกครั้ง BMS จะตรวจทุกช่องและเทียบผลให้ก่อนบันทึก",
     ]),
     ("กติกาการปัดเศษ (BMS ใช้แบบเดียวกัน)", [
         "จำนวนตัดสต็อกปัดขึ้นเป็นหน่วยเต็มเสมอ เช่น 133.33 เป็น 134",
@@ -216,7 +216,7 @@ for heading, lines in [
         "ตอนที่ 1 และ 2 เป็นการคำนวณเพื่อวางแผน ไม่ตัดสต็อกและไม่เปลี่ยนราคาขาย",
         "BMS รับต้นทุนต่อหน่วยทศนิยมไม่เกิน 2 ตำแหน่ง ของกิโลละ 45 บาท (กรัมละ 0.045) จึงต้องปัดก่อนกรอก ชีตเมนูของคุณจะเตือนและบอกว่าคลาดเท่าไร",
         "ราคา Yield และ Q-Factor ทั้งหมดเป็นข้อมูลสมมติ ไม่ใช่ค่ามาตรฐาน ร้านต้องชั่งและดูบิลของตัวเอง",
-        "ชีต Products มีไว้อัปโหลดเข้า BMS อย่าเปลี่ยนชื่อชีตหรือหัวคอลัมน์",
+        f"BMS นำเข้าเฉพาะชีต “{OWN}” อย่าเปลี่ยนชื่อชีต หัวตาราง หรือตำแหน่งช่อง",
         "ชีตล็อกไว้กันพิมพ์ทับ ไม่มีรหัสผ่าน ปลดได้ที่ Review → Unprotect Sheet",
     ]),
 ]:
@@ -271,10 +271,9 @@ for i, (index, amount, cost, note) in enumerate(RECEIPTS):
 r = RECEIPT_ROW + len(RECEIPTS)
 ws.write(r, 0, "กรอกข้อมูลชุดนี้ใน BMS", h2)
 steps = [
-    "สินค้า → นำเข้า → อัปโหลดไฟล์ Excel นี้ทั้งไฟล์ BMS อ่านเฉพาะชีต Products ตรวจตัวอย่างว่ามี 5 รายการและไม่มีแถวแดง แล้วยืนยัน",
-    "รูปแบบสต็อก → เปิดความสามารถ สูตร (ถ้ายังไม่เปิด) → ค้นหา DEMO-FC-FRIEDRICE → สูตรใหม่ → ได้ผลผลิต 1",
-    "เพิ่มวัตถุดิบ 4 บรรทัด ไซซ์ STD ทุกตัว กุ้ง: Yield 60 ใช้ได้จริง 80 · ผัก: Yield 80 ใช้ได้จริง 40 · ข้าว: จำนวน 100 · ไข่: จำนวน 1",
-    "ในต้นทุนประมาณการสูตร ใส่ค่าแรง 5 และ 60 · ไฟฟ้า 0 และ 0 · แก๊ส 0.028 และ 30 · Q-Factor 5 ใส่ที่มาว่า “แบบฝึก” ทุกช่อง แล้วบันทึก",
+    "รูปแบบสต็อก → เปิดความสามารถ สูตร (ถ้ายังไม่เปิด) → นำเข้าสูตรจาก Excel → เลือกไฟล์นี้ทั้งไฟล์",
+    f"BMS อ่านชีต “{OWN}” ตรวจทุกช่อง แล้วเทียบผลกับไฟล์ เมื่อตรงทุกบรรทัด กดยืนยัน จะได้วัตถุดิบ 4 รายการ เมนู และสูตร เป็นฉบับร่าง",
+    "เปิดสูตร DEMO-FC-FRIEDRICE เพิ่มค่าแรง 5 และ 60 · ไฟฟ้า 0 และ 0 · แก๊ส 0.028 และ 30 ใส่ที่มาว่า “แบบฝึก” ทุกช่อง แล้วบันทึก (ไฟล์นำเข้าไม่มีค่าแรงและแก๊ส)",
     "กางแถวสูตร กด ต้นทุนประมาณการสูตร เทียบข้อ 3 ถึง 9 และข้อ 13",
     "กด จำลองราคาและจุดคุ้มทุน ใส่ที่มาว่า “แบบฝึก” แล้วเพิ่ม 3 สถานการณ์: 139 ราคารวม VAT 7 · 139 ไม่มี VAT ขาย · 179 ราคารวม VAT 7, GP 30 ฐานยอดลูกค้าจ่ายรวม VAT, ต้นทุนผันแปรเพิ่ม 5 ใส่เป้า Food cost 35 ทุกสถานการณ์ แล้วเทียบข้อ 10 ถึง 19",
     "ตอนที่ 3: สร้างใบสั่งซื้อและรับของเข้าสาขาเดียวกันตามตารางด้านบน กุ้งต้องแยก 2 ใบ แล้วเทียบข้อ 20 ถึง 22 โดยเลือกฐานต้นทุนของสาขานั้น",
@@ -332,87 +331,95 @@ work.conditional_format(f"F{first}:G{last}", {"type": "cell", "criteria": "==", 
 work.conditional_format(f"F{first}:G{last}", {"type": "cell", "criteria": "==", "value": '"ใส่ตัวเลข"', "format": wrong})
 work.repeat_rows(3); key.repeat_rows(3)
 
-# ---- your own menu -------------------------------------------------------------------------
-ws = sheet(OWN, [26, 13, 11, 13, 14, 15, 15, 15, 14, 17])
-ws.write("A1", "ลองกับเมนูของร้านคุณ", title); ws.set_row(0, 30)
-ws.merge_range("A2:J2", "พิมพ์ทับช่องสีเหลือง แถวที่ไม่ใช้ให้ลบข้อมูลให้ว่าง ตัวอย่างที่ใส่ไว้คือข้าวไข่เจียวหมูสับ ผลเทียบกับ BMS เมื่อเลือกฐาน ต้นทุนราคากลาง (วางแผน)", sub)
+# ---- your own menu: the only sheet BMS imports ----------------------------------------------
+# apps/web/lib/bms/recipeWorkbook.ts reads these positions. Moving a cell needs a new VERSION on both sides.
+VERSION = "BMS-RECIPE-1"
+ws = sheet(OWN, [24, 28, 11, 11, 11, 12, 12, 12, 13, 13, 13, 12])
+ws.write("A1", "เมนูของคุณ: แก้ช่องเหลือง แล้วนำเข้า BMS", title); ws.set_row(0, 30)
+ws.write("L1", VERSION, fmt(font_size=9, font_color="#64748B", align="right"))
+ws.merge_range("A2:L2", "ใส่ข้าวผัดกุ้งไว้ให้เป็นตัวอย่าง ผลจึงเท่ากับชีตเฉลย เปลี่ยนตัวเลขหรือเปลี่ยนเป็นเมนูของร้านได้ แถวที่ไม่ใช้ให้ปล่อยว่างทั้งแถว "
+               "อัปโหลดไฟล์นี้ที่ BMS → รูปแบบสต็อก → นำเข้าสูตรจาก Excel", sub)
 ws.set_row(1, 34)
-for c, text in enumerate(["วัตถุดิบ", "ใช้ได้จริง", "Yield % (ว่าง = 100)", "จำนวนตัดสต็อก", "ราคาที่ซื้อ (บาท)", "ได้กี่หน่วย เช่น 1,000 กรัม", "ต้นทุนจริงต่อหน่วย", "กรอกใน BMS (2 ตำแหน่ง)", "ต้นทุนในสูตร", "ปัดแล้วคลาด"]):
+for c, text in enumerate(["SKU", "วัตถุดิบ", "หน่วย", "ใช้ได้จริง", "Yield % (ว่าง = 100)", "จำนวนตัดสต็อก", "ราคาที่ซื้อ (บาท)", "ได้กี่หน่วย",
+                          "ต้นทุนจริงต่อหน่วย", "ต้นทุนใน BMS", "ต้นทุนในสูตร", "ปัดแล้วคลาด"]):
     ws.write(3, c, text, head)
 ws.set_row(3, 48)
-own = [("ข้าวสาร", 100, None, 45, 1000), ("ไข่ไก่", 2, None, 135, 30), ("หมูสับ", 50, None, 160, 1000), ("ต้นหอม", 8, 80, 60, 1000)]
+own = [(sku, name, unit, usable, yld, *buy) for (sku, name, unit, usable, yld, _), buy in zip(ITEMS, [(280, 1000), (40, 1000), (135, 30), (50, 1000)])]
 O1, ON = 5, 16
 own_total = own_exact = F(0)
+free = lambda f, **k: num(f, bg_color=YELLOW, locked=False, **k)
+text_in = fmt(**CELL, bg_color=YELLOW, locked=False, num_format="@")
 for r in range(O1, ON + 1):
     data = own[r - O1] if r - O1 < len(own) else None
-    for c in range(3):
-        style = fmt(**CELL, bg_color=YELLOW, locked=False) if c == 0 else num("#,##0.##" if c == 2 else "#,##0", bg_color=YELLOW, locked=False)
-        ws.write(r - 1, c, data[c] if data and data[c] is not None else None, style)
-    for c in (4, 5):
-        ws.write(r - 1, c, data[c - 1] if data else None, num("#,##0.00" if c == 4 else "#,##0", bg_color=YELLOW, locked=False))
-    ready = f'OR(B{r}="",E{r}="",F{r}="")'
-    vals = ["", "", "", "", ""]
+    styles = [text_in, text_in, fmt(**CELL, bg_color=YELLOW, locked=False, align="center"), free("#,##0.######"), free("0.##"), free("#,##0.00"), free("#,##0.##")]
+    for c, value, style in zip((0, 1, 2, 3, 4, 6, 7), data or [None] * 7, styles):
+        ws.write(r - 1, c, value, style)
+    ready = f'OR(D{r}="",G{r}="",H{r}="")'
+    vals = [""] * 5
     if data:
-        _, usable, yld, price, units = data
+        _, _, _, usable, yld, price, units = data
         n, real = math.ceil(F(usable) * 100 / (yld or 100)), F(price, units)
         entered = r2(real)
         own_total += n * entered; own_exact += n * real
         vals = [n, real, entered, r2(n * entered), r2((entered / real - 1) * 100) / 100]
-    formula(ws, f"D{r}", f'IF(B{r}="","",ROUNDUP(ROUND(B{r}*100/IF(C{r}="",100,C{r}),6),0))', num("#,##0"), vals[0])
-    formula(ws, f"G{r}", f'IF({ready},"",E{r}/F{r})', num("0.000000"), vals[1])
-    formula(ws, f"H{r}", f'IF({ready},"",ROUND(E{r}/F{r},2))', num("0.00", bold=True), vals[2])
-    formula(ws, f"I{r}", f'IF({ready},"",ROUND(D{r}*H{r},2))', num("#,##0.00"), vals[3])
-    formula(ws, f"J{r}", f'IF({ready},"",ROUND(H{r}/G{r}-1,4))', num("+0.0%;-0.0%;0.0%"), vals[4])
-ws.conditional_format(f"J{O1}:J{ON}", {"type": "formula", "criteria": f'=AND(J{O1}<>"",ABS(N(J{O1}))>0.01)', "format": wrong})
-ws.data_validation(f"C{O1}:C{ON}", {"validate": "decimal", "criteria": "between", "minimum": 0.01, "maximum": 100, "ignore_blank": True, "error_title": "Yield", "error_message": "ใส่มากกว่า 0 และไม่เกิน 100"})
+    formula(ws, f"F{r}", f'IF(D{r}="","",ROUNDUP(ROUND(D{r}*100/IF(E{r}="",100,E{r}),6),0))', num("#,##0"), vals[0])
+    formula(ws, f"I{r}", f'IF({ready},"",G{r}/H{r})', num("0.000000"), vals[1])
+    formula(ws, f"J{r}", f'IF({ready},"",ROUND(ROUND(G{r}/H{r},9),2))', num("0.00", bold=True), vals[2])
+    formula(ws, f"K{r}", f'IF({ready},"",ROUND(F{r}*J{r},2))', num("#,##0.00"), vals[3])
+    formula(ws, f"L{r}", f'IF({ready},"",IF(I{r}=0,0,ROUND(J{r}/I{r}-1,4)))', num("+0.0%;-0.0%;0.0%"), vals[4])
+ws.conditional_format(f"L{O1}:L{ON}", {"type": "formula", "criteria": f'=AND(L{O1}<>"",ABS(N(L{O1}))>0.01)', "format": wrong})
+def rule(cells, what, criteria, message, **values):
+    ws.data_validation(cells, {"validate": what, "criteria": criteria, "ignore_blank": True, "error_title": "ค่าไม่ถูกต้อง", "error_message": message, **values})
+UNITS = ["กรัม", "มิลลิลิตร", "ฟอง", "ชิ้น"]
+ws.data_validation(f"C{O1}:C{ON}", {"validate": "list", "source": UNITS, "error_title": "ค่าไม่ถูกต้อง", "error_message": "เลือก กรัม มิลลิลิตร ฟอง หรือ ชิ้น"})
+rule(f"D{O1}:D{ON}", "decimal", ">", "ใส่จำนวนมากกว่า 0", value=0)
+rule(f"E{O1}:E{ON}", "decimal", "between", "ใส่มากกว่า 0 ถึง 100 เช่น 60 ถ้าไม่ตัดแต่งให้เว้นว่าง", minimum=0.01, maximum=100)
+rule(f"G{O1}:G{ON}", "decimal", ">=", "ใส่ราคาที่จ่ายจริง ตั้งแต่ 0 บาท", value=0)
+rule(f"H{O1}:H{ON}", "decimal", ">", "ใส่จำนวนหน่วยที่ได้ มากกว่า 0", value=0)
 ws.write("A18", "ข้อมูลเมนู", h2)
-inputs = [("ได้กี่จานต่อรอบสูตร", 1, "#,##0"), ("Q-Factor %", 5, "0.##"), ("ราคาขายต่อจาน (บาท)", 65, "#,##0.00"), ("ราคารวม VAT หรือไม่", "รวม VAT", "@"), ("VAT %", 7, "0.##"), ("เป้า Food cost %", 35, "0.##")]
-for i, (label, value, f) in enumerate(inputs):
-    ws.write(18 + i, 0, label, cell)
-    ws.write(18 + i, 1, value, num(f, bg_color=YELLOW, locked=False))
-ws.data_validation("B22", {"validate": "list", "source": ["รวม VAT", "ไม่มี VAT"]})
-for c, text in ((3, "ผลลัพธ์"), (6, "คำตอบ"), (7, "BMS แสดง"), (8, "ผลเทียบ")):
-    if c == 3: ws.merge_range(17, 3, 17, 5, text, head)
-    else: ws.write(17, c, text, head)
-own_food = r2(own_total * F(105, 100)); own_vat = F(107, 100); own_net = 65 / own_vat
-VATX = 'IF(B22="รวม VAT",1+B23/100,1)'
+OWN_INPUTS = [("SKU เมนู", MENU[0], text_in), ("ชื่อเมนู", MENU[1], text_in), ("ได้กี่จานต่อรอบสูตร", 1, free("#,##0")), ("Q-Factor %", 5, free("0.##")),
+              ("ราคาขายต่อจาน (บาท)", 139, free("#,##0.00")), ("VAT ในราคา", "รวม VAT", fmt(**CELL, bg_color=YELLOW, locked=False, align="right")),
+              ("VAT %", 7, free("0.##")), ("เป้า Food cost %", 35, free("0.##"))]
+for i, (label, value, style) in enumerate(OWN_INPUTS):
+    ws.write(18 + i, 0, label, cell); ws.write(18 + i, 1, value, style)
+rule("B21", "integer", ">", "ใส่จำนวนเต็มมากกว่า 0", value=0)
+rule("B22", "decimal", "between", "ใส่ 0 ถึง 100", minimum=0, maximum=100)
+rule("B23", "decimal", ">", "ใส่ราคามากกว่า 0", value=0)
+ws.data_validation("B24", {"validate": "list", "source": ["รวม VAT", "ไม่มี VAT"]})
+rule("B25", "decimal", "between", "ใส่ 0 ถึง 100", minimum=0, maximum=100)
+rule("B26", "decimal", "between", "ใส่มากกว่า 0 ถึง 100", minimum=0.01, maximum=100)
+ws.merge_range("E18:H18", "ผลลัพธ์", head)
+for c, text in ((8, "คำตอบ"), (9, "BMS แสดง"), (10, "ผลเทียบ")):
+    ws.write(17, c, text, head)
+own_food, own_net = r2(own_total * F(105, 100)), F(139) / F(107, 100)
+VATX = 'IF(B24="รวม VAT",1+B25/100,1)'
+# The inner ROUND removes binary noise, so an exact half cent rounds up as it does in BMS.
+half = lambda x: f"ROUND(ROUND({x},8),2)"
+exact = "+".join(f"N(F{r})*N(I{r})" for r in range(O1, ON + 1))
 results = [
-    ("รวมวัตถุดิบต่อรอบสูตร (บาท)", f"ROUND(SUM(I{O1}:I{ON}),2)", r2(own_total), "#,##0.00"),
-    ("Q-Factor ต่อรอบสูตร (บาท)", "ROUND(G19*B20/100,2)", r2(own_total * 5 / 100), "#,##0.00"),
-    ("ต้นทุนอาหารต่อจาน (บาท)", "ROUND(G19*(1+B20/100)/B19,2)", own_food, "#,##0.00"),
-    ("รายรับก่อน VAT ต่อจาน (บาท)", f"ROUND(B21/{VATX},2)", r2(own_net), "#,##0.00"),
-    ("Food cost %", f"ROUND(G21/(B21/{VATX})*100,2)", r2(own_food / own_net * 100), "0.00"),
-    ("ราคาขั้นต่ำเพื่อถึงเป้า (บาท)", f"ROUNDUP(ROUND(G21/(B24/100)*{VATX},6),2)", up2(own_food / F(35, 100) * own_vat), "#,##0.00"),
+    ("รวมวัตถุดิบต่อรอบสูตร (บาท)", f"ROUND(SUM(K{O1}:K{ON}),2)", r2(own_total), "#,##0.00"),
+    ("Q-Factor ต่อรอบสูตร (บาท)", half("I19*B22/100"), r2(own_total * 5 / 100), "#,##0.00"),
+    ("ต้นทุนอาหารต่อจาน (บาท)", half("I19*(1+B22/100)/B21"), own_food, "#,##0.00"),
+    ("รายรับก่อน VAT ต่อจาน (บาท)", half(f"B23/{VATX}"), r2(own_net), "#,##0.00"),
+    ("Food cost %", half(f"I21/(B23/{VATX})*100"), r2(own_food / own_net * 100), "0.00"),
+    ("ราคาขั้นต่ำเพื่อถึงเป้า (บาท)", f"MAX(0.01,ROUNDUP(ROUND(I21/(B26/100)*{VATX},6),2))", up2(own_food / F(35, 100) * F(107, 100)), "#,##0.00"),
+    # Unrounded unit costs: usable for judging whether the 2-decimal limit matters for this menu.
+    ("Food cost % ถ้าไม่ปัดต้นทุนต่อหน่วย", half(f"({exact})*(1+B22/100)/B21/(B23/{VATX})*100"), r2(own_exact * F(105, 100) / own_net * 100), "0.00"),
 ]
-# Unrounded unit costs: usable for judging whether the 2-decimal limit matters for this menu.
-exact = "+".join(f"N(D{r})*N(G{r})" for r in range(O1, ON + 1))
-results.append(("Food cost % ถ้าไม่ปัดต้นทุนต่อหน่วย", f"ROUND(({exact})*(1+B20/100)/B19/(B21/{VATX})*100,2)", r2(own_exact * F(105, 100) / own_net * 100), "0.00"))
 for i, (label, text, value, f) in enumerate(results):
     r = 19 + i
-    ws.merge_range(r - 1, 3, r - 1, 5, label, cell)
-    formula(ws, f"G{r}", text, num(f, bold=True, bg_color=SOFT), value)
+    ws.merge_range(r - 1, 4, r - 1, 7, label, cell)
+    formula(ws, f"I{r}", text, num(f, bold=True, bg_color=SOFT), value)
     if i < len(results) - 1:
-        ws.write_blank(r - 1, 7, None, num(f, bg_color=BLUE, locked=False))
-        formula(ws, f"I{r}", f'IF(H{r}="","รอกรอก",IF(ABS(H{r}-G{r})<0.000001,"ตรง","ไม่ตรง"))', center, "รอกรอก")
+        ws.write_blank(r - 1, 9, None, num(f, bg_color=BLUE, locked=False))
+        formula(ws, f"K{r}", f'IF(J{r}="","รอกรอก",IF(ABS(J{r}-I{r})<0.000001,"ตรง","ไม่ตรง"))', center, "รอกรอก")
     else:
-        ws.merge_range(r - 1, 7, r - 1, 8, "BMS ไม่แสดงค่านี้", small)
-ws.conditional_format("I19:I24", {"type": "cell", "criteria": "==", "value": '"ตรง"', "format": good})
-ws.conditional_format("I19:I24", {"type": "cell", "criteria": "==", "value": '"ไม่ตรง"', "format": wrong})
-ws.merge_range("A27:J27", "ช่อง “ปัดแล้วคลาด” เป็นสีแดงเมื่อต้นทุนที่กรอกใน BMS ต่างจากราคาซื้อจริงเกิน 1% ดูแถวสุดท้ายของผลลัพธ์ว่ากระทบ Food cost % ของทั้งจานเท่าไร", sub)
-ws.set_row(26, 34)
-
-# ---- import sheet: header and values must follow productImportTemplate.ts, and hold no formula --
-ws = sheet("Products", [22, 14, 30, 34, 10, 10, 14, 10, 12, 16, 14, 12, 10, 28, 12], protect=False)
-plain, bold = fmt(), fmt(bold=True, bg_color=SOFT)
-for c, text in enumerate(["SKU", "บาร์โค้ด", "ชื่อสินค้า", "รายละเอียด", "ราคาขาย", "ต้นทุน", "หมวดหมู่", "ยี่ห้อ", "คีย์เวิร์ด", "รูปแบบสินค้า", "Stock Policy", "หน่วยฐาน", "ตัวเลือก", "ช่องทางขาย", "ประเภท VAT"]):
-    ws.write(0, c, text, bold)
-note = "ข้อมูลฝึกต้นทุนอาหาร"
-products = [[sku, None, f"{name} (ตัวอย่างต้นทุน)", note, 0, float(cost), "ตัวอย่างต้นทุน", None, None, "INGREDIENT", "DIRECT", "PIECE" if unit == "ฟอง" else "GRAM", "STD", None, "V"] for sku, name, unit, _, _, cost in ITEMS]
-products.append([MENU[0], None, MENU[1], note, int(g["ราคาหน้าร้าน"]), None, "ตัวอย่างต้นทุน", None, None, "PREPARED_MENU", "RECIPE", "PIECE", "STD", "RETAIL_POS|RESTAURANT_POS", "V"])
-for r, values in enumerate(products, 1):
-    for c, value in enumerate(values):
-        if value is not None:
-            ws.write(r, c, value, plain)
+        ws.merge_range(r - 1, 9, r - 1, 10, "BMS ไม่แสดงค่านี้", small)
+ws.conditional_format("K19:K24", {"type": "cell", "criteria": "==", "value": '"ตรง"', "format": good})
+ws.conditional_format("K19:K24", {"type": "cell", "criteria": "==", "value": '"ไม่ตรง"', "format": wrong})
+ws.merge_range("A28:L28", "BMS เก็บต้นทุนต่อหน่วย 2 ตำแหน่ง ช่อง “ปัดแล้วคลาด” เป็นสีแดงเมื่อต่างจากราคาซื้อจริงเกิน 1% เช่น ข้าวกิโลละ 45 บาท = กรัมละ 0.045 จะเก็บเป็น 0.05 "
+               "แถวสุดท้ายของผลลัพธ์บอกว่าการปัดทำให้ Food cost % เปลี่ยนเท่าไร", sub)
+ws.set_row(27, 34)
 
 wb.close()
 print(f"wrote {OUT} ({OUT.stat().st_size:,} bytes)")

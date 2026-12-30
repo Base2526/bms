@@ -191,7 +191,7 @@ test("food cost at the current price uses revenue before VAT and names what is m
   const vat = { product_sku: "MENU", size: "PLATE", vat_category: "V", vat_registered: true, price_includes_vat: true, vat_rate: "7.00" };
   const run = (patch: any = {}, foodUnitCost: number | null = 30) => { row = { ...vat, ...patch }; return service.getRecipeFoodCost("tenant-a", { recipeId, locationId: "branch-1", foodUnitCost }); };
   assert.deepEqual(await run(), { status: "COMPLETE", sellingPrice: 107, netRevenue: 100, foodCostPercent: 30 });
-  assert.deepEqual(calls[0], ["tenant-a", "MENU", "PLATE", "branch-1"]);
+  assert.deepEqual(calls[0], ["tenant-a", "MENU", "PLATE", "branch-1", true], "a draft menu is costed before it goes on sale");
   assert.equal((await run({ price_includes_vat: false })).netRevenue, 107);
   assert.equal((await run({ vat_registered: false, vat_category: "UNKNOWN" })).netRevenue, 107);
   assert.equal((await run({ vat_category: "N" })).netRevenue, 107);

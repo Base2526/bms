@@ -81,7 +81,8 @@ device speech engine. No Word/PDF download is offered.
 
 The page, its hero and the Stock models page offer one Thai Excel exercise,
 `apps/web/public/guides/recipe-food-cost/bms-food-cost-workbook-th.xlsx`: 25 questions to work out by hand, cells for
-what BMS shows, an answer sheet with live formulas, an own-menu sheet, and a `Products` sheet the import page accepts.
+what BMS shows, an answer sheet with live formulas, and an own-menu sheet that Stock models → Import a recipe from Excel
+accepts. That sheet's cell positions are a contract with `recipeWorkbook.ts`: moving one needs a new version id on both sides.
 Build it with `python scripts/build-food-cost-workbook.py` (needs `xlsxwriter==3.2.0`) and commit the result.
 `food-cost-workbook-contract` compares every answer and formula with the production calculators;
 `food-cost-workbook-db-contract` imports the file, receives, sells and compares again in a real database.

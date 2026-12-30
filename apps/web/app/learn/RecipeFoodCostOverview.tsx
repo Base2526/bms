@@ -231,8 +231,8 @@ export function RecipeFoodCostOverview({ lang }: { lang: "th" | "en" }) {
       <p className={r.note}>{th ? "ไฟล์ Excel นี้มีโจทย์ 25 ข้อจากข้าวผัดกุ้งจานเดียวกัน คิดด้วยเครื่องคิดเลข แล้วกรอกข้อมูลชุดเดียวกันใน BMS ผลต้องตรงกันทุกข้อ" : "This Excel file has 25 questions about the same plate. Work them out with a calculator, enter the same data in BMS, and every result must match."}</p>
       <ol className={r.steps}>
         <li>{th ? "คิดเอง กรอกช่องเหลือง ไฟล์บอกทันทีว่าตรงหรือไม่ และมีเฉลยพร้อมสูตรทีละขั้น" : "Fill the yellow cells with your answers. The file marks each one and shows every step with its live formula."}</li>
-        <li>{th ? "อัปโหลดไฟล์เดียวกันที่หน้า สินค้า → นำเข้า ใส่สูตรตามขั้นตอนในไฟล์ แล้วพิมพ์ตัวเลขที่ BMS แสดงลงช่องฟ้า" : "Upload the same file at Products → Import, enter the recipe as described, then type what BMS shows into the blue cells."}</li>
-        <li>{th ? "ลองเมนูของร้านคุณในชีตสุดท้าย พร้อมคำเตือนเมื่อต้นทุนต่อกรัมถูกปัดจนคลาด" : "Try your own menu item. The sheet warns you when rounding a cost per gram moves the result."}</li>
+        <li>{th ? "นำเข้าไฟล์เดียวกันที่หน้า รูปแบบสต็อก → นำเข้าสูตรจาก Excel แล้วพิมพ์ตัวเลขที่ BMS แสดงลงช่องฟ้า" : "Import the same file at Stock models → Import a recipe from Excel, then type what BMS shows into the blue cells."}</li>
+        <li>{th ? "แก้เป็นเมนูของร้านคุณในชีตสุดท้าย แล้วนำเข้าได้เลย BMS ตรวจทุกช่อง บอกช่องที่ผิด และเทียบผลก่อนบันทึก" : "Change the last sheet to your own menu item and import it. BMS checks every cell, names the wrong ones and compares the results before saving."}</li>
       </ol>
       <a className={s.businessDownload} href={FOOD_COST_WORKBOOK} download>{th ? "ดาวน์โหลดแบบฝึก Excel (.xlsx)" : "Download the Excel exercise in Thai (.xlsx)"} ↓</a>
       <p className={r.note}>{th ? "ข้อมูลสมมติ ไม่ต้องสมัครก็ดาวน์โหลดได้ ถ้าจะลองรับของและขายจริงในข้อ 20 ถึง 25 ให้ใช้ร้านทดลอง เพราะยอดขายจะอยู่ในรายงานของร้านนั้น" : "Fictional data; no account needed to download. Use a trial shop for questions 20 to 25, because their purchases and sale stay in that shop's reports."}</p>

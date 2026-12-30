@@ -1036,6 +1036,20 @@
       "fixture": "Playwright synthetic HTTP/WebSocket fixture"
     },
     {
+      "file": "scripts/recipe-import-browser-smoke.mjs",
+      "group": "pr",
+      "server": "web-next",
+      "browser": "chrome",
+      "defaultOrigin": "http://127.0.0.1:3107",
+      "services": [
+        "built Web on loopback",
+        "intercepted browser APIs"
+      ],
+      "realBackendWrites": false,
+      "otherEnv": [],
+      "fixture": "Playwright synthetic HTTP/WebSocket fixture"
+    },
+    {
       "file": "scripts/recipe-versioning-browser-smoke.mjs",
       "group": "pr",
       "server": "web-next",

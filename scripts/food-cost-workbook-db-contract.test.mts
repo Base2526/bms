@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { query } from "../apps/web/lib/db.ts";
-import { runImport } from "../apps/web/lib/bms/productImport.ts";
-import { parseProductImportWorkbook } from "../apps/web/lib/bms/productImportWorkbook.ts";
+import { importRecipeWorkbook } from "../apps/web/lib/bms/recipeWorkbookImport.ts";
+import { readRecipeWorkbookCells } from "../apps/web/lib/bms/recipeWorkbook.ts";
 import { publishProduct } from "../apps/web/lib/bms/productConfiguration.ts";
 import { upsertProductRecipe } from "../apps/web/lib/bms/productRecipes.ts";
 import { stockQtyForUsable } from "../apps/web/lib/bms/recipeDefinition.ts";
@@ -22,10 +22,14 @@ test("the downloadable food cost exercise gives its printed answers in a real sh
   await withCostingFixture(async (f) => {
     const book = foodCostWorkbook(), key = answers(book), given = givens(book), items = taskItems(book);
     const menu = "DEMO-FC-FRIEDRICE", source = "FAKE workbook", none = { quantity: 0, rate: 0, source };
-    const imported = await runImport(f.tenant, parseProductImportWorkbook(book), { commit: true, editorId: f.actor });
-    assert.deepEqual([imported.createCount, imported.errorCount], [5, 0], JSON.stringify(imported));
-
     await query("INSERT INTO bms_store_capabilities(tenant_id,capability,enabled) VALUES ($1,'RECIPE',TRUE)", [f.tenant]);
+    const cells = readRecipeWorkbookCells(book);
+    const ready = await importRecipeWorkbook(f.tenant, { cells }, { commit: false, editorId: f.actor });
+    assert.deepEqual([ready.status, ready.issues], ["READY", []]);
+    assert.deepEqual([ready.shop!.ingredients, ready.shop!.qFactor, ready.shop!.foodCost, ready.shop!.net, ready.shop!.percent, ready.shop!.target], [7, 8, 9, 10, 11, 12].map((n) => key[n]));
+    const imported = await importRecipeWorkbook(f.tenant, { cells, previewToken: ready.previewToken }, { commit: true, editorId: f.actor });
+    assert.deepEqual([imported.status, imported.recipeVersion, imported.recipeActive], ["IMPORTED", 1, true]);
+    // Labour and gas are entered on the recipe screen: the file does not carry them.
     const recipe = await upsertProductRecipe(f.tenant, { productSku: menu, size: "STD", outputQty: 1, active: true,
       directItems: items.map((item) => ({ sku: item.sku, size: "STD", qty: item.yieldPercent ? stockQtyForUsable(item.usable, item.yieldPercent)! : item.usable, yieldPercent: item.yieldPercent })),
       costAssumptions: { labor: { quantity: given["ค่าแรง: เวลา"], rate: given["ค่าแรง: อัตรา"], source }, electricity: none,

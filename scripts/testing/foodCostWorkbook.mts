@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { readRecipeWorkbookCells } from "../../apps/web/lib/bms/recipeWorkbook.ts";
 import { FOOD_COST_WORKBOOK } from "../../apps/web/lib/learning/downloads.ts";
 
 const XLSX = createRequire(new URL("../../apps/web/package.json", import.meta.url))("xlsx");
@@ -46,7 +47,7 @@ export function answers(book: Workbook): Record<number, number> {
 export const formulasOf = (sheet: Sheet) => Object.keys(sheet).filter((ref) => sheet[ref]?.f);
 
 /** Just the Excel this workbook uses. An unknown function throws instead of passing. */
-export function evaluateFormulas(book: Workbook) {
+export function evaluateFormulas(book: Workbook, only: string[] = book.SheetNames) {
   const cache = new Map<string, unknown>();
   const precise = (x: number) => Number(x.toPrecision(15));
   const flat = (values: unknown[]) => values.flat() as unknown[];
@@ -55,7 +56,7 @@ export function evaluateFormulas(book: Workbook) {
     ROUNDUP: (x: number, n: number) => Math.sign(x) * Math.ceil(precise(Math.abs(x) * 10 ** n)) / 10 ** n,
     SUM: (...values: unknown[]) => flat(values).reduce((sum: number, value) => sum + (typeof value === "number" ? value : 0), 0),
     N: (value: unknown) => typeof value === "number" ? value : 0,
-    ABS: Math.abs, IF: (test: boolean, yes: unknown, no: unknown) => test ? yes : no, OR: (...tests: boolean[]) => tests.some(Boolean),
+    ABS: Math.abs, IF: (test: boolean, yes: unknown, no: unknown) => test ? yes : no, OR: (...tests: boolean[]) => tests.some(Boolean), AND: (...tests: boolean[]) => tests.every(Boolean), MAX: Math.max,
     ISNUMBER: (value: unknown) => typeof value === "number",
     COUNTIF: (range: unknown[], wanted: unknown) => range.filter((value) => value === wanted).length,
   };
@@ -81,5 +82,23 @@ export function evaluateFormulas(book: Workbook) {
       });
     return new Function("fn", "read", "range", `return (${code});`)(fn, read, range);
   }
-  return book.SheetNames.flatMap((name: string) => formulasOf(book.Sheets[name]).map((ref) => ({ ref: `${name}!${ref}`, stored: book.Sheets[name][ref].v ?? "", computed: read(name, ref) })));
+  return only.flatMap((name: string) => formulasOf(book.Sheets[name]).map((ref) => ({ ref: `${name}!${ref}`, stored: book.Sheets[name][ref].v ?? "", computed: read(name, ref) })));
 }
+
+export type Edit = string | number | null | { f: string; v?: unknown } | { error: string };
+/** Type into the importable sheet. `recalculate: false` is a program that saved without calculating. */
+export function editOwnMenu(edits: Record<string, Edit>, { recalculate = true, book = foodCostWorkbook(true) as Workbook } = {}) {
+  const sheet = book.Sheets[OWN];
+  for (const [ref, value] of Object.entries(edits)) {
+    if (value === null) delete sheet[ref];
+    else if (typeof value === "object") sheet[ref] = "error" in value ? { t: "e", v: 0x07, w: value.error } as Cell : { t: "n", f: value.f, v: value.v ?? 1 };
+    else sheet[ref] = { t: typeof value === "number" ? "n" : "s", v: value };
+  }
+  if (recalculate) for (const { ref, computed } of evaluateFormulas(book, [OWN])) {
+    const cell = sheet[ref.split("!")[1]];
+    if (typeof computed === "number" && !Number.isFinite(computed)) Object.assign(cell, { t: "e", v: 0x07, w: "#DIV/0!" });
+    else Object.assign(cell, { t: typeof computed === "number" ? "n" : "s", v: computed });
+  }
+  return book;
+}
+export const editedCells = (edits: Record<string, Edit> = {}, options: Parameters<typeof editOwnMenu>[1] = {}) => readRecipeWorkbookCells(editOwnMenu(edits, options));

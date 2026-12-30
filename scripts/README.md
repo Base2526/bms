@@ -838,6 +838,12 @@ Food cost Excel exercise: `node scripts/run-contract-tests.mjs pure food-cost-wo
 `cd apps/web && npm run test:db:suite -- food-cost-workbook`. Both read the committed file, so rebuild it first
 (`python scripts/build-food-cost-workbook.py`) after changing the example.
 
+Excel recipe import: `pure recipe-workbook` checks one message per kind of mistake, several mistakes at once, and 400 generated
+menus where the file and BMS must agree. `npm run test:db:suite -- recipe-workbook-import` covers existing products and recipes,
+rollback, repeats, two confirmations at once, plan limits, VAT, permission and tenant. `recipe-import-browser-smoke.mjs` uploads the
+real file with a mocked API. On 2026-12-30, 61 files recalculated and saved by LibreOffice were also accepted (761 values equal);
+that check needs LibreOffice and is not in CI. No file saved by licensed Microsoft Excel was tried.
+
 Recipe costing (`10.63`, phase 3): `node scripts/run-contract-tests.mjs pure recipe-costing` covers
 fixed-point batch/yield math, missing/zero/invalid evidence, input bounds, tenant-scoped consistent
 reads, GraphQL permission/denial/bad-id boundaries, and no linkage to stock/payment/profit paths.
