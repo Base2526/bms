@@ -1842,3 +1842,12 @@ already at `FALSE` need their owner's decision. Rules: [pos.md § Blind close](b
 - It says when the open tab is from another build than the server and offers a reload. Before, the ID always came from the server, so an old
   tab showed the new ID.
 - New query `bmsServerAbout`, asked only when the dialog opens. It answers states, never an error text.
+
+**Detailed video guide (2026-12-30; branch `claude/video-guide-detail`, no migration, not deployed).**
+- `/admin/video-guide`: every scene now says where to be, the state to start from, each click in order, values to copy, how to frame the shot
+  and what to do when stuck. Each of the 80 set-up tasks says why, where, who and how to know it worked. "ดูแบบย่อ" hides the detail.
+- All 38 clips were compared with the source of the screens, not rehearsed again and not compared with the live site. Steps that could not
+  work were rewritten, for example: clip 29 recorded the customer's payment twice, clip 35 tried to approve a locked parked bill, clip 34 waited
+  for a warning an open-ended table never shows, clip 27 used a Cashier who cannot count stock, clip 20 saved a recipe with no ingredients.
+- Clip 3 has a second import file, `docs/business/demo-shop/1-clip03-import-fixed.xlsx`. Both script documents follow the page again.
+- `video-guide-contract` fails when a scene or task lacks these details or names an Admin or POS page that does not exist.
