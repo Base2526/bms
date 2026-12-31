@@ -283,6 +283,8 @@
   "ค้นหาชื่อ เบอร์ หรือเลขสมาชิก": "Search name, phone or member number",
   "{v0} แต้ม": "{v0} points",
   "ครัวใช้ไปแล้ว {v0} แต่ระบบจะตัดสต็อกตอนลูกค้าจ่ายเงิน ถ้านับเฉพาะของที่เหลือบนชั้น ให้กรอก {v1} แทน": "The kitchen has used {v0}, but stock is deducted when the table pays. If you counted only the shelf, enter {v1} instead.",
+  "เริ่มเทียบยอดสินค้านี้ใหม่": "This item is now compared with today's stock",
+  "ใบนับ {v0} ปรับยอดสินค้านี้ไปแล้ว ถ้าตัวเลขที่กรอกเป็นของที่นับไว้ก่อนหน้านั้น ให้นับของบนชั้นใหม่แล้วกรอกอีกครั้ง": "Count {v0} has already adjusted this item. If you counted before that, count the shelf again and enter the new figure.",
   "มีโต๊ะที่ยังไม่จ่ายเงินใช้สินค้านี้อยู่": "Unpaid tables are still using this item",
   "ขอ {v0} · หักได้จริง {v1} แต้ม": "Requested {v0} · Applied {v1} points",
   "ใช้ได้ {v0} แต้ม": "{v0} points available",

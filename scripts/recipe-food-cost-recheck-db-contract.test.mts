@@ -89,11 +89,26 @@ test("counting while a table has not paid says how much the kitchen already hold
   await enable(f, "RECIPE"); await f.product("ING"); await setStock(f, "ING", 10); await f.product("MENU", null, 50); await recipe(f, "MENU", 1, { ING: 2 });
   const bill = await table(f); await bill.add("MENU"); assert.equal((await bill.send()).status, "SENT");
   const shelf = await count(f, "ING", 8), again = async (countedQty: number) => (await recordCountItem({ ...shelf.at, sku: "ING", size: "BASE", countedQty } as any) as any).openTableQty;
-  assert.equal(shelf.item.openTableQty, 2); assert.equal(await again(10), 0, "the advice was followed; it must not ask for 12"); assert.equal(await again(9), 2);
+  assert.equal(shelf.item.openTableQty, 2); assert.equal(await again(10), 0, "the advice was followed; it must not ask for 12"); assert.equal(await again(10), 0, "saving the same figure again is not new advice"); assert.equal(await again(9), 2);
   // Following the advice (8 on the shelf + 2 cooked) leaves the shelf figure right after payment.
   const counted = await count(f, "ING", 10); assert.equal(counted.item.variance, 0); await counted.apply();
   assert.equal((await bill.pay()).status, "SOLD"); assert.equal((await stockOf(f, "ING")).current_stock, 8);
   assert.equal((await count(f, "ING", 8)).item.openTableQty, 0);
+}));
+
+test("correcting a count compares with the moment the line was written, not with the tables open now", async () => withCostingFixture(async (f) => {
+  await enable(f, "RECIPE"); await f.product("ING"); await setStock(f, "ING", 100); await f.product("MENU", null, 50); await recipe(f, "MENU", 1, { ING: 5 });
+  const cook = async () => { const bill = await table(f); await bill.add("MENU"); assert.equal((await bill.send()).status, "SENT"); return bill; };
+  const save = async (sheet: any, countedQty: number) => await recordCountItem({ ...sheet.at, sku: "ING", size: "BASE", countedQty } as any) as any;
+  // Nothing was cooking when the shelf was counted as 100 and typed as 10.
+  const typo = await count(f, "ING", 10), later = await cook(); assert.deepEqual([(await save(typo, 100)).variance, (await save(typo, 100)).openTableQty, (await save(typo, 90)).openTableQty], [0, 0, 0]); await later.pay();
+  // 5 were cooked when the line was written; the table paid before the correction.
+  const cooking = await cook(), sheet = await count(f, "ING", 95); assert.equal(sheet.item.openTableQty, 0, "stock says 95 and 95 were found, so nothing needs explaining");
+  const short = await count(f, "ING", 90); assert.equal(short.item.openTableQty, 5); await cooking.pay();
+  assert.deepEqual([(await save(short, 90)).openTableQty, (await save(short, 95)).variance], [5, 0]); await short.apply(); assert.equal((await stockOf(f, "ING")).current_stock, 90);
+  // Another sheet moved the stock: the person is told the comparison started again.
+  const first = await count(f, "ING", 59), other = await count(f, "ING", 85); assert.equal(first.item.restartedAfterCount, null); await other.apply();
+  const again = await save(first, 85); assert.match(again.restartedAfterCount, /^CNT-/); assert.equal(again.variance, 0);
 }));
 
 test("food already sent can be added to and paid after its menu, option or pack is switched off", async () => withCostingFixture(async (f) => {
@@ -136,6 +151,17 @@ test("a second kitchen round never counts an expired lot as food for the first o
   await query("UPDATE bms_restaurant_check_items SET sent_at=sent_at-interval '1 day' WHERE tenant_id=$1 AND status='SENT'", [f.tenant]);
   assert.equal((await bill.send()).status, "SENT"); const paid = await bill.pay(); assert.equal(paid.status, "SOLD", JSON.stringify(paid));
   assert.equal((await stockOf(f, "FISH")).current_stock, 0);
+}));
+
+test("food cooked yesterday for another table does not use up today's fresh lot", async () => withCostingFixture(async (f) => {
+  await enable(f, "RECIPE"); await f.product("FISH", 1); await f.product("DISH", null, 100); await setStock(f, "FISH", 10); await recipe(f, "DISH", 1, { FISH: 10 });
+  const lot = (no: string, days: number) => query(`INSERT INTO bms_inventory_lots(tenant_id,location_id,product_sku,size,lot_no,expiry_date,qty) VALUES($1,$2,'FISH','BASE',$3,(now() AT TIME ZONE 'Asia/Bangkok')::date+$4::int,10)`, [f.tenant, f.location, no, days]);
+  await lot("OLD", 0); const first = await table(f); await first.add("DISH"); assert.equal((await first.send()).status, "SENT");
+  await query("UPDATE bms_inventory_lots SET expiry_date=expiry_date-1 WHERE tenant_id=$1", [f.tenant]); await query("UPDATE bms_restaurant_check_items SET sent_at=sent_at-interval '1 day' WHERE tenant_id=$1", [f.tenant]);
+  await setStock(f, "FISH", 20); await lot("NEW", 3);
+  const second = await table(f); await second.add("DISH"); const sent = await second.send(); assert.equal(sent.status, "SENT", JSON.stringify(sent));
+  const third = await table(f); await third.add("DISH"); assert.equal((await third.send()).status, "INSUFFICIENT", "the fresh lot is spoken for now");
+  assert.equal((await second.pay()).status, "SOLD"); assert.equal((await first.pay()).status, "SOLD"); assert.deepEqual(await stockOf(f, "FISH"), { current_stock: 0, reserved_stock: 0 });
 }));
 
 test("a pack sent to the kitchen keeps its size price after the dish is switched off", async () => withCostingFixture(async (f) => {

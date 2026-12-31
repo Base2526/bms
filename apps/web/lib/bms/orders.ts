@@ -1,5 +1,5 @@
 import { branchPrice } from "./branchPrices";
-import { cookedFromExpiredLots, qualityStock } from "./lotQuality";
+import { cookedFromExpiredLots, cookedOnOpenTables, qualityStock } from "./lotQuality";
 import { restoreOrderLotsInTx } from "./orderLots";
 import { consumeReservedOrderStockInTx } from "./orderShippingStock";
 import { promotionForVariant } from "./pricing";
@@ -1307,7 +1307,12 @@ export async function createOrderInTx(
     for (const need of orderedStockNeeds) {
       const quality = await qualityStock(client, tenantId, locationId, need.sku, need.size);
       // What the kitchen already used may come from a lot that expired since; everything else needs a sellable one.
-      if (!quality.reconciled || quality.available < need.qty - cookedFromExpiredLots(quality.lots, need.cooked, quality.day)) return { status: "INSUFFICIENT", sku: need.sku, size: need.size, available: quality.reconciled ? quality.available : 0, requested: need.qty };
+      // Every open table's cooked food shares those old lots, so they are matched together.
+      const expired = quality.lots.some((lot) => lot.usable && lot.qty > 0 && lot.expiry_date && lot.expiry_date < quality.day);
+      const cooked = !expired ? [] : [...need.cooked, ...quality.reserved > 0
+        ? await cookedOnOpenTables(client, tenantId, locationId, need.sku, need.size) : []];
+      const free = quality.sellable - quality.reserved + cookedFromExpiredLots(quality.lots, cooked, quality.day);
+      if (!quality.reconciled || free < need.qty) return { status: "INSUFFICIENT", sku: need.sku, size: need.size, available: quality.reconciled ? quality.available : 0, requested: need.qty };
       const reserved = await client.query<{ available_after: number }>(
         `UPDATE bms_inventory
             SET reserved_stock = reserved_stock + $3, updated_at = now()

@@ -63,6 +63,11 @@ export function recipeWorkbookIssueText(issue: Pick<RecipeWorkbookIssue, "code" 
   if (issue.code === "REQUIRED" && /^B(?:19|2[0-6])$/.test(issue.cell ?? "")) {
     return { problem: text[0].replace("{label}", params.label ?? ""), fix: th ? "กรอกช่องนี้ เมนูต้องมีข้อมูลนี้จึงจะนำเข้าได้" : "Fill it in: the menu cannot be imported without it" };
   }
+  // Yield may be left empty, so a refused one holds a space nobody can see (Excel cannot calculate with it either).
+  if (issue.code === "REQUIRED" && /^E\d+$/.test(issue.cell ?? "")) {
+    return { problem: th ? "ช่อง Yield % มีแต่ช่องว่างที่มองไม่เห็น" : "The Yield % cell holds only an invisible space",
+      fix: th ? "กดปุ่ม Delete ที่ช่องนี้ให้ว่างจริง (เท่ากับ 100%) หรือพิมพ์เปอร์เซ็นต์" : "Press Delete on the cell to empty it (that means 100%), or type a percentage" };
+  }
   if (issue.code === "BASE_UNIT_MISMATCH") params.shop = (th ? UNIT_TH : UNIT_EN)[params.shop] ?? params.shop;
   if (issue.code === "VAT_DIFFERS") params.mode = (th ? VAT_TH : VAT_EN)[params.mode] ?? params.mode;
   const fill = (value: string) => value.replace(/\{(\w+)\}/g, (_, key) => params[key] ?? "");

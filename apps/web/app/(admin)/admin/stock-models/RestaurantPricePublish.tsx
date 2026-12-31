@@ -75,7 +75,7 @@ export default function RestaurantPricePublish({plan,scenarioIndex}:{plan:PriceP
       {review&&<section style={{marginTop:16}}>
         <Typography.Paragraph><strong>{review.snapshot.sku} / {review.snapshot.size}</strong><br/>
           {t('restaurant_actual.qty')}: {review.snapshot.quantity}<br/>{t('restaurant_actual.sale_price')}: ฿{review.snapshot.price}</Typography.Paragraph>
-        <Typography.Paragraph>{<>{t('restaurant_actual.branch')}: {locations.data?.bmsLocations?.find((l:{id:string})=>l.id===review.snapshot.locationId)?.name??t('restaurant_actual.all_branches')} · {review.snapshot.salesSurface??t('restaurant_actual.all_surfaces')}<br/>{review.snapshot.startsAt??t('restaurant_actual.immediately')} → {review.snapshot.endsAt??t('restaurant_actual.no_end')}<br/></>}
+        <Typography.Paragraph>{<>{t('restaurant_actual.branch')}: {locations.data?.bmsLocations?.find((l:{id:string})=>l.id===review.snapshot.locationId)?.name??t('restaurant_actual.all_branches')} · {review.snapshot.salesSurface??t('restaurant_actual.all_surfaces')}<br/>{review.snapshot.startsAt?shopDateTime(review.snapshot.startsAt,lang):t('restaurant_actual.immediately')} → {review.snapshot.endsAt?shopDateTime(review.snapshot.endsAt,lang):t('restaurant_actual.no_end')}<br/></>}
           {t('restaurant_actual.current_rules')}: {review.snapshot.packs.length} / {review.snapshot.tiers.length} / {review.snapshot.promotions.length}</Typography.Paragraph>
         {review.snapshot.branchPriceWindows?.map(window=><Typography.Paragraph key={window.id}>
           {t('restaurant_actual.sale_price')}: ฿{window.price} · {shopDateTime(window.starts_at,lang)} → {window.ends_at?shopDateTime(window.ends_at,lang):t('restaurant_actual.no_end')}

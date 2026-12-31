@@ -61,11 +61,28 @@ export async function qualityStock(
     reserved,
     lots,
     day: day as string,
+    /** Good for sale today before anyone's reservation is taken off. */
+    sellable: lots.length ? Math.min(stock, eligible) : tracking ? 0 : stock,
     reconciled: lots.length ? total === stock : !tracking || stock === 0,
     available: lots.length
       ? Math.max(0, Math.min(stock, eligible) - reserved)
       : tracking ? 0 : Math.max(0, stock - reserved),
   };
+}
+/** Food other open tables already cooked from this ingredient, by the day it went to the kitchen. */
+export async function cookedOnOpenTables(c: PoolClient, tenant: string, location: string, sku: string, size: string) {
+  return (await c.query<{ qty: number; day: string }>(
+    `SELECT stock.qty, (dish.sent_at AT TIME ZONE 'Asia/Bangkok')::date::text AS day
+       FROM bms_restaurant_checks bill
+       JOIN bms_orders reserved ON reserved.tenant_id = bill.tenant_id AND reserved.id = bill.current_order_id AND reserved.status = 'PENDING'
+       JOIN bms_order_items sold ON sold.tenant_id = reserved.tenant_id AND sold.order_id = reserved.id
+       JOIN bms_restaurant_check_items dish ON dish.tenant_id = sold.tenant_id AND dish.id = sold.restaurant_check_item_id
+        AND dish.status = 'SENT' AND dish.sent_at IS NOT NULL
+       JOIN bms_order_stock_lines stock ON stock.tenant_id = sold.tenant_id AND stock.order_id = reserved.id
+        AND stock.order_item_id = sold.id AND stock.product_sku = $3 AND stock.size = $4
+      WHERE bill.tenant_id = $1 AND bill.location_id = $2 AND bill.status IN ('OPEN','CLOSING')`,
+    [tenant, location, sku, size],
+  )).rows.map((row) => ({ qty: Number(row.qty), day: row.day }));
 }
 /**
  * How much of the food cooked earlier came from lots that have expired since. Paying takes lots by the day each

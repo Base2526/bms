@@ -1475,9 +1475,10 @@ export async function getManagementReport(
           WHERE i.tenant_id=$1 AND i.current_stock > 0
             AND ($4::uuid IS NULL OR i.location_id=$4::uuid)
        ), sold AS (
-         SELECT COALESCE(SUM(oi.qty),0)::numeric AS qty
+         SELECT COALESCE(SUM(${KEPT_QTY}),0)::numeric AS qty
            FROM bms_order_items oi
            JOIN bms_orders o ON o.tenant_id=oi.tenant_id AND o.id=oi.order_id
+           ${KEPT_JOIN}
           WHERE oi.tenant_id=$1 AND o.status=ANY($5::text[])
             AND ($4::uuid IS NULL OR o.location_id=$4::uuid)
             AND COALESCE(o.paid_at,o.created_at) >= ($2::date::timestamp AT TIME ZONE COALESCE((SELECT tz.name FROM bms_store_profile store_profile JOIN pg_timezone_names tz ON tz.name = COALESCE(NULLIF(btrim(to_jsonb(store_profile)->>'timezone_code'), ''), NULLIF(btrim(store_profile.timezone), '')) WHERE store_profile.tenant_id = $1), 'Asia/Bangkok'))

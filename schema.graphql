@@ -3854,6 +3854,11 @@ type BmsMobileStockCountActionResult {
   openTableQty: Int
   reason: String
   reserved: Float
+
+  """
+  Another count moved this item after it was first entered here, so it is now compared with today's stock.
+  """
+  restartedAfterCount: String
   size: String
   sku: String
   snapshotQty: Int

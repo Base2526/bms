@@ -56,7 +56,7 @@ test("adjust, reorder point, count and transfer all keep one balance for one var
   assert.equal(count.status, "CREATED");
   const countId = (count as any).countId;
   assert.deepEqual(await recordCountItem({ tenantId, countId, sku, size: "60 ML", countedQty: 9, actorUserId: actor }),
-    { status: "OK", snapshotQty: 8, variance: 1, openTableQty: 0 });
+    { status: "OK", snapshotQty: 8, variance: 1, openTableQty: 0, restartedAfterCount: null });
   assert.equal((await applyStockCount({ tenantId, countId, actorUserId: actor, idempotencyKey: key() })).status, "APPLIED");
   assert.deepEqual(await balances(sku), { "60 ml": 9 });
 

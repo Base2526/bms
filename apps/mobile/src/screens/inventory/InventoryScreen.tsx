@@ -1521,6 +1521,11 @@ export default function InventoryScreen({ asTabRoot }: Props) {
                       response.data?.bmsPosRecordStockCountItem,
                     );
                     if (!error) {
+                      const restarted = response.data?.bmsPosRecordStockCountItem.restartedAfterCount;
+                      if (restarted) Alert.alert(
+                        posText("เริ่มเทียบยอดสินค้านี้ใหม่"),
+                        posText("ใบนับ {v0} ปรับยอดสินค้านี้ไปแล้ว ถ้าตัวเลขที่กรอกเป็นของที่นับไว้ก่อนหน้านั้น ให้นับของบนชั้นใหม่แล้วกรอกอีกครั้ง", { v0: restarted }),
+                      );
                       const cooking = response.data?.bmsPosRecordStockCountItem.openTableQty ?? 0;
                       if (cooking > 0) Alert.alert(
                         posText("มีโต๊ะที่ยังไม่จ่ายเงินใช้สินค้านี้อยู่"),

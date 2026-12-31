@@ -1218,6 +1218,8 @@ const en = {
     you_do_not_have_permission_to_view_stock_dadb9: "You do not have permission to view stock counts (inventory.count required)",
     could_not_load_the_list_56c99: "Could not load the list",
     opened_stock_count_8b689: "Opened stock count {v0}",
+    count_restarted_title: "{v0} is now compared with today's stock",
+    count_restarted_body: "Count {v0} has already adjusted this item, so your figure is now compared with the current stock of {v1}. If you counted before that, count the shelf again and enter the new figure, or the stock will be wrong.",
     count_open_tables_title: "Unpaid tables are still using {v0}",
     count_open_tables_body: "The kitchen has already used {v0}, but stock is deducted when the table pays. If you counted only what is left on the shelf, enter {v1} instead, or the same stock is taken off twice. You can also wait until the tables have paid.",
     matches_the_system_843da: "{v0} matches the system",

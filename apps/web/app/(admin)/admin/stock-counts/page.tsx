@@ -223,6 +223,12 @@ export default function StockCountsPage() {
         ? uiText("admin_ui.matches_the_system_843da", { v0: values.sku })
         : uiText("admin_ui.system_counted_difference_5a82c", { v0: values.sku, v1: body.snapshotQty, v2: values.countedQty, v3: body.variance > 0 ? "+" : "", v4: body.variance })
     );
+    if (body.restartedAfterCount) {
+      Modal.warning({
+        title: uiText("admin_ui.count_restarted_title", { v0: values.sku }),
+        content: uiText("admin_ui.count_restarted_body", { v0: body.restartedAfterCount, v1: body.snapshotQty }),
+      });
+    }
     if (body.openTableQty > 0) {
       Modal.warning({
         title: uiText("admin_ui.count_open_tables_title", { v0: values.sku }),
