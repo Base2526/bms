@@ -271,6 +271,14 @@ const CHANNEL_COLOR: Record<string, string> = {
 };
 const baht = (v: number) => `${Number(v).toLocaleString()} ฿`;
 const changeColor = (value: number | null | undefined) => value == null ? undefined : value >= 0 ? "#389e0d" : "#cf1322";
+/** The server words this note in Thai; an English screen builds it from the same figures. */
+const englishProfitNote = (p: { complete: boolean; legacyCostLineCount: number; missingCostSkuCount: number; missingCostLineCount: number }) =>
+  (p.complete
+    ? "Revenue is after settled refunds and excludes shipping. Cost uses the cost at the time of sale, less returned goods."
+      + (p.legacyCostLineCount > 0 ? ` ${p.legacyCostLineCount} older lines have no cost saved at the time of sale.` : "")
+    : `Total profit cannot be calculated yet: ${p.missingCostSkuCount} SKUs have no cost (${p.missingCostLineCount} sold lines).`)
+  + " For a VAT-registered shop, this revenue and profit still include VAT collected from customers; see Net profit for figures without VAT."
+  + " Refunds given without a receipt are not deducted.";
 const changePrefix = (value: number | null | undefined) => value != null && value >= 0 ? "+" : "";
 
 function rangeFromUrl(params: { get(name: string): string | null } | null): [Dayjs, Dayjs] | null {
@@ -286,7 +294,7 @@ function rangeFromUrl(params: { get(name: string): string | null } | null): [Day
 
 export default function Page() {
   const uiText = useUiText();
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const isMobile = useIsMobile();
   const moduleState = useBusinessModules();
   const moduleShown = (module: BusinessModule) => moduleState.effective == null || moduleState.effective.includes(module);
@@ -745,7 +753,7 @@ export default function Page() {
             style={{ marginTop: 12 }}
             type={management.profit.complete ? "info" : "warning"}
             showIcon
-            message={management.profit.disclaimer}
+            message={lang === "en" ? englishProfitNote(management.profit) : management.profit.disclaimer}
           />
         )}
       </Card>
