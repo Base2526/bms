@@ -3,7 +3,8 @@
 import { useUiText } from "@/lib/useUiText";
 
 import { gql, useMutation, useQuery } from "@apollo/client";
-import { Alert, Button, Card, Col, DatePicker, Form, Input, InputNumber, Modal, Popconfirm, Row, Select, Space, Statistic, Switch, Table, Tag, message } from "antd";
+import { Alert, Button, Card, Col, DatePicker, Form, Input, InputNumber, Modal, Popconfirm, Row, Select, Space, Switch, Table, Tag, message } from "antd";
+import Statistic from "@/components/admin/RoundedStatistic";
 import { FileExcelOutlined, PlusOutlined, ReloadOutlined } from "@ant-design/icons";
 import dayjs, { type Dayjs } from "dayjs";
 import { useState } from "react";

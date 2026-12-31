@@ -4,8 +4,9 @@ import { useUiText, thaiUiText, type UiTranslator } from "@/lib/useUiText";
 import { gql, useQuery, useLazyQuery, useMutation, useSubscription } from "@apollo/client";
 import {
   List, Input, Button, Space, Tag, Segmented, message, Alert, Badge,
-  Typography, Avatar, Select, Tabs, Empty, Divider, Popover, Tooltip, Switch, Statistic, Modal, Spin,
+  Typography, Avatar, Select, Tabs, Empty, Divider, Popover, Tooltip, Switch, Modal, Spin,
 } from "antd";
+import Statistic from "@/components/admin/RoundedStatistic";
 import { memo, useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useSyncExternalStore } from "react";
 import Link from "next/link";
 import {

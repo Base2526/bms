@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Alert, Button, Card, Col, Form, Input, Modal, Row, Select, Space, Statistic, Table, Tabs, Typography, message } from "antd";
+import { Alert, Button, Card, Col, Form, Input, Modal, Row, Select, Space, Table, Tabs, Typography, message } from "antd";
+import Statistic from "@/components/admin/RoundedStatistic";
 import { PlusOutlined, ReloadOutlined } from "@ant-design/icons";
 import AdminPageHeader from "@/components/admin/AdminPageHeader";
 import { operatorMessage } from "@/lib/operatorMessage";

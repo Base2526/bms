@@ -4,8 +4,9 @@ import { useUiText } from "@/lib/useUiText";
 import { gql, useQuery, useMutation, useLazyQuery } from "@apollo/client";
 import {
   Table, Tag, Button, Space, Alert, message, Modal, Form, Input, InputNumber,
-  Select, Switch, DatePicker, Popconfirm, Typography, Empty, Avatar, Statistic, Row, Col, Divider,
+  Select, Switch, DatePicker, Popconfirm, Typography, Empty, Avatar, Row, Col, Divider,
 } from "antd";
+import Statistic from "@/components/admin/RoundedStatistic";
 import { PlusOutlined, EditOutlined, DeleteOutlined, HistoryOutlined } from "@ant-design/icons";
 import { useState, useEffect } from "react";
 import dayjs from "dayjs";

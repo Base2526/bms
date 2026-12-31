@@ -2,7 +2,8 @@
 
 import { useUiText } from "@/lib/useUiText";
 import { gql, useQuery, useMutation } from "@apollo/client";
-import { Table, Tag, Button, Space, Alert, message, Typography, Tabs, Row, Col, Card, Statistic, Progress } from "antd";
+import { Table, Tag, Button, Space, Alert, message, Typography, Tabs, Row, Col, Card, Progress } from "antd";
+import Statistic from "@/components/admin/RoundedStatistic";
 import { ReloadOutlined, ThunderboltOutlined } from "@ant-design/icons";
 import Link from "next/link";
 import { useBmsPermissions } from "@/app/hooks/useBmsPermissions";
