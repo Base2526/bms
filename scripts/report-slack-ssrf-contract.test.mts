@@ -29,6 +29,7 @@ test("legacy encrypted URL is rechecked before any fetch and valid Slack request
   const result = loadWithStubs("apps/web/lib/bms/reportDigest.ts", {
     "@/lib/db": { getClient: () => { throw new Error("unexpected DB"); }, query: () => { throw new Error("unexpected DB"); } },
     "./tenant": { beginTenantTx: () => { throw new Error("unexpected DB"); } },
+    "./keptSaleLines": await import("../apps/web/lib/bms/keptSaleLines.ts"),
     "./featureAccess": { requirePackageFeature: () => { throw new Error("unexpected DB"); } },
     "./crypto": { encryptSecret: (s: string) => s, decryptSecret: (s: string) => s },
     "@/lib/mailer": { sendEmail: () => { throw new Error("unexpected email"); } },

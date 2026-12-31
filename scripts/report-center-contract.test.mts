@@ -142,15 +142,20 @@ test("report pagination parameters are explicitly typed for postgres", () => {
 });
 
 test("report queries never skip a postgres parameter number", () => {
+  assert.doesNotMatch(read("apps/web/lib/bms/keptSaleLines.ts"), /\$\d/);
   const source = ts.createSourceFile("reports.ts", read("apps/web/lib/bms/reports.ts"), ts.ScriptTarget.Latest, true);
   let checked = 0;
   const visit = (node: ts.Node) => {
     if (ts.isCallExpression(node) && node.expression.getText(source) === "query") {
       const sql = node.arguments[0];
-      assert.ok(ts.isNoSubstitutionTemplateLiteral(sql), "inspect dynamic report SQL before extending this check");
-      const numbers = [...new Set([...sql.text.matchAll(/\$(\d+)\b/g)].map(match => Number(match[1])))].sort((a, b) => a - b);
+      // The only fragments a report query may embed are the shared kept-line ones, which take no parameter.
+      const embedded = ts.isTemplateExpression(sql) ? sql.templateSpans.map(span => span.expression.getText(source)) : [];
+      assert.ok(ts.isNoSubstitutionTemplateLiteral(sql) || ts.isTemplateExpression(sql), "inspect dynamic report SQL before extending this check");
+      for (const part of embedded) assert.match(part, /^(KEPT_JOIN|KEPT_QTY|keptAmount\("oi\.[a-z_]+"\))$/, "inspect dynamic report SQL before extending this check");
+      const text = sql.getText(source);
+      const numbers = [...new Set([...text.matchAll(/\$(\d+)\b/g)].map(match => Number(match[1])))].sort((a, b) => a - b);
       assert.deepEqual(numbers, Array.from({ length: numbers.at(-1) ?? 0 }, (_, index) => index + 1),
-        `unused parameter in ${sql.text.slice(0, 100)}`);
+        `unused parameter in ${text.slice(0, 100)}`);
       checked += 1;
     }
     ts.forEachChild(node, visit);

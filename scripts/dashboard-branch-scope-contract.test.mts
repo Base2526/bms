@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { loadWithStubs } from "./testing/webhookHarness.mts";
 import { pgDateText } from "../apps/web/lib/bms/pgDate.ts";
+import * as keptSaleLines from "../apps/web/lib/bms/keptSaleLines.ts";
 
 const dashboardSource = readFileSync(new URL("../apps/web/lib/bms/dashboard.ts", import.meta.url), "utf8");
 const resolverSource = readFileSync(new URL("../apps/web/graphql/bmsDashboard.ts", import.meta.url), "utf8");
@@ -13,6 +14,7 @@ test("dashboard sends the server-approved branch set to every business read", as
   const reads: Array<{ sql: string; params: unknown[] }> = [];
   const service = loadWithStubs("apps/web/lib/bms/dashboard.ts", {
     "./pgDate": { pgDateText },
+    "@/lib/bms/keptSaleLines": keptSaleLines,
     "@/lib/db": { query: async (sql: string, params: unknown[]) => {
       reads.push({ sql, params });
       if (sql.includes("AS revenue_total")) return { rows: [{ revenue_total: 11, revenue_today: 11, order_count: 1, paid_receipt_count: 1 }] };
