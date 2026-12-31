@@ -2601,6 +2601,11 @@ Temporary availability is a branch fact, not the product's durable `active` stat
 closes them, while countable `DIRECT`/`PACK` goods still require real stock. The order transaction
 rechecks the flag at its selected location, so a stale screen or chat result cannot bypass it.
 
+A `RECIPE` or `NON_STOCK` product keeps its own stock at 0 on purpose, so that 0 is never "sold out". The
+search and scan answers carry `stockTracked`; when it is false the retail register shows "พร้อมขาย" instead of
+a count and lets the cashier press the search result (`lib/pos/searchChoices.ts`). Ingredients are still
+checked when the bill is saved. A product marked sold out today is shown but cannot be pressed.
+
 The flag is an **intake** rule, and where the intake happens differs by surface. Online, chat and
 the retail register intake a whole cart at order creation, so `createOrderInTx()` rechecks there. A
 dine-in check does not: it hands the _entire_ check to `createOrderInTx()` again every time the

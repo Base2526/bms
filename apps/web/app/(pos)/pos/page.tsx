@@ -48,6 +48,7 @@ import {
 import { isCameraScanSupported, needsDecoderDownload, startCameraScan } from "@/lib/pos/cameraScan";
 import { cashRoundingForPayments, type CashRounding } from "@/lib/pos/cashRounding";
 import { cartLineCharge } from "@/lib/pos/cartCharge";
+import { posSearchChoices } from "@/lib/pos/searchChoices";
 import { parsePosOpenItems } from "@/lib/bms/posOpenItems";
 // เกณฑ์ "เคสนี้เภสัชกรตัดสินได้ไหม" ต้องเป็นชุดเดียวกับ server (ไฟล์นี้ pure ไม่มี import อื่น)
 import { isPharmacistReviewableBlock } from "@/lib/bms/pharmacy/productPolicyDecision";
@@ -410,6 +411,8 @@ type ScanHit = {
    */
   modifiers?: Array<{ code: string; name: string; priceDelta?: number }>;
   available: number;
+  /** false = สูตร/ไม่นับสต็อก/ชุดสินค้า: available เป็น 0 โดยตั้งใจ ไม่ได้แปลว่าหมด */
+  stockTracked?: boolean;
   /** รูปหลัก — มีค่าเฉพาะการยิงโหมด "เช็คของ" (?withImage=1) เท่านั้น */
   imageUrl?: string | null;
   /** Raw prefix-22 scale label; server re-parses it when committing the sale. */
@@ -1003,6 +1006,8 @@ type SearchItem = {
   name: string;
   price: number;
   availableTotal: number;
+  availability?: string | null;
+  stockTracked?: boolean | null;
   availableSizes: Array<{ size: string; available: number }>;
   /** รูปหลัก (public) — null = ยังไม่ได้แปะรูปให้สินค้าตัวนี้ */
   imageUrl?: string | null;
@@ -9781,13 +9786,15 @@ export default function PosPage() {
               {!searching && searchResults.length === 0 && searchTerm.trim().length >= 2 && (
                 <div style={{ fontSize: 12, color: "var(--posx-muted, #999)" }}>{posText("ไม่พบสินค้าที่พร้อมขายจากคำค้นนี้")}</div>
               )}
-              {searchResults.map((item) => (
+              {searchResults.map((item) => {
+                const choices = posSearchChoices(item);
+                return (
                 <button
                   key={item.sku}
+                  disabled={choices.soldOutToday}
                   onClick={() => {
-                    const sizes = item.availableSizes.filter((v) => v.available > 0);
-                    if (sizes.length === 1) {
-                      enqueueScan(item.sku, "manual", sizes[0].size);
+                    if (choices.rowPick) {
+                      enqueueScan(item.sku, "manual", choices.rowPick.size);
                       scanRef.current?.clear();
                       setSearchTerm("");
                       setSearchResults([]);
@@ -9799,6 +9806,7 @@ export default function PosPage() {
                     background: "var(--posx-soft, #fafafa)",
                     padding: "10px 12px",
                     textAlign: "left",
+                    opacity: choices.soldOutToday ? 0.6 : 1,
                   }}
                 >
                   <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
@@ -9810,15 +9818,20 @@ export default function PosPage() {
                     <div style={{ minWidth: 0 }}>
                       <div style={{ fontSize: 14, fontWeight: 500 }}>{item.name}</div>
                       <div style={{ fontSize: 12, color: "var(--posx-muted, #666)" }}>
-                        {item.sku} · ฿{baht(item.price)} {" " + posText("· เหลือ") + " "}{item.availableTotal}
-                        {item.availableSizes.length > 0
+                        {item.sku} · ฿{baht(item.price)}
+                        {choices.soldOutToday
+                          ? ` · ${posText("หมดวันนี้")}`
+                          : choices.stockTracked
+                            ? ` ${posText("· เหลือ")} ${item.availableTotal}`
+                            : ` · ${posText("พร้อมขาย")}`}
+                        {choices.stockTracked && !choices.soldOutToday && item.availableSizes.length > 0
                           ? ` · ${item.availableSizes.map((v) => `${v.size}:${v.available}`).join(" / ")}`
                           : ""}
                       </div>
                     </div>
                   </div>
                   <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
-                    {item.availableSizes.filter((v) => v.available > 0).map((variant) => (
+                    {choices.sizes.map((variant) => (
                       <span
                         key={`${item.sku}-${variant.size}`}
                         onClick={(e) => {
@@ -9838,12 +9851,13 @@ export default function PosPage() {
                           cursor: "pointer",
                         }}
                       >
-                        {variant.size} ({variant.available})
+                        {variant.size}{choices.stockTracked ? ` (${variant.available})` : ""}
                       </span>
                     ))}
                   </div>
                 </button>
-              ))}
+                );
+              })}
             </div>
           )}
           <div className="pos-sale-basket-head">
@@ -9901,14 +9915,14 @@ export default function PosPage() {
                   </div>
                   <div style={{ marginTop: 8, display: "flex", gap: 20, alignItems: "baseline" }}>
                     <span style={{ fontSize: 20, fontWeight: 500 }}>฿{baht(lookup.packPrice)}</span>
-                    <span style={{ fontSize: 15, color: lookup.available > 0 ? "var(--posx-ok-text, #237804)" : "var(--posx-danger-text, #a8071a)" }}>
-                      {lookup.available > 0 ? posText("เหลือ {v0}", { v0: lookup.available }) : posText("หมด")}
+                    <span style={{ fontSize: 15, color: lookup.stockTracked === false || lookup.available > 0 ? "var(--posx-ok-text, #237804)" : "var(--posx-danger-text, #a8071a)" }}>
+                      {lookup.stockTracked === false ? posText("พร้อมขาย") : lookup.available > 0 ? posText("เหลือ {v0}", { v0: lookup.available }) : posText("หมด")}
                     </span>
                   </div>
                 </div>
               </div>
               <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
-                {lookup.available > 0 && (
+                {(lookup.stockTracked === false || lookup.available > 0) && (
                   <button
                     onClick={() => {
                       chooseModifiers(lookup);
@@ -9968,7 +9982,7 @@ export default function PosPage() {
                         <span style={{ textDecoration: "line-through", opacity: 0.6 }}>฿{baht(cartLineCharge(l, undefined).unitPrice)}</span>{" "}
                         ฿{baht(cartLineCharge(l, tierPriceByKey.get(l.key)).unitPrice)} × {cartLineCharge(l, undefined).chargedQty} {l.unitName} {" " + posText("· ราคาส่ง") + " "}</>
                     ) : (
-                      <>฿{baht(cartLineCharge(l, undefined).unitPrice)} × {cartLineCharge(l, undefined).chargedQty} {l.unitName} {" " + posText("· เหลือ") + " "}{l.available}</>
+                      <>฿{baht(cartLineCharge(l, undefined).unitPrice)} × {cartLineCharge(l, undefined).chargedQty} {l.unitName}{l.stockTracked === false ? "" : ` ${posText("· เหลือ")} ${l.available}`}</>
                     )}
                   </div>
                   {(l.modifierCodes?.length ?? 0) > 0 && (
