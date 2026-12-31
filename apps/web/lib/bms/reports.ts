@@ -1144,6 +1144,7 @@ export async function getManagementReport(
   const [
     profit,
     branches,
+    branchRefunds,
     products,
     paymentTotals,
     paymentMethods,
@@ -1181,8 +1182,9 @@ export async function getManagementReport(
           AND ($5::uuid IS NULL OR l.id = $5::uuid)
         GROUP BY l.id, l.code, l.name
         ORDER BY revenue DESC, l.code`,
-      [tenantId, r.from, r.to, PAID, locationId || null]
+      [tenantId, r.from, r.to, FINANCIAL_ORDER_STATUSES, locationId || null]
     ),
+    getCompletedMerchandiseRefunds(tenantId, timeZone, locationId ? [locationId] : null, r.from, r.to),
     query(
       `WITH sold AS (
          SELECT oi.product_sku AS sku,
@@ -1692,8 +1694,9 @@ export async function getManagementReport(
       code: String(row.code),
       name: String(row.name),
       orders: Number(row.orders ?? 0),
-      revenue: Number(row.revenue ?? 0),
-    })),
+      // Net of completed refunds, so the branches add up to the net sales on the same page.
+      revenue: Math.round((Number(row.revenue ?? 0) - (branchRefunds.byLocation.get(String(row.id)) ?? 0)) * 100) / 100,
+    })).sort((a, b) => b.revenue - a.revenue || a.code.localeCompare(b.code)),
     products: {
       activeSkuCount: productRows.length,
       soldSkuCount: soldProducts.length,

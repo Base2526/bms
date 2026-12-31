@@ -13,6 +13,7 @@
 import { getClient, query } from "@/lib/db";
 import { beginTenantTx } from "./tenant";
 import { KEPT_JOIN, KEPT_QTY, keptAmount } from "./keptSaleLines";
+import { getSalesSummary } from "./reports";
 import { requirePackageFeature } from "./featureAccess";
 import { encryptSecret, decryptSecret } from "./crypto";
 import { sendEmail } from "@/lib/mailer";
@@ -116,57 +117,58 @@ export function shouldSendNow(
 // ---------------- sales summary ----------------
 
 export type SalesSummary = {
+  /** After completed refunds: the same figure as net sales on /admin/reports for these days. */
   revenue: number;
+  refundTotal: number;
   orderCount: number;
   discountTotal: number;
   topProducts: { sku: string; name: string; qty: number; revenue: number }[];
+  /** Before refunds, like the channel table on /admin/reports. */
   byChannel: { channel: string; orderCount: number; revenue: number }[];
 };
 
 export async function computeSalesSummary(tenantId: string, periodStart: Date, periodEnd: Date): Promise<SalesSummary> {
-  const startIso = periodStart.toISOString();
-  const endIso = periodEnd.toISOString();
-  const [totals, topProducts, byChannel] = await Promise.all([
-    query<any>(
-      `SELECT COALESCE(SUM(total_amount), 0) AS revenue, COUNT(*)::int AS order_count,
-              COALESCE(SUM(discount_amount), 0) AS discount_total
-         FROM bms_orders
-        WHERE tenant_id = $1 AND status = ANY($2) AND created_at >= $3 AND created_at < $4`,
-      [tenantId, PAID_STATUSES, startIso, endIso]
-    ),
+  const timeZone = await resolveStoreTimezone(tenantId);
+  const storeDay = (value: Date) => new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(value);
+  const from = storeDay(periodStart), to = storeDay(new Date(periodEnd.getTime() - 1));
+  const [sales, topProducts, discounts] = await Promise.all([
+    getSalesSummary(tenantId, from, to),
     query<any>(
       `SELECT oi.product_sku AS sku, p.name, SUM(${KEPT_QTY})::int AS qty,
               ROUND(SUM(${keptAmount("oi.line_amount")}), 2) AS revenue
          FROM bms_order_items oi
          ${KEPT_JOIN}
-         JOIN bms_orders o ON o.id = oi.order_id
+         JOIN bms_orders o ON o.tenant_id = oi.tenant_id AND o.id = oi.order_id
          JOIN bms_products p ON p.tenant_id = oi.tenant_id AND p.sku = oi.product_sku
-        WHERE oi.tenant_id = $1 AND o.status = ANY($2) AND o.created_at >= $3 AND o.created_at < $4
+        WHERE oi.tenant_id = $1 AND o.status = ANY($2)
+          AND COALESCE(o.paid_at, o.created_at) >= $3 AND COALESCE(o.paid_at, o.created_at) < $4
         GROUP BY oi.product_sku, p.name
        HAVING SUM(${KEPT_QTY}) > 0
         ORDER BY revenue DESC LIMIT 5`,
-      [tenantId, PAID_STATUSES, startIso, endIso]
+      [tenantId, PAID_STATUSES, periodStart.toISOString(), periodEnd.toISOString()]
     ),
     query<any>(
-      `SELECT channel, COUNT(*)::int AS order_count, COALESCE(SUM(total_amount), 0) AS revenue
+      `SELECT COALESCE(SUM(discount_amount), 0) AS discount_total
          FROM bms_orders
-        WHERE tenant_id = $1 AND status = ANY($2) AND created_at >= $3 AND created_at < $4
-        GROUP BY channel ORDER BY revenue DESC`,
-      [tenantId, PAID_STATUSES, startIso, endIso]
+        WHERE tenant_id = $1 AND status = ANY($2)
+          AND COALESCE(paid_at, created_at) >= $3 AND COALESCE(paid_at, created_at) < $4`,
+      [tenantId, PAID_STATUSES, periodStart.toISOString(), periodEnd.toISOString()]
     ),
   ]);
   return {
-    revenue: Number(totals.rows[0]?.revenue ?? 0),
-    orderCount: Number(totals.rows[0]?.order_count ?? 0),
-    discountTotal: Number(totals.rows[0]?.discount_total ?? 0),
+    revenue: Math.round(sales.netRevenue * 100) / 100,
+    refundTotal: sales.refundTotal,
+    orderCount: sales.orderCount,
+    discountTotal: Number(discounts.rows[0]?.discount_total ?? 0),
     topProducts: topProducts.rows.map((r) => ({ sku: r.sku, name: r.name, qty: Number(r.qty), revenue: Number(r.revenue) })),
-    byChannel: byChannel.rows.map((r) => ({ channel: r.channel, orderCount: Number(r.order_count), revenue: Number(r.revenue) })),
+    byChannel: sales.byChannel.map((r) => ({ channel: r.channel, orderCount: Number(r.orders), revenue: r.revenue })),
   };
 }
 
 // ---------------- content builders ----------------
 
 const baht = (n: number) => `${Number(n).toLocaleString("th-TH")} บาท`;
+const refundNote = (summary: SalesSummary) => (summary.refundTotal > 0 ? ` (หักเงินคืน ${baht(summary.refundTotal)} แล้ว)` : "");
 const escapeHtml = (s: string) =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
@@ -201,7 +203,7 @@ function buildEmailHtml(opts: { tenantName: string; themeColor: string; frequenc
         <tr>
           <td style="width:50%;">
             <div style="font-size:26px;font-weight:700;">${baht(summary.revenue)}</div>
-            <div style="font-size:12px;color:#666;">ยอดขายรวม</div>
+            <div style="font-size:12px;color:#666;">ยอดขายรวม${refundNote(summary)}</div>
           </td>
           <td style="width:50%;">
             <div style="font-size:26px;font-weight:700;">${summary.orderCount.toLocaleString("th-TH")}</div>
@@ -217,7 +219,7 @@ function buildEmailHtml(opts: { tenantName: string; themeColor: string; frequenc
       }
       ${
         summary.byChannel.length
-          ? `<h2 style="font-size:14px;margin:0 0 8px;">แยกตามช่องทาง</h2>
+          ? `<h2 style="font-size:14px;margin:0 0 8px;">แยกตามช่องทาง${summary.refundTotal > 0 ? " (ก่อนหักคืน)" : ""}</h2>
              <table style="width:100%;border-collapse:collapse;">${channelRows}</table>`
           : ""
       }
@@ -229,7 +231,7 @@ function buildEmailHtml(opts: { tenantName: string; themeColor: string; frequenc
 function buildSlackPayload(opts: { tenantName: string; frequency: Frequency; periodLbl: string; summary: SalesSummary }) {
   const { tenantName, frequency, periodLbl, summary } = opts;
   const lines = [
-    `*ยอดขายรวม:* ${baht(summary.revenue)}`,
+    `*ยอดขายรวม:* ${baht(summary.revenue)}${refundNote(summary)}`,
     `*ออเดอร์:* ${summary.orderCount.toLocaleString("th-TH")} รายการ`,
   ];
   if (summary.discountTotal > 0) lines.push(`*ส่วนลดที่มอบให้:* ${baht(summary.discountTotal)}`);
@@ -253,7 +255,7 @@ function buildLineText(opts: { tenantName: string; frequency: Frequency; periodL
     `📊 สรุปยอดขาย${FREQ_LABEL_TH[frequency]} — ${tenantName}`,
     periodLbl,
     "",
-    `ยอดขาย: ${baht(summary.revenue)}`,
+    `ยอดขาย: ${baht(summary.revenue)}${refundNote(summary)}`,
     `ออเดอร์: ${summary.orderCount.toLocaleString("th-TH")} รายการ`,
     top ? `\nสินค้าขายดี:\n${top}` : "",
   ]

@@ -9,7 +9,7 @@ export async function getCompletedMerchandiseRefunds(
   allowedLocationIds: readonly string[] | null,
   from: string | null = null,
   to: string | null = null
-): Promise<{ total: number; byDay: Map<string, number> }> {
+): Promise<{ total: number; byDay: Map<string, number>; byLocation: Map<string, number> }> {
   const result = await query(
     `WITH raw_refund_events AS (
        SELECT pr.order_id, 'pos:' || a.id::text AS event_id, a.amount,
@@ -41,23 +41,24 @@ export async function getCompletedMerchandiseRefunds(
          FROM raw_refund_events
      )
      SELECT (occurred_at AT TIME ZONE $2)::date AS day,
-            COALESCE(SUM(amount),0) AS refund_amount
+            location_id, COALESCE(SUM(amount),0) AS refund_amount
        FROM refund_events
       WHERE ($3::uuid[] IS NULL OR location_id = ANY($3::uuid[]))
         AND ($4::date IS NULL OR occurred_at >= ($4::date::timestamp AT TIME ZONE $2))
         AND ($5::date IS NULL OR occurred_at < (($5::date + 1)::timestamp AT TIME ZONE $2))
-      GROUP BY 1 ORDER BY 1`,
+      GROUP BY 1, 2 ORDER BY 1`,
     [tenantId, timeZone, allowedLocationIds === null ? null : [...allowedLocationIds], from, to]
   );
-  const byDay = new Map<string, number>();
+  const byDay = new Map<string, number>(), byLocation = new Map<string, number>();
   let total = 0;
   for (const row of result.rows) {
     const day = pgDateText(row.day);
     const amount = Number(row.refund_amount);
-    byDay.set(day, amount);
+    byDay.set(day, (byDay.get(day) ?? 0) + amount);
+    if (row.location_id) byLocation.set(row.location_id, (byLocation.get(row.location_id) ?? 0) + amount);
     total += amount;
   }
-  return { total, byDay };
+  return { total, byDay, byLocation };
 }
 
 /** Exact-order view of the same completed, merchandise-capped events for cohort accounting. */

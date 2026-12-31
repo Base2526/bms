@@ -13,7 +13,8 @@ import { createOrder } from "../apps/web/lib/bms/orders.ts";
 import { partiallyReturnPosSale, recordPosSale } from "../apps/web/lib/bms/pos.ts";
 import { upsertProductModifier, upsertProductRecipe } from "../apps/web/lib/bms/productRecipes.ts";
 import { createPurchaseOrder, receivePurchaseOrder } from "../apps/web/lib/bms/purchase.ts";
-import { getProfitSummary, getTopSellingProducts } from "../apps/web/lib/bms/reports.ts";
+import { computeSalesSummary } from "../apps/web/lib/bms/reportDigest.ts";
+import { getManagementReport, getProfitSummary, getSalesSummary, getTopSellingProducts } from "../apps/web/lib/bms/reports.ts";
 import { getRestaurantMenuActual } from "../apps/web/lib/bms/restaurantMenuActual.ts";
 import { addRestaurantCheckItem, cancelRestaurantCheck, getRestaurantCheck, openRestaurantCheck, sendRestaurantKitchenRound, settleRestaurantCheck } from "../apps/web/lib/bms/restaurantPos.ts";
 import { previewPricePublication } from "../apps/web/lib/bms/restaurantPricePublishing.ts";
@@ -89,7 +90,10 @@ test("counting while a table has not paid says how much the kitchen already hold
   await enable(f, "RECIPE"); await f.product("ING"); await setStock(f, "ING", 10); await f.product("MENU", null, 50); await recipe(f, "MENU", 1, { ING: 2 });
   const bill = await table(f); await bill.add("MENU"); assert.equal((await bill.send()).status, "SENT");
   const shelf = await count(f, "ING", 8), again = async (countedQty: number) => (await recordCountItem({ ...shelf.at, sku: "ING", size: "BASE", countedQty } as any) as any).openTableQty;
-  assert.equal(shelf.item.openTableQty, 2); assert.equal(await again(10), 0, "the advice was followed; it must not ask for 12"); assert.equal(await again(10), 0, "saving the same figure again is not new advice"); assert.equal(await again(9), 2);
+  assert.equal(shelf.item.openTableQty, 2); assert.equal(await again(10), 0, "the advice was followed; it must not ask for 12"); assert.equal(await again(10), 0, "saving the same figure again is not new advice"); assert.equal(await again(9), 0, "9 + 2 would pass the system figure");
+  // One is really missing: 7 on the shelf + 2 cooked = 9. Following the advice once must end it, also after a large loss.
+  const lost = await count(f, "ING", 7), next = async (countedQty: number) => (await recordCountItem({ ...lost.at, sku: "ING", size: "BASE", countedQty } as any) as any).openTableQty;
+  assert.deepEqual([lost.item.openTableQty, await next(9), await next(3), await next(5), await next(3)], [2, 0, 2, 0, 2]);
   // Following the advice (8 on the shelf + 2 cooked) leaves the shelf figure right after payment.
   const counted = await count(f, "ING", 10); assert.equal(counted.item.variance, 0); await counted.apply();
   assert.equal((await bill.pay()).status, "SOLD"); assert.equal((await stockOf(f, "ING")).current_stock, 8);
@@ -239,4 +243,20 @@ test("a simulated price of zero cannot be put on sale, and a shop without VAT ma
   const input = (price: number) => ({ plan: { recipeId: saved.id, assumptionSource: "FAKE", dailyFixedCost: 0, dailyTargetProfit: 0, scenarios: [{ label: "x", price, vatMode: "NONE", vatPercent: 0, gpPercent: 0, gpBasis: "NET_REVENUE", extraUnitCost: 0, expectedDailyUnits: 1, targetMarginPercent: null }] }, scenarioIndex: 0, mode: "BASE", quantity: 1 }) as any;
   assert.equal((await previewPricePublication(f.tenant, f.actor, input(60))).status, "READY");
   await assert.rejects(previewPricePublication(f.tenant, f.actor, input(0)), /PRICE_PUBLISH_PRICE_REQUIRED/);
+}));
+
+test("the scheduled summary and sales by branch are net of refunds, like the page beside them", async () => withCostingFixture(async (f) => {
+  await f.product("ITEM", 1, 500); await setStock(f, "ITEM", 10); const { from, to } = month(f);
+  const half = await sell(f, "ITEM", 2, 1000); assert.match((await giveBack(f, half, 1)).status, /RETURNED$/);
+  const gone = await sell(f, "ITEM", 1, 500); assert.match((await giveBack(f, gone, 1)).status, /RETURNED$/);
+  // Paid today, opened long ago: both the summary and the page date a bill by its payment.
+  await query("UPDATE bms_orders SET paid_at=now(),created_at=now()-interval '60 days' WHERE tenant_id=$1 AND id=$2", [f.tenant, half]);
+  const page = await getSalesSummary(f.tenant, from, to); assert.deepEqual([page.revenue, page.refundTotal, page.netRevenue], [1500, 1000, 500]);
+  const start = new Date(`${from}T00:00:00+07:00`), end = new Date(new Date(`${to}T00:00:00+07:00`).getTime() + 86_400_000);
+  const digest = await computeSalesSummary(f.tenant, start, end);
+  assert.deepEqual([digest.revenue, digest.refundTotal, digest.orderCount], [500, 1000, page.orderCount]);
+  assert.deepEqual(digest.topProducts.map((row) => [row.sku, row.qty, row.revenue]), [["ITEM", 1, 500]]);
+  const report = await getManagementReport(f.tenant, from, to);
+  assert.equal(report.branches.find((row: any) => row.locationId === f.location)!.revenue, 500);
+  assert.equal(report.branches.reduce((sum: number, row: any) => sum + row.revenue, 0), page.netRevenue);
 }));
