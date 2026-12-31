@@ -230,7 +230,7 @@ test("what differs from the shop is named, and doing what the message says clear
     assert.deepEqual(codes(fixed).filter(noVat), []); assert.equal(fixed.shop!.foodCost, 50.95);
   });
   await withShop(async (f) => {
-    await f.product("SAUCE-ING", 2, 0); await f.product("SAUCE", null, 0);
+    await f.product("SAUCE-ING", 2, 0); await f.product("SAUCE", null, 20);
     await upsertProductRecipe(f.tenant, { productSku: "SAUCE", size: "BASE", outputQty: 1, active: true, items: [{ sku: "SAUCE-ING", size: "BASE", qty: 1 }] } as any, f.actor);
     const saved = await confirm(f, {}); assert.equal(saved.status, "IMPORTED");
     const current = (await query("SELECT id FROM bms_product_recipes WHERE tenant_id=$1 AND product_sku=$2", [f.tenant, MENU])).rows[0];
@@ -250,6 +250,7 @@ test("an ingredient the shop has switched off still costs and still leaves stock
     await query("UPDATE bms_products SET active=FALSE WHERE tenant_id=$1 AND sku=$2", [f.tenant, SHRIMP]);
     const saved = await confirm(f, {}); assert.equal(saved.status, "IMPORTED"); assert.equal(saved.shop!.foodCost, 50.95);
     assert.equal((await query("SELECT active FROM bms_products WHERE tenant_id=$1 AND sku=$2", [f.tenant, SHRIMP])).rows[0].active, false, "the import does not switch it back on");
+    await query("UPDATE bms_products SET active=TRUE WHERE tenant_id=$1 AND sku=$2", [f.tenant, MENU]); // The person opens the menu for sale.
     const client = await getClient();
     try {
       const { lines } = await resolveStockConsumptionInTx(client, f.tenant, { sku: MENU, size: "STD", qty: 3 } as any);
