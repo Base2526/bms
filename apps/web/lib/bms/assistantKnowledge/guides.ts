@@ -96,6 +96,48 @@ export const SYSTEM_GUIDES: readonly SystemGuide[] = [
     warnings: [["BMS POS+ ไม่ host backup ของร้าน", "ห้ามคัดลอก live VHDX/data directory แทน logical restore", "activation และ review ต้องไม่หยุดร้าน"], ["BMS POS+ does not host the shop's backup.", "Do not copy a live VHDX/data directory instead of a logical restore.", "Activation and review must not stop the shop."]],
   }),
   {
+    id: "reports.actual-food-cost", module: "reports", pageId: "reports", route: "/admin/reports",
+    title: both("ยืนยันมูลค่าสต็อก และดูต้นทุนจริงกับ Menu Engineering", "Confirm stock value, then read actual cost and Menu Engineering"),
+    summary: both("บอกมูลค่าของสต็อกที่มีอยู่ เพื่อให้ระบบคิดต้นทุนเฉลี่ยซื้อจริงของสาขาและจัดกลุ่มเมนูได้", "State what the stock on hand is worth so BMS can work out each branch's actual average cost and group the menu."),
+    aliases: aliases([
+      "ยืนยันมูลค่าสต็อก", "ยืนยันมูลค่าตั้งต้น", "มูลค่าสต็อกตั้งต้น", "ต้นทุนเฉลี่ยซื้อจริง", "ต้นทุนจริงของเมนู",
+      "menu engineering", "เมนูไหนกำไรดี", "ตรวจยอดตั้งต้น",
+    ], [
+      "confirm stock value", "confirm the opening value", "opening stock value", "actual average cost", "actual menu cost",
+      "menu engineering", "which menu item makes the most profit",
+    ]),
+    requiredPermissions: ["product.view", "report.view"],
+    prerequisites: lists([
+      "ร้านใช้สกุลเงินบาท (THB) ตั้งที่ ตั้งค่า → ข้อมูลร้าน",
+      "การยืนยันมูลค่าต้องมี inventory.count.apply และตารางเมนูต้องมี tax.document.view",
+      "มีหลักฐานราคาทุน เช่น บิลซื้อ",
+    ], [
+      "The shop currency is Thai baht (THB), set in Settings → Store info.",
+      "Confirming a value needs inventory.count.apply; the menu table needs tax.document.view.",
+      "You have cost evidence, such as purchase bills.",
+    ]),
+    steps: lists([
+      "เปิดหน้ารายงาน ที่การ์ด ต้นทุนจริงและ Menu Engineering กด เปิดรายงานและตรวจยอดตั้งต้น",
+      "เลือกสาขา แล้วกด ตรวจยอดตั้งต้น ที่แถวซึ่งยังไม่ทราบต้นทุน",
+      "ใส่มูลค่ารวมเป็นบาทของจำนวนที่มีอยู่ และหลักฐานและเหตุผล",
+      "กด ตรวจสอบก่อนยืนยัน แล้วกด ยืนยันมูลค่าตั้งต้นตามหลักฐาน",
+      "เลือกช่วงวันที่เพื่อดูต้นทุนจริงและกลุ่มเมนู",
+    ], [
+      "Open Reports and use the actual cost and Menu Engineering card.",
+      "Choose a branch, then review the opening balance on a row whose cost is unknown.",
+      "Enter the total value in baht of the quantity on hand, plus the evidence and reason.",
+      "Review it, then confirm the opening value.",
+      "Choose a date range to read actual cost and menu groups.",
+    ]),
+    warnings: lists([
+      "ยืนยันก่อนเริ่มขาย บิลที่ขายก่อนยืนยันจะไม่มีต้นทุนจริง และแก้ย้อนหลังไม่ได้",
+      "ยังไม่ทราบ ไม่ได้แปลว่าศูนย์ ระบบจะไม่จัดกลุ่มเมนูจนกว่าข้อมูลครบ",
+    ], [
+      "Confirm before you start selling. Bills sold earlier have no actual cost and cannot be corrected afterwards.",
+      "Unknown does not mean zero. Menus are not grouped until the data is complete.",
+    ]), relatedCapabilityIds: ["reports.export"],
+  },
+  {
     id: "reports.create-export", module: "reports", pageId: "reports", route: "/admin/reports",
     title: both("สร้างและส่งออกรายงาน", "Create and export a report"),
     summary: both("เลือกรายงาน ช่วงเวลา และรูปแบบ XLSX, CSV หรือ PDF", "Choose a report, date range, and XLSX, CSV, or PDF format."),
@@ -414,11 +456,11 @@ export const SYSTEM_GUIDES: readonly SystemGuide[] = [
     title: both("ตั้งรูปแบบสต็อกของสินค้า", "Set a product's stock model"),
     summary: both("เปิดความสามารถที่ร้านต้องใช้ แล้วบอกว่าสินค้าแต่ละตัวถูกตัดออกจากชั้นอย่างไร", "Turn on the capabilities this shop needs, then say how each product leaves the shelf."),
     aliases: aliases([
-      "รูปแบบสต็อก", "สูตรอาหาร", "ตั้งสูตร", "ตัดวัตถุดิบ", "ตัวเลือกเมนู", "modifier", "หวานน้อย",
+      "รูปแบบสต็อก", "สูตรอาหาร", "ตั้งสูตร", "สูตรย่อย", "ตัดวัตถุดิบ", "ตัวเลือกเมนู", "modifier", "หวานน้อย",
       "ขายตามน้ำหนัก", "สินค้าชั่งขาย", "บาร์โค้ดเครื่องชั่ง", "หน่วยฐาน", "ความสามารถของร้าน",
       "เปิดความสามารถ", "ตั้ง station ครัว", "สถานีครัว", "หลายครัวในสาขาเดียว", "เพิ่มสถานีครัว", "ทำไมสต็อกไม่ลด",
     ], [
-      "stock model", "recipe", "set a recipe", "ingredient deduction", "menu modifier", "modifier",
+      "stock model", "recipe", "set a recipe", "subrecipe", "ingredient deduction", "menu modifier", "modifier",
       "sell by weight", "weighed product", "scale barcode", "base unit", "shop capabilities",
       "enable capability", "kitchen station", "kitchen stations", "several kitchens in one branch", "add a kitchen station", "why did stock not decrease",
     ]), requiredPermissions: ["product.view"],
@@ -453,11 +495,21 @@ export const SYSTEM_GUIDES: readonly SystemGuide[] = [
     aliases: aliases([
       "food cost ของเมนู", "food cost %", "food cost คิดยังไง", "ตั้งราคาจาก food cost", "เป้า food cost", "yield ของวัตถุดิบ", "ใส่ yield",
       "q-factor", "q factor", "ต้นทุนอาหารต่อจาน", "ต้นทุนเมนูต่อจาน", "ต้นทุนสูตร", "นำเข้าสูตรจาก excel", "นำเข้าสูตรอาหาร",
+      "ต้นทุนต่อจาน", "food cost คือ", "foodcost", "ฟู้ดคอส", "ฟู้ดคอสต์", "ฟูดคอส", "ฟู๊ดคอส", "ค่าแรงค่าแก๊ส", "ตั้งราคาให้ food cost",
     ], [
       "food cost percent", "food cost percentage", "price a dish from food cost", "target food cost", "ingredient yield",
       "q-factor", "q factor", "recipe cost", "cost per dish", "import a recipe from excel", "import recipe excel",
+      "what is food cost", "foodcost", "import a recipe", "cost per plate", "price for a food cost target",
     ]), requiredPermissions: ["product.view"],
-    prerequisites: lists(["เมนูมีสูตรแล้ว และวัตถุดิบทุกตัวมีต้นทุน", "แก้สูตรต้องมี product.edit และจำลองราคาต้องมี report.view"], ["The menu item has a recipe and every ingredient has a cost.", "Editing a recipe needs product.edit; price scenarios need report.view."]),
+    prerequisites: lists([
+      "เปิดความสามารถ สูตร ของร้าน เมนูมีสูตรและราคาขาย และวัตถุดิบทุกตัวมีต้นทุน",
+      "ร้านจด VAT ต้องเปิด ร้านจด VAT ที่หน้า ความพร้อมก่อนเปิด แล้วเลือกประเภท VAT ของเมนู ไม่อย่างนั้น Food cost % จะคิดแบบไม่มี VAT",
+      "แก้สูตรต้องมี product.edit และจำลองราคาต้องมี report.view",
+    ], [
+      "The shop's Recipe capability is on, the menu item has a recipe and a selling price, and every ingredient has a cost.",
+      "A VAT-registered shop must turn on Store is VAT registered in Open-for-business check and set the menu item's VAT category. Otherwise food cost % is worked out without VAT.",
+      "Editing a recipe needs product.edit; price scenarios need report.view.",
+    ]),
     steps: lists([
       "ค้นและเลือกเมนู แล้วกดแก้ไขสูตร",
       "ใส่ Yield ที่บรรทัดวัตถุดิบที่ต้องตัดแต่ง และเลือก Q-Factor ถ้าต้องการเผื่อของที่ไม่ได้ชั่ง แล้วบันทึก",
@@ -474,9 +526,11 @@ export const SYSTEM_GUIDES: readonly SystemGuide[] = [
     warnings: lists([
       "เป็นการประมาณ ไม่เปลี่ยนสต็อก บิล ราคาขาย หรือรายงานต้นทุนจริง",
       "Food cost % ไม่รวมค่าแรง พลังงาน บรรจุภัณฑ์ และ GP และจะไม่แสดงถ้าต้นทุน ราคา หรือ VAT ยังไม่ครบ",
+      "สูตรที่แบ่งวัตถุดิบต่อหน่วยไม่ลงตัว ขายและคืนได้เฉพาะจำนวนที่แบ่งลงตัว ดูป้าย ขายครั้งละ ที่แถวสูตร",
     ], [
       "This is an estimate. It does not change stock, bills, selling prices or actual-cost reports.",
       "Food cost % leaves out labor, energy, packaging and GP, and stays blank while a cost, price or VAT setting is missing.",
+      "A recipe that does not divide evenly per unit can be sold and returned only in quantities that do. The recipe row shows the step.",
     ]), relatedCapabilityIds: ["inventory.stock-model"],
   },
   {

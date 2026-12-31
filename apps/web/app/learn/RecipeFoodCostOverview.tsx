@@ -252,17 +252,18 @@ export function RecipeFoodCostOverview({ lang }: { lang: "th" | "en" }) {
           {example.scenarios.map((item) => <tr key={item.name.en}><th scope="row">{item.name[lang]}</th><td>{item.price}</td><td>{item.net}</td><td>{item.percent}</td><td>{item.target}</td><td>{item.contribution}</td></tr>)}
         </tbody></table>
       </div>
-      <p className={r.note}>{th ? `กำไรส่วนเกินหักค่าแรง ${example.labor.toFixed(2)} บาท แก๊ส ${example.gas.toFixed(2)} บาท GP และค่ากล่องแล้ว แต่ยังไม่หักค่าเช่า เดลิเวอรีมี Food cost % ต่ำกว่าแต่เหลือเงินน้อยกว่า จึงต้องดูสองค่านี้คู่กัน` : `Contribution is after ฿${example.labor.toFixed(2)} labor, ฿${example.gas.toFixed(2)} gas, GP and packaging, but before rent. Delivery has the lower food cost % yet leaves less money, so read both together.`}</p>
+      <p className={r.note}>{th ? `กำไรส่วนเกินหักค่าแรง ${example.labor.toFixed(2)} บาท แก๊ส ${example.gas.toFixed(2)} บาท GP และค่ากล่องแล้ว แต่ยังไม่หักค่าเช่า แถวเดลิเวอรีเลือกฐานคำนวณ GP เป็นยอดลูกค้าจ่ายรวม VAT เดลิเวอรีมี Food cost % ต่ำกว่าแต่เหลือเงินน้อยกว่า จึงต้องดูสองค่านี้คู่กัน` : `Contribution is after ฿${example.labor.toFixed(2)} labor, ฿${example.gas.toFixed(2)} gas, GP and packaging, but before rent. The delivery row uses Customer payment including VAT as the GP calculation base. Delivery has the lower food cost % yet leaves less money, so read both together.`}</p>
     </section>
 
     <section className={r.section} id="recipe-workbook" aria-labelledby="recipe-workbook-title">
       <h2 id="recipe-workbook-title">{th ? "นำเข้าสูตรจาก Excel" : "Import a recipe from Excel"}</h2>
-      <p className={r.note}>{th ? "BMS อ่านเฉพาะชีต “4 เมนูของคุณ” จะนำเข้าตัวอย่างข้าวผัดกุ้งที่มีอยู่แล้ว หรือแก้เป็นเมนูของร้านก่อนก็ได้ 1 ไฟล์ = 1 เมนู วัตถุดิบไม่เกิน 12 รายการ" : "BMS reads only the last sheet, “4 เมนูของคุณ” (your menu item). Import the shrimp fried rice already in it, or change it to your own item first. One file holds one menu item with up to 12 ingredients."}</p>
+      <p className={r.note}>{th ? "BMS อ่านเฉพาะชีต “4 เมนูของคุณ” จะนำเข้าตัวอย่างข้าวผัดกุ้งที่มีอยู่แล้ว หรือแก้เป็นเมนูของร้านก่อนก็ได้ 1 ไฟล์ = 1 เมนู วัตถุดิบไม่เกิน 12 รายการ ช่อง % ให้พิมพ์ 5 ไม่ใช่ 5%" : "BMS reads only the last sheet, “4 เมนูของคุณ” (your menu item). Import the shrimp fried rice already in it, or change it to your own item first. One file holds one menu item with up to 12 ingredients. In % cells type 5, not 5%."}</p>
       <ol className={r.steps}>
         <li>{th ? "เปิดหลังบ้าน → รูปแบบสต็อก แล้วเปิดความสามารถ “สูตร” ถ้ายังไม่เปิด" : "Open back office → Stock models and turn on the Recipe capability if it is off."}</li>
+        <li>{th ? "ร้านจด VAT เปิด ร้านจด VAT ที่ ความพร้อมก่อนเปิด → ค่าตั้งภาษีของร้าน ก่อน ถ้าข้าม หน้าสูตรจะคิดแบบไม่มี VAT" : "If the shop is VAT registered, turn that on first in Open-for-business check → Store tax settings. Otherwise the recipe screen calculates without VAT."}</li>
         <li>{th ? "กด นำเข้าสูตรจาก Excel แล้วเลือกไฟล์ที่บันทึกไว้" : "Select Import a recipe from Excel and choose your saved file."}</li>
         <li>{th ? "ถ้ามีจุดผิด แก้ในไฟล์แล้วเลือกใหม่ ถ้าไม่มี ดูผลเทียบทีละบรรทัดแล้วกดยืนยัน" : "If anything is wrong, fix it in the file and choose the file again. Otherwise read the line-by-line comparison and confirm."}</li>
-        <li>{th ? `เพิ่มค่าแรงและค่าแก๊สที่หน้าสูตร เพราะไฟล์ไม่มีสองค่านี้ กำไรส่วนเกิน ${dineIn.contribution} บาทในตัวอย่างจึงจะตรง` : `Add labor and gas on the recipe screen. The file has neither, and the example contribution of ฿${dineIn.contribution} needs both.`}</li>
+        <li>{th ? `เพิ่มค่าแรงและค่าแก๊สที่หน้าสูตร และใส่ไฟฟ้าเป็น 0 พร้อมที่มา เพราะไฟล์ไม่มีค่าเหล่านี้ กำไรส่วนเกิน ${dineIn.contribution} บาทในตัวอย่างจึงจะตรง` : `Add labor and gas on the recipe screen, and enter electricity as 0 with a source. The file has none of them, and the example contribution of ฿${dineIn.contribution} needs all three.`}</li>
       </ol>
       <h3>{th ? "ถ้ากรอกผิด ระบบบอกช่องที่ต้องแก้" : "A wrong entry is reported by its cell"}</h3>
       <ul className={r.issues}>{wrongCells.map((item) => {

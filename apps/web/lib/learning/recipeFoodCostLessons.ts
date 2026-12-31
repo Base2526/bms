@@ -1,7 +1,7 @@
 import type { Lesson } from "./catalog";
 
 const bi = (th: string, en: string) => ({ th, en });
-const reviewedAt = "2026-12-26";
+const reviewedAt = "2026-12-31";
 const tracks = ["recipe-food-cost"] as const;
 const roles = ["owner", "manager"] as const;
 const action = "/admin/stock-models";
@@ -31,16 +31,18 @@ export const recipeFoodCostLessons: Lesson[] = [
   {
     slug: "recipe-food-cost-prepare", reviewedAt,
     title: bi("เตรียมสิทธิ์ หน่วย และต้นทุนวัตถุดิบ", "Prepare permissions, units and ingredient costs"),
-    summary: bi("ตรวจข้อมูลห้าอย่างก่อนเริ่ม เพื่อไม่ให้หน้าต้นทุนขึ้นว่ายังไม่ทราบ", "Check five things first so the cost screen does not show Unknown."),
+    summary: bi("ตรวจข้อมูลเหล่านี้ก่อนเริ่ม เพื่อไม่ให้หน้าต้นทุนขึ้นว่ายังไม่ทราบ", "Check these first so the cost screen does not show Unknown."),
     category: "setup", roles: [...roles], tracks: [...tracks],
     menu: bi("สินค้า และ รูปแบบสต็อก", "Products and Stock models"), action,
     prerequisite: bi("ดูสูตรใช้สิทธิ์ product.view แก้สูตรใช้ product.edit ส่วนต้นทุนเฉลี่ยซื้อจริงและหน้าจำลองราคาต้องมี report.view เพิ่ม", "Viewing recipes needs product.view and editing needs product.edit. Actual weighted average and price scenarios also need report.view."),
     steps: [
-      bi("เปิดความสามารถ สูตร ของร้านที่หน้า รูปแบบสต็อก แล้วสร้างวัตถุดิบทุกตัวเป็นสินค้าในระบบ", "Turn on the shop's recipe capability in Stock models, then create every ingredient as a product."),
+      bi("ร้านใหม่: เปิดความสามารถ สูตร ที่หน้า รูปแบบสต็อก (อาจอยู่ใต้ เพิ่มความสามารถให้ร้าน) แล้วสร้างวัตถุดิบทุกตัวเป็นสินค้าในระบบ", "New shop: turn on the Recipe capability in Stock models (it may be under Add capabilities to this shop), then create every ingredient as a product."),
       bi("ตั้งหน่วยฐานให้เล็กพอ เช่น กรัม มิลลิลิตร ฟอง เพราะจำนวนในสูตรต้องเป็นจำนวนเต็ม", "Use a small enough base unit, such as grams, millilitres or pieces, because recipe quantities must be whole numbers."),
       bi("ใส่ต้นทุนต่อหน่วยฐานของวัตถุดิบทุกตัว เช่น กุ้งกิโลละ 280 บาท เท่ากับกรัมละ 0.28 บาท", "Enter the cost per base unit of each ingredient. Shrimp at ฿280 per kilogram is ฿0.28 per gram."),
       bi("ระวังของราคาถูกต่อกรัม: ต้นทุนราคากลางเก็บได้ 2 ตำแหน่ง ของกิโลละ 45 บาทคือกรัมละ 0.045 บาท บันทึกตรงไม่ได้ ใบสั่งซื้อก็รับราคาต่อหน่วย 2 ตำแหน่งเหมือนกัน ให้ดูว่าปัดแล้วคลาดเท่าไรด้วยชีตเมนูของคุณในแบบฝึก Excel", "Watch cheap items: catalog cost keeps 2 decimals, so ฿45 per kilogram (฿0.045 per gram) cannot be stored exactly. Purchase order prices also keep 2 decimals. The own-menu sheet of the Excel exercise shows how far rounding moves your result."),
-      bi("ตั้งราคาขายและเปิดขายเมนู ถ้าร้านจด VAT ให้ตั้งค่า VAT ของร้านและเลือกประเภท VAT ของเมนูด้วย", "Set a selling price and put the menu item on sale. If the shop is VAT registered, set the shop VAT and the item's VAT type too."),
+      bi("ตั้งราคาขายของเมนู ยังไม่ต้องเปิดขายก็ดู Food cost % ได้", "Set a selling price. The item does not have to be on sale to show food cost %."),
+      bi("ถ้าร้านจด VAT เปิด ร้านจด VAT ที่ ความพร้อมก่อนเปิด → ค่าตั้งภาษีของร้าน ก่อน แล้วจึงเลือก ประเภท VAT ที่สินค้า ถ้าข้าม ระบบจะคิดแบบไม่มี VAT", "If the shop is VAT registered, first turn on Store is VAT registered in Open-for-business check → Store tax settings, then set the product's VAT category. If you skip this, the system calculates without VAT."),
+      bi("ถ้าจะใช้ต้นทุนเฉลี่ยซื้อจริงหรือนำราคาไปใช้ขาย สกุลเงินร้านต้องเป็น บาท (THB) ที่ ตั้งค่า → ข้อมูลร้าน และควรยืนยันมูลค่าสต็อกที่มีอยู่ก่อนเริ่มขาย ที่ รายงาน → ต้นทุนจริงและ Menu Engineering", "To use the actual weighted average or publish prices, the shop currency must be Baht (THB) in Settings → Store info. Confirm the value of stock on hand before you start selling, in Reports → Actual costs and menu engineering."),
     ],
     check: bi("เปิดเมนูแล้วเห็นการ์ด สูตร และวัตถุดิบทุกตัวมีต้นทุนที่ไม่ใช่ช่องว่าง", "The menu item shows the Recipes card and no ingredient has a blank cost."),
     caution: bi("อย่าใส่ต้นทุนต่อกิโลกรัมในสินค้าที่มีหน่วยฐานเป็นกรัม ต้นทุนจะสูงเกินจริง 1,000 เท่า", "Never enter a per-kilogram cost on a product whose base unit is grams. The cost becomes 1,000 times too high."),
@@ -53,7 +55,7 @@ export const recipeFoodCostLessons: Lesson[] = [
     prerequisite: bi("มีตาชั่ง วัตถุดิบที่ตัดแต่งแบบเดียวกับที่ครัวทำจริง และสิทธิ์ product.edit", "Have a scale, an ingredient trimmed the way your kitchen does it, and product.edit."),
     steps: [
       bi("ชั่งก่อนตัดแต่ง เช่น กุ้งทั้งตัว 1,000 กรัม แล้วชั่งส่วนที่ใช้ได้ เช่น 600 กรัม คำนวณ 600 ÷ 1,000 × 100 = 60% ทำซ้ำอย่างน้อย 3 ครั้งแล้วใช้ค่าเฉลี่ย", "Weigh before trimming, such as 1,000 g of whole shrimp, then the usable part, such as 600 g. 600 ÷ 1,000 × 100 = 60%. Repeat at least 3 times and use the average."),
-      bi("ที่การ์ด สูตร กด แก้ไข ที่สูตรเดิม หรือกด สูตรใหม่ แล้วเลือก SKU และไซซ์ของวัตถุดิบ", "On the Recipes card choose Edit recipe or New recipe, then choose the ingredient SKU and size."),
+      bi("ที่การ์ด สูตร กด แก้ไข ที่สูตรเดิม หรือกด สูตรใหม่ แล้วพิมพ์ SKU และไซซ์ของวัตถุดิบให้ตรงกับหน้าสินค้า", "On the Recipes card choose Edit or New recipe, then type the ingredient SKU and size exactly as on the product."),
       bi("ถ้ารู้น้ำหนักหลังตัดแต่ง: ใส่ Yield หลังตัดแต่ง = 60 แล้วใส่ ใช้ได้จริง (ช่วยคำนวณ) = 80 ระบบเติมจำนวนตัดสต็อกเป็น 134", "If you know the trimmed weight: enter Yield after trimming = 60, then Usable amount (calculator) = 80. The stock quantity becomes 134."),
       bi("ถ้ารู้น้ำหนักก่อนตัดแต่ง: ใส่จำนวน 134 และ Yield 60 ไม่ต้องใส่ช่องใช้ได้จริง ส่วนของที่ไม่ต้องตัดแต่ง เช่น ข้าวสาร ให้เว้น Yield ว่าง", "If you know the untrimmed weight: enter quantity 134 and yield 60, and leave the usable amount blank. Leave yield blank for items with no trimming, such as rice."),
       bi("ตรวจช่องจำนวนอีกครั้งแล้วกดบันทึก ตัวเลขนี้คือของที่ถูกตัดจากสต็อกทุกครั้งที่ขาย ระบบสร้างสูตรเวอร์ชันใหม่และเก็บเวอร์ชันเก่าไว้", "Check the quantity again and save. It is what leaves stock on every sale. The system saves a new recipe version and keeps the old one."),
@@ -67,7 +69,7 @@ export const recipeFoodCostLessons: Lesson[] = [
     title: bi("หา Q-Factor และใส่ในสูตร", "Work out Q-Factor and add it to a recipe"),
     summary: bi("เผื่อเครื่องปรุงและของตกแต่งที่ไม่ได้ชั่ง จากบิลจริงของร้าน", "Allow for seasoning and garnish you do not weigh, based on your own bills."),
     category: "daily", roles: [...roles], tracks: [...tracks],
-    menu: bi("การ์ด สูตร → แก้ไข → หัวข้อ ต้นทุนประมาณการสูตร", "Recipes card → Edit recipe → Recipe cost estimate section"), action,
+    menu: bi("การ์ด สูตร → แก้ไข → หัวข้อ ต้นทุนประมาณการสูตร", "Recipes card → Edit → Recipe cost estimate section"), action,
     prerequisite: bi("มีบิลเครื่องปรุงของหนึ่งเดือน และต้นทุนวัตถุดิบในสูตรของเดือนเดียวกัน", "Have one month of seasoning bills and the recipe ingredient cost for the same month."),
     steps: [
       bi("รวมค่าของเล็กน้อยทั้งเดือน เช่น 4,000 บาท หารด้วยต้นทุนวัตถุดิบในสูตรของเดือนเดียวกัน เช่น 80,000 บาท ได้ 4,000 ÷ 80,000 × 100 = 5%", "Add up small items for the month, such as ฿4,000, and divide by that month's recipe ingredient cost, such as ฿80,000: 4,000 ÷ 80,000 × 100 = 5%."),
@@ -84,7 +86,7 @@ export const recipeFoodCostLessons: Lesson[] = [
     title: bi("เปิดดูและอ่าน Food cost %", "Open and read food cost %"),
     summary: bi("เลือกฐานต้นทุนให้ถูก แล้วอ่านผลทีละบรรทัด", "Choose the right cost basis, then read the result line by line."),
     category: "daily", roles: [...roles], tracks: [...tracks], menu: costMenu, action,
-    prerequisite: bi("สูตรบันทึกแล้ว วัตถุดิบมีต้นทุน และเมนูมีราคาขายที่เปิดขายอยู่", "The recipe is saved, ingredients have costs, and the menu item is on sale with a price."),
+    prerequisite: bi("สูตรบันทึกแล้ว วัตถุดิบมีต้นทุน และเมนูมีราคาขาย", "The recipe is saved, ingredients have costs, and the menu item has a price."),
     steps: [
       bi("กางแถวสูตร แล้วกด ต้นทุนประมาณการสูตร", "Expand the recipe row and choose Recipe cost estimate."),
       bi("เลือกฐานต้นทุนวัตถุดิบ: ต้นทุนราคากลาง (วางแผน) ใช้ต้นทุนที่กรอกในสินค้า ส่วน ต้นทุนเฉลี่ยซื้อจริง ใช้ข้อมูลรับซื้อของสาขานั้น", "Choose the ingredient cost basis: Catalog cost (planning) uses the cost on the product; Actual weighted average uses that branch's purchases."),
@@ -104,11 +106,11 @@ export const recipeFoodCostLessons: Lesson[] = [
     prerequisite: bi("มี product.view และ report.view รู้ว่าราคาบนเมนูรวม VAT หรือไม่ และรู้ GP ของแพลตฟอร์ม", "Have product.view and report.view, and know whether menu prices include VAT and what GP the platform charges."),
     steps: [
       bi("กด จำลองราคาและจุดคุ้มทุน เลือกฐานต้นทุน แล้วใส่ ที่มา / วันที่ / หลักการจัดสรรสมมติฐาน", "Choose Price & break-even scenarios, select the cost basis and enter Assumption source / date / allocation basis."),
-      bi("ใส่ชื่อสถานการณ์และราคา แล้วเลือกฐาน VAT: ไม่จด VAT ใช้ ไม่มี VAT ขาย และ 0, ราคารวม VAT ใช้ ราคารวม VAT แล้ว และ 7, บวกท้ายบิลใช้ บวก VAT เพิ่ม และ 7", "Name the scenario, enter the price and choose the VAT basis: No output VAT with 0 if not registered, VAT included with 7 for inclusive prices, or VAT added with 7 when added on the bill."),
+      bi("ใส่ชื่อสถานการณ์และราคา แล้วเลือกฐาน VAT: ไม่จด VAT ใช้ ไม่มี VAT ขาย และ 0, ราคาที่รวมแล้วใช้ ราคารวม VAT และ 7, บวกท้ายบิลใช้ บวก VAT เพิ่ม และ 7", "Name the scenario, enter the price and choose the VAT basis: No output VAT with 0 if not registered, VAT included with 7 for inclusive prices, or VAT added with 7 when added on the bill."),
       bi("ใส่ เป้า Food cost % (ไม่บังคับ) เช่น 35", "Enter Target food cost % (optional), such as 35."),
-      bi("ถ้าขายเดลิเวอรี กด เพิ่มสถานการณ์ ใส่ GP และใส่ค่ากล่องที่ช่องต้นทุนผันแปรเพิ่ม เทียบได้สูงสุด 12 สถานการณ์", "For delivery, choose Add scenario, enter GP, and put packaging in Extra variable cost. You can compare up to 12 scenarios."),
+      bi("ถ้าขายเดลิเวอรี กด เพิ่มสถานการณ์ ใส่ GP และใส่ค่ากล่องที่ช่องต้นทุนผันแปรเพิ่ม ถ้าแพลตฟอร์มคิด GP จากยอดที่ลูกค้าจ่าย ให้เปลี่ยน ฐานคำนวณ GP เป็น ยอดลูกค้าจ่ายรวม VAT", "For delivery, choose Add scenario, enter GP, and put packaging in Extra variable cost. If the platform charges GP on what the customer pays, change GP calculation base to Customer payment including VAT."),
       bi("กด คำนวณตัวอย่าง อ่าน Food cost % และราคากรอกขั้นต่ำเพื่อถึงเป้า คู่กับกำไรส่วนเกินต่อหน่วย แล้วดาวน์โหลด Excel เก็บไว้ได้", "Choose Calculate preview. Read food cost % and the minimum entered price together with contribution per unit. You can keep the result as an Excel file."),
-      bi("ถ้าตัดสินใจแล้วจึงกด นำราคาไปใช้ขาย ตรวจว่าเลือกทั้งร้านหรือเฉพาะสาขา ดูราคาเก่าและใหม่ แล้วยืนยัน", "Once decided, choose Publish selling price, check whether it applies to the whole shop or one branch, review old and new prices, then confirm."),
+      bi("ถ้าตัดสินใจแล้วจึงกด นำราคาไปใช้ขาย ตรวจว่าเลือกทั้งร้านหรือเฉพาะสาขา ดูราคาใหม่ แล้วยืนยัน ให้จดราคาเดิมไว้เอง ปุ่มนี้ใช้ได้เมื่อสูตรเปิดใช้และกรอกค่าแรง ไฟฟ้า แก๊สครบ", "Once decided, choose Publish selling price, check whether it applies to the whole shop or one branch, review the new price, then confirm. Note the old price yourself. The recipe must be active, with labor, electricity and gas all filled in."),
     ],
     example: bi("ต้นทุนอาหาร 50.95 บาท เป้า 35% ราคารวม VAT 7% ต้องไม่ต่ำกว่า 155.77 บาท ถ้าไม่จด VAT ต้องไม่ต่ำกว่า 145.58 บาท", "With food cost ฿50.95 and a 35% target, the price must be at least ฿155.77 including 7% VAT, or ฿145.58 without VAT."),
     check: bi("ใส่ราคาขั้นต่ำที่ได้กลับเข้าไปเป็นราคา แล้วคำนวณใหม่ Food cost % ต้องไม่เกินเป้า", "Enter the minimum price back as the price and recalculate. Food cost % must not exceed the target."),
@@ -126,26 +128,27 @@ export const recipeFoodCostLessons: Lesson[] = [
       bi("ผักรวม: ใช้ได้จริง 40 กรัม Yield 80% ตัดสต็อก 50 กรัม × 0.05 = 2.50 บาท รวมวัตถุดิบ 48.52 บาท", "Vegetables: 40 g usable at 80% yield takes 50 g × 0.05 = ฿2.50. Ingredients total ฿48.52."),
       bi("Q-Factor 5% = 2.43 บาท ต้นทุนอาหารต่อจาน 50.95 บาท", "Q-Factor at 5% = ฿2.43. Food cost per plate is ฿50.95."),
       bi("หน้าร้าน 139 บาทรวม VAT: Food cost 39.22% เกินเป้า 35% ส่วนเดลิเวอรี 179 บาทรวม VAT: Food cost 30.46%", "Dine-in at ฿139 including VAT: 39.22%, above the 35% target. Delivery at ฿179 including VAT: 30.46%."),
-      bi("ใส่ค่าแรง 5.00 บาท แก๊ส 0.84 บาท และสำหรับเดลิเวอรี GP 30% กับค่ากล่อง 5 บาท: หน้าร้านเหลือ 73.12 บาทต่อจาน เดลิเวอรีเหลือ 51.80 บาท", "Add ฿5.00 labor and ฿0.84 gas, and for delivery 30% GP and a ฿5 box: dine-in leaves ฿73.12 per plate, delivery leaves ฿51.80."),
+      bi("ใส่ค่าแรง 5 นาที × 60 บาทต่อชั่วโมง = 5.00 บาท แก๊ส 0.028 กก. × 30 บาท = 0.84 บาท ไฟฟ้า 0 และ 0 พร้อมที่มาทุกแถว ถ้าเว้นไฟฟ้าว่าง กำไรส่วนเกินจะขึ้นว่ายังไม่ทราบ", "Enter labor 5 minutes × ฿60 per hour = ฿5.00, gas 0.028 kg × ฿30 = ฿0.84, and electricity 0 and 0, each with a source. If electricity is left blank, contribution shows Unknown."),
+      bi("เดลิเวอรีใส่ GP 30% เลือก ฐานคำนวณ GP เป็น ยอดลูกค้าจ่ายรวม VAT และค่ากล่อง 5 บาท: หน้าร้านเหลือ 73.12 บาทต่อจาน เดลิเวอรีเหลือ 51.80 บาท", "For delivery enter 30% GP, set GP calculation base to Customer payment including VAT, and add a ฿5 box: dine-in leaves ฿73.12 per plate, delivery leaves ฿51.80."),
     ],
     example: bi("เดลิเวอรีมี Food cost % ต่ำกว่า แต่เหลือเงินน้อยกว่าจานละ 21.32 บาท เพราะ GP 53.70 บาทและค่ากล่องไม่อยู่ใน Food cost %", "Delivery has the lower food cost %, yet leaves ฿21.32 less per plate, because ฿53.70 of GP and the box are not in food cost %."),
     check: bi("ตัวเลขบนจอของร้านทดสอบตรงกับตัวอย่าง ต่างกันได้ไม่เกินหนึ่งสตางค์จากการปัด", "The test shop shows the same figures, within one satang of rounding."),
     caution: bi("ราคาวัตถุดิบ Yield และ Q-Factor ในตัวอย่างเป็นข้อมูลสมมติ อย่านำไปใช้กับร้านจริงโดยไม่ชั่งและตรวจบิลของร้าน", "The costs, yields and Q-Factor are fictional. Do not use them in a real shop without your own weights and bills."),
   },
   {
-    slug: "recipe-excel-import", reviewedAt: "2026-12-30",
+    slug: "recipe-excel-import", reviewedAt,
     title: bi("นำเข้าสูตรจาก Excel แล้วเทียบผล", "Import a recipe from Excel and compare"),
     summary: bi("คิดเองในไฟล์ก่อน แล้วนำไฟล์เดียวกันเข้า BMS ระบบตรวจทุกช่องและเทียบผลให้ก่อนบันทึก", "Work it out in the file, then import the same file. BMS checks every cell and compares the results before saving."),
     category: "daily", roles: [...roles], tracks: [...tracks], menu: bi("รูปแบบสต็อก → นำเข้าสูตรจาก Excel", "Stock models → Import a recipe from Excel"), action,
     prerequisite: bi("ดาวน์โหลดแบบฝึก Excel จากหน้าคู่มือนี้ ใช้บัญชีที่มีสิทธิ์แก้ไขสินค้า และเปิดความสามารถ สูตร ที่หน้ารูปแบบสต็อก", "Download the Excel exercise from this guide, use an account that can edit products, and turn on the Recipe capability in Stock models. The file is in Thai."),
     steps: [
       bi("เปิดชีต 4 เมนูของคุณ ซึ่งมีข้าวผัดกุ้งเป็นตัวอย่าง จะใช้ตามนั้นหรือแก้ช่องเหลืองเป็นเมนูของร้านก็ได้ อย่าเปลี่ยนชื่อชีต หัวตาราง หรือช่องผลลัพธ์", "Open the last sheet, which already holds the shrimp fried rice. Keep it, or change the yellow cells to your own item. Do not change the sheet name, headings or result cells."),
-      bi("กรอกตัวเลขอย่างเดียว ไม่ใส่หน่วย ใส่ Yield 60 ไม่ใช่ 0.6 แถวที่ไม่ใช้ให้ลบให้ว่างทั้งแถว แล้วบันทึกไฟล์", "Enter numbers without units, and yield as 60, not 0.6. Clear unused rows completely, then save the file."),
+      bi("กรอกตัวเลขอย่างเดียว ไม่ใส่หน่วย ช่อง % พิมพ์ 60 หรือ 5 ไม่ใช่ 0.6 หรือ 5% วัตถุดิบไม่เกิน 12 รายการ ถึงแถว 16 แถวที่ไม่ใช้ให้ลบให้ว่างทั้งแถว แล้วบันทึกไฟล์", "Enter numbers without units, and type percentages as 60 or 5, not 0.6 or 5%. Use at most 12 ingredients, up to row 16. Clear unused rows completely, then save the file."),
       bi("ใน BMS เปิดรูปแบบสต็อก กด นำเข้าสูตรจาก Excel แล้วเลือกไฟล์ ขั้นนี้ยังไม่บันทึกอะไร", "In BMS open Stock models, select Import a recipe from Excel and choose the file. Nothing is saved yet."),
-      bi("ถ้าระบบแจ้งจุดผิด ดูตำแหน่งช่องและวิธีแก้ แก้ในไฟล์ให้ครบ บันทึก แล้วเลือกไฟล์อีกครั้ง", "If problems are listed, use the cell and the suggested fix, correct them all in the file, save and choose it again."),
-      bi("ดูตารางเทียบผลในไฟล์กับ BMS ทุกบรรทัดต้องขึ้นว่าตรงกัน แล้วดู ร้านของคุณจะเห็น ซึ่งใช้ต้นทุน ราคา และ VAT ของร้าน จึงอาจต่างจากไฟล์ได้", "Read the comparison: every line must match. Then read Your shop will see, which uses your own costs, price and VAT and may differ from the file."),
+      bi("ถ้าระบบแจ้งจุดผิด ดูตำแหน่งช่องและวิธีแก้ แก้ในไฟล์ให้ครบ บันทึก แล้วเลือกไฟล์อีกครั้ง ถ้าเป็นคำเตือน ให้ตรวจแล้วติ๊ก ตรวจแล้ว นำเข้าต่อด้วยค่าเหล่านี้", "If problems are listed, use the cell and the suggested fix, correct them all in the file, save and choose it again. If they are warnings, check each one, then tick that you have checked them."),
+      bi("ดูตารางเทียบผลในไฟล์กับ BMS ทุกบรรทัดต้องขึ้นว่าตรงกัน แล้วดู ร้านของคุณจะเห็น ซึ่งใช้ต้นทุน ราคา และ VAT ของร้าน จึงอาจต่างจากไฟล์ได้", "Read the comparison: every line must match. Then read In your shop, which uses your own costs, price and VAT and may differ from the file."),
       bi("ถ้าวัตถุดิบมีอยู่แล้วและต้นทุนต่างกัน ระบบใช้ของร้าน ติ๊กเฉพาะรายการที่ต้องการเปลี่ยนเป็นของไฟล์ แล้วกด ยืนยันนำเข้า", "For an ingredient you already have at a different cost, BMS keeps the shop's cost. Tick only the ones to replace, then select Confirm import."),
-      bi("เปิดสูตรที่นำเข้า เพิ่มค่าแรงและค่าแก๊ส เพราะไฟล์ไม่มีสองค่านี้ ตรวจอีกครั้งก่อนเปิดขายที่หน้าสินค้า", "Open the imported recipe and add labor and gas, which the file does not have. Check it again before putting the item on sale."),
+      bi("เปิดสูตรที่นำเข้า เพิ่มค่าแรงและค่าแก๊ส รวมถึงค่าไฟ เพราะไฟล์ไม่มีค่าเหล่านี้ ตัวที่ไม่ใช้ใส่ 0 พร้อมที่มา ตรวจอีกครั้งก่อนเปิดขายที่หน้าสินค้า", "Open the imported recipe and add labor, electricity and gas, which the file does not have. Enter 0 with a source for any you do not use. Check it again before putting the item on sale."),
     ],
     example: bi("นำเข้าข้าวผัดกุ้งในไฟล์โดยไม่แก้: ต้นทุนอาหาร 50.95 บาท และ Food cost 39.22% ตรงกันทั้งในไฟล์และ BMS ถ้าพิมพ์ 80 กรัม ในช่อง D5 ระบบจะบอกว่าช่องนี้ต้องเป็นตัวเลขอย่างเดียว", "Import the unchanged shrimp fried rice: food cost ฿50.95 and 39.22% match in the file and in BMS. Type 80 กรัม (80 grams) in D5 and BMS says that cell must be a number only."),
     check: bi("หลังนำเข้า หน้าจอบอกเลขเวอร์ชันของสูตร และผลหลังบันทึกตรงกับตัวอย่าง วัตถุดิบและเมนูใหม่ยังเป็นฉบับร่าง", "After importing, the screen shows the recipe version and says the saved result matches the preview. New ingredients and menu items are still drafts."),
@@ -154,11 +157,12 @@ export const recipeFoodCostLessons: Lesson[] = [
   {
     slug: "recipe-food-cost-special-cases", reviewedAt,
     title: bi("สูตรหม้อใหญ่ สูตรย่อย ชุดเมนู และบุฟเฟต์", "Batches, subrecipes, sets and buffets"),
-    summary: bi("สี่กรณีที่ Yield และ Q-Factor ทำงานต่างจากเมนูจานเดียว", "Four cases where yield and Q-Factor work differently from a single plate."),
+    summary: bi("กรณีที่ Yield และ Q-Factor ทำงานต่างจากเมนูจานเดียว", "Cases where yield and Q-Factor work differently from a single plate."),
     category: "daily", roles: [...roles], tracks: [...tracks], menu: recipeMenu, action,
     prerequisite: bi("ทำสูตรจานเดียวได้แล้ว และรู้ว่าเมนูนี้ใช้สูตรย่อยหรือทำครั้งละหลายหน่วย", "You can cost a single plate, and know whether the item uses subrecipes or is made in batches."),
     steps: [
-      bi("ทำครั้งละหม้อ: กรอกวัตถุดิบทั้งหม้อ แล้วใส่ ได้ผลผลิต เท่าจำนวนที่ได้ เช่น 20 ถ้วย ระบบหารต่อถ้วยให้ ค่านี้ไม่ใช่ Yield หลังตัดแต่ง", "Batch cooking: enter ingredients for the whole pot and set the output quantity, such as 20 cups. The system divides per cup. This is not the trimming yield."),
+      bi("ทำครั้งละหม้อ: กรอกวัตถุดิบทั้งหม้อ แล้วใส่ ได้ผลผลิต เท่าจำนวนที่ได้ เช่น 20 ถ้วย ระบบหารต่อถ้วยให้ ค่านี้ไม่ใช่ Yield หลังตัดแต่ง", "Batch cooking: enter ingredients for the whole pot and set Output qty, such as 20 cups. The system divides per cup. This is not the trimming yield."),
+      bi("แบ่งไม่ลงตัว เช่น ไข่ 3 ฟองได้ 2 ชาม: แถวสูตรขึ้นป้าย ขายครั้งละ 2 จึงขายและคืนได้ครั้งละ 2, 4, 6 ถ้าต้องการขายทีละ 1 ใช้หน่วยที่เล็กลง เช่น กรัมแทนฟอง", "Uneven batch, such as 3 eggs for 2 bowls: the recipe row shows the step, so you can sell and return only 2, 4 or 6. To sell one at a time, use a smaller unit, such as grams instead of pieces."),
       bi("มีสูตรย่อย: ต้นทุนวัตถุดิบของสูตรย่อยรวมให้ แต่ Q-Factor ของสูตรย่อยไม่ถูกบวก ให้ใส่ที่สูตรหลักค่าเดียวที่คลุมทั้งจาน", "Subrecipes: their ingredient cost is included, but their Q-Factor is not added. Enter one Q-Factor on the main recipe that covers the whole plate."),
       bi("สูตรหลักและสูตรย่อยใช้วัตถุดิบเดียวกัน: ช่องปริมาณเป็นยอดรวม แต่ช่อง ใช้ได้ / ก่อนตัดแต่ง เป็นของบรรทัดในสูตรหลักเท่านั้น", "Same ingredient in both: the quantity column is the total, but usable / before trimming covers only the main recipe's own line."),
       bi("ชุดเมนู: เมื่อเผยแพร่ชุดจากหน้าวางแผน ระบบถ่วง Q-Factor ของเมนูลูกตามต้นทุนให้ แต่ผลวางแผนหลายเมนูยังไม่แสดง Food cost %", "Menu sets: publishing a set from the planner weights each child's Q-Factor by cost. Multi-menu planning results do not show food cost % yet."),
@@ -177,7 +181,7 @@ export const recipeFoodCostLessons: Lesson[] = [
       bi("ถ้าตัวเลขเดิมเป็นน้ำหนักก่อนตัดแต่ง เติม Yield อย่างเดียว จำนวนตัดสต็อกไม่เปลี่ยน", "If the old figure is before trimming, add yield only. The stock quantity does not change."),
       bi("ถ้าเป็นน้ำหนักหลังตัดแต่ง ใส่ Yield แล้วใส่ตัวเลขเดิมในช่องใช้ได้จริง ระบบเพิ่มจำนวนตัดสต็อก และตัดมากขึ้นตั้งแต่ขายครั้งถัดไป", "If it is after trimming, enter yield and put the old figure in Usable amount. The stock quantity rises and more is deducted from the next sale."),
       bi("แก้ทีละเมนู เริ่มจากเมนูที่ขายดีหรือวัตถุดิบราคาแพง แล้วขายทดสอบ 1 รายการเพื่อดูว่าตัดตามจำนวนใหม่", "Change one item at a time, starting with best sellers or expensive ingredients, then sell one test item and check the deduction."),
-      bi("นับสต็อกวัตถุดิบนั้นใหม่ เพราะยอดคงเหลือเดิมอาจสูงกว่าของจริง", "Count that ingredient again, because the old balance may be higher than reality."),
+      bi("นับสต็อกวัตถุดิบนั้นใหม่ เพราะยอดคงเหลือเดิมอาจสูงกว่าของจริง ถ้ายังมีโต๊ะไม่จ่าย ระบบจะเตือนว่าครัวใช้ของไปแล้วเท่าไร ให้กรอกตามที่แนะนำ หรือรอโต๊ะจ่ายก่อน", "Count that ingredient again, because the old balance may be higher than reality. If tables are unpaid, the system warns how much the kitchen has already used. Enter the quantity it suggests, or wait until they pay."),
       bi("ถ้าต้องย้อนกลับ เปิดแก้ไขสูตรเวอร์ชันเก่า เลือก ใช้งาน แล้วบันทึก", "To go back, edit the old recipe version, set it active and save."),
     ],
     example: bi("สูตรเดิมเขียนกุ้ง 80 กรัมซึ่งเป็นเนื้อล้วน ใส่ Yield 60 และใช้ได้จริง 80 จำนวนตัดสต็อกเปลี่ยนจาก 80 เป็น 134 กรัมต่อจาน", "An old recipe says 80 g of shrimp, already peeled. Enter yield 60 and usable 80. The deduction changes from 80 g to 134 g per plate."),
@@ -191,8 +195,10 @@ export const recipeFoodCostLessons: Lesson[] = [
     category: "recovery", roles: [...roles], tracks: [...tracks], menu: costMenu, action,
     prerequisite: bi("เปิดหน้าต้นทุนของเมนูที่มีปัญหาค้างไว้ และจดข้อความที่เห็น", "Keep the problem item's cost screen open and note the message shown."),
     steps: [
-      bi("ยังไม่ทราบ เพราะต้นทุนวัตถุดิบไม่ครบ: หาแถวที่ไม่มีต้นทุนแล้วเติมที่สินค้านั้น ถ้าเกิดเฉพาะเมื่อเลือกสาขา ให้ตรวจยอดตั้งต้นและการรับเข้าของสาขา", "Unknown because ingredient costs are incomplete: find the row without a cost and add it on the product. If it happens only for a branch, check that branch's opening stock and receipts."),
-      bi("ยังคำนวณไม่ได้เรื่องราคา: ตั้งราคาขายและเปิดขายเมนู ถ้าเป็นเรื่อง VAT ให้เลือกประเภท VAT ที่สินค้า", "Not available because of price: set a price and put the item on sale. For the VAT message, choose the product's VAT type."),
+      bi("ยังไม่ทราบ เพราะต้นทุนวัตถุดิบไม่ครบ: หาแถวที่ไม่มีต้นทุนแล้วเติมที่สินค้านั้น ถ้าเกิดเฉพาะเมื่อเลือกสาขา ให้ไปที่ รายงาน → ต้นทุนจริงและ Menu Engineering แล้วกด ตรวจยอดตั้งต้น", "Unknown because ingredient costs are incomplete: find the row without a cost and add it on the product. If it happens only for a branch, go to Reports → Actual costs and menu engineering and choose Review opening value."),
+      bi("ยังคำนวณไม่ได้เรื่องราคา: ตั้งราคาขาย ไม่ต้องเปิดขายก่อน ถ้าเป็นเรื่อง VAT ให้เลือกประเภท VAT ที่สินค้า", "Not available because of price: set a price; the item does not have to be on sale. For the VAT message, choose the product's VAT category."),
+      bi("กำไรส่วนเกินยังไม่ทราบ: กรอกค่าแรง ไฟฟ้า และแก๊สให้ครบ ตัวที่ไม่ใช้ใส่ 0 และ 0 พร้อมที่มา", "Contribution is Unknown: fill in labor, electricity and gas. Enter 0 and 0 with a source for any you do not use."),
+      bi("ขายไม่ได้เพราะวัตถุดิบไม่พอ: รับของเข้าสาขาเดียวกับเครื่องขาย หรือนับสต็อก แล้วตรวจหน่วยในสูตร", "Cannot sell because ingredients are short: receive stock into the register's branch, or count it, then check the units in the recipe."),
       bi("ใส่ Yield แล้วจำนวนไม่เปลี่ยน: ใส่ปริมาณหลังตัดแต่งในช่องใช้ได้จริงด้วย", "Yield entered but the quantity did not change: also enter the trimmed amount in Usable amount."),
       bi("บันทึก Q-Factor ไม่ผ่าน: กรอกทั้ง % และแหล่งที่มา หรือเอาเครื่องหมายเลือกออก", "Q-Factor will not save: enter both the % and the source, or uncheck it."),
       bi("Food cost % เกิน 100: ตรวจว่าต้นทุนเป็นบาทต่อกรัม ไม่ใช่ต่อกิโลกรัม และจำนวนผลผลิตถูกต้อง", "Food cost above 100%: check that cost is per gram, not per kilogram, and that the output quantity is right."),

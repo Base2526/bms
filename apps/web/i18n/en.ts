@@ -9395,7 +9395,7 @@ const en = {
     food_cost_price: "Current normal selling price",
     food_cost_net: "Revenue before VAT",
     food_cost_no_cost: "Unknown because ingredient costs are incomplete",
-    food_cost_no_price: "Not available: no selling price yet, or the product is not on sale",
+    food_cost_no_price: "Not available: this item has no selling price yet",
     food_cost_no_vat: "Not available: check the VAT settings of the shop and the product",
     cost_rounding: "Totals use unrounded calculations, then round to 2 decimals; displayed rows may differ by a cent. Catalog changes refresh estimates only, never historical bill costs. Assumption rates are staff estimates, not verified expenses.",
     recipe_step: "Step",
