@@ -272,7 +272,8 @@ export async function createStockCount(input: {
 }
 
 export type CountItemResult =
-  | { status: "OK"; snapshotQty: number; variance: number }
+  /** `openTableQty`: still in the system figure although the kitchen already used it for unpaid tables. */
+  | { status: "OK"; snapshotQty: number; variance: number; openTableQty: number }
   | { status: "NOT_FOUND" }
   | { status: "WRONG_STATE"; current: StockCountStatus }
   | { status: "INVALID"; reason: string };
@@ -389,6 +390,20 @@ export async function recordCountItem(input: {
     );
     const snapshot = inv.rowCount ? inv.rows[0].current_stock : 0;
 
+    // Food sent to the kitchen has left the shelf but stays in the system figure until the table pays.
+    const cooking = await client.query<{ qty: string }>(
+      `SELECT COALESCE(SUM(stock.qty), 0)::text AS qty
+         FROM bms_restaurant_checks bill
+         JOIN bms_orders reserved ON reserved.tenant_id = bill.tenant_id AND reserved.id = bill.current_order_id
+          AND reserved.status = 'PENDING'
+         JOIN bms_order_items sold ON sold.tenant_id = reserved.tenant_id AND sold.order_id = reserved.id
+         JOIN bms_restaurant_check_items dish ON dish.tenant_id = sold.tenant_id
+          AND dish.id = sold.restaurant_check_item_id AND dish.status = 'SENT'
+         JOIN bms_order_stock_lines stock ON stock.tenant_id = sold.tenant_id AND stock.order_id = reserved.id
+          AND stock.order_item_id = sold.id AND stock.product_sku = $3 AND stock.size = $4
+        WHERE bill.tenant_id = $1 AND bill.location_id = $2 AND bill.status IN ('OPEN','CLOSING')`,
+      [input.tenantId, head.rows[0].location_id, input.sku, size],
+    );
     const res = await client.query<{ snapshot_qty: number }>(
       `INSERT INTO bms_stock_count_items (tenant_id, count_id, product_sku, size, snapshot_qty, counted_qty, note)
        VALUES ($1,$2,$3,$4,$5,$6,$7)
@@ -410,6 +425,7 @@ export async function recordCountItem(input: {
       status: "OK" as const,
       snapshotQty: kept,
       variance: counted - kept,
+      openTableQty: Number(cooking.rows[0].qty),
     };
     await storeInventoryResult(client, input.tenantId, idempotency, response);
     await client.query("COMMIT");
@@ -569,6 +585,25 @@ export async function applyStockCount(input: {
         [input.tenantId, c.location_id, item.product_sku, item.size],
       );
 
+      // The row is locked, so a count that finished first is visible here. Its adjustment is already in
+      // the stock; applying this older difference on top would take the same loss away twice.
+      const newer = await client.query<{ count_no: string }>(
+        `SELECT other.count_no
+           FROM bms_stock_count_items mine
+           JOIN bms_stock_count_items counted ON counted.tenant_id = mine.tenant_id AND counted.count_id <> mine.count_id
+            AND counted.product_sku = mine.product_sku AND counted.size = mine.size
+            AND counted.counted_qty <> counted.snapshot_qty
+           JOIN bms_stock_counts other ON other.tenant_id = counted.tenant_id AND other.id = counted.count_id
+            AND other.location_id = $3 AND other.status = 'APPLIED' AND other.applied_at > mine.created_at
+          WHERE mine.tenant_id = $1 AND mine.count_id = $2 AND mine.product_sku = $4 AND mine.size = $5
+          LIMIT 1`,
+        [input.tenantId, input.countId, c.location_id, item.product_sku, item.size],
+      );
+      if (newer.rowCount) {
+        await client.query("ROLLBACK");
+        return { status: "INVALID", reason: `${item.product_sku} ถูกปรับยอดแล้วด้วยใบนับ ${newer.rows[0].count_no} หลังจากที่จดใบนี้ กรุณายกเลิกใบนี้แล้วนับใหม่ / ${item.product_sku} was already adjusted by count ${newer.rows[0].count_no}. Cancel this count and count again.` };
+      }
+
       const current = Number(inv.rows[0]?.current_stock ?? 0);
       const reserved = Number(inv.rows[0]?.reserved_stock ?? 0);
       const wouldBe = current + delta;
@@ -613,7 +648,7 @@ export async function applyStockCount(input: {
     }
 
     await client.query(
-      `UPDATE bms_stock_counts SET status = 'APPLIED', applied_by = $3, applied_at = now(), updated_at = now()
+      `UPDATE bms_stock_counts SET status = 'APPLIED', applied_by = $3, applied_at = clock_timestamp(), updated_at = now()
         WHERE tenant_id = $1 AND id = $2`,
       [input.tenantId, input.countId, input.actorUserId],
     );

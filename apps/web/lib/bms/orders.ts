@@ -388,22 +388,29 @@ async function revalidateOrderPacksInTx(
     }>(
       `SELECT k.pack_code, k.unit_name, k.base_qty, k.price, p.price AS base_price
          FROM bms_product_packs k
-         JOIN bms_products p ON p.tenant_id = k.tenant_id AND p.sku = k.product_sku AND p.active
+         JOIN bms_products p ON p.tenant_id = k.tenant_id AND p.sku = k.product_sku
         WHERE k.tenant_id = $1
           AND k.product_sku = $2
           AND upper(k.pack_code) = upper($3)
-          AND k.active
-          AND EXISTS (
-            SELECT 1 FROM bms_product_sales_surfaces surface
-             WHERE surface.tenant_id = p.tenant_id AND surface.product_sku = p.sku
-               AND surface.surface = $5 AND surface.enabled
-          )
+          AND ($6::boolean OR (p.active AND k.active
+            AND EXISTS (
+              SELECT 1 FROM bms_product_sales_surfaces surface
+               WHERE surface.tenant_id = p.tenant_id AND surface.product_sku = p.sku
+                 AND surface.surface = $5 AND surface.enabled
+            )))
           AND (k.size IS NULL OR k.size = $4)
-        ORDER BY k.size NULLS LAST
+        ORDER BY k.active DESC, k.size NULLS LAST
         LIMIT 1`,
-      [tenantId, item.sku, packCode, item.size, salesSurface]
+      // Food the kitchen already has was accepted while it was on sale; it must stay payable.
+      [tenantId, item.sku, packCode, item.size, salesSurface, !!item.restaurantStockSnapshot]
     );
     const pack = result.rows[0];
+    if (item.restaurantStockSnapshot && item.packUnitPrice != null
+      && (!pack || Number(pack.base_qty) * Number(item.packQty) !== item.qty)) {
+      // The pack was deleted or resized after the dish was sent: keep what the table ordered.
+      canonical.push({ ...item, modifierCodes: item.modifierCodes ?? [] });
+      continue;
+    }
     if (!pack) return { ok: false, sku: item.sku, size: item.size, packCode };
     const baseQty = Number(pack.base_qty);
     const packQty = item.packQty ?? (item.qty % baseQty === 0 ? item.qty / baseQty : null);
@@ -1097,10 +1104,10 @@ export async function createOrderInTx(
     const modifierRules = await client.query<{
       product_sku: string; product_name: string; size: string; code: string; price_delta: string;
       group_code: string; group_name: string; selection_type: "SINGLE" | "MULTIPLE";
-      min_select: number; max_select: number | null;
+      min_select: number; max_select: number | null; on_sale: boolean;
     }>(
       `SELECT modifier.product_sku, product.name AS product_name, modifier.size, upper(modifier.code) AS code,
-              modifier.price_delta, group_row.code AS group_code, group_row.name AS group_name,
+              (modifier.active AND group_row.active) AS on_sale, modifier.price_delta, group_row.code AS group_code, group_row.name AS group_name,
               group_row.selection_type, group_row.min_select, group_row.max_select
          FROM bms_product_modifiers modifier
          JOIN bms_product_modifier_groups group_row
@@ -1108,9 +1115,11 @@ export async function createOrderInTx(
          JOIN bms_products product
            ON product.tenant_id = modifier.tenant_id AND product.sku = modifier.product_sku
         WHERE modifier.tenant_id = $1 AND modifier.product_sku = ANY($2::text[])
-          AND modifier.active AND group_row.active`,
-      [tenantId, productSkus]
+          AND ((modifier.active AND group_row.active) OR ($3::boolean AND upper(modifier.code) = ANY($4::text[])))
+        ORDER BY (modifier.active AND group_row.active)`,
+      [tenantId, productSkus, items.some((item) => item.restaurantStockSnapshot), selectedModifierCodes]
     );
+    const modifiersOnSale = new Set<string>();
     const rulesByVariant = new Map<string, typeof modifierRules.rows>();
     for (const modifier of modifierRules.rows) {
       if (selectedModifierCodes.includes(modifier.code)) {
@@ -1119,6 +1128,8 @@ export async function createOrderInTx(
           Number(modifier.price_delta ?? 0)
         );
       }
+      if (!modifier.on_sale) continue;
+      modifiersOnSale.add(`${modifier.product_sku}\u0000${modifier.size}\u0000${modifier.code}`);
       const key = `${modifier.product_sku}\u0000${modifier.size}`;
       const list = rulesByVariant.get(key) ?? [];
       list.push(modifier);
@@ -1126,13 +1137,16 @@ export async function createOrderInTx(
     }
     for (const [index, item] of items.entries()) {
       const selected = item.modifierCodes ?? [];
-      const missing = selected.find((code) => !modifierPriceByKey.has(
+      // A dish already sent keeps the options it was cooked with, whatever the menu offers now.
+      const known = item.restaurantStockSnapshot ? modifierPriceByKey : modifiersOnSale;
+      const missing = selected.find((code) => !known.has(
         `${item.sku}\u0000${item.size}\u0000${code}`
       ));
       const rules = rulesByVariant.get(`${item.sku}\u0000${item.size}`) ?? [];
       const refuse = (code: StockRuleCode, detail: string, limit?: number) => ({ status: "INVALID_ITEM" as const, index,
         ...stockRuleRefusal(new StockRuleError(code, `${code}:${detail}`, { menu: rules[0]?.product_name ?? item.sku, detail, limit })) });
       if (missing) return refuse("MODIFIER_NOT_FOUND", missing);
+      if (item.restaurantStockSnapshot) continue;
       const groups = new Map<string, typeof rules>();
       for (const rule of rules) {
         const group = groups.get(rule.group_code) ?? [];
@@ -1237,7 +1251,7 @@ export async function createOrderInTx(
       if (!promo || promo.kind === "BUY_A_GET_B") continue;
       const qty = promoQtyByVariant.get(key) ?? 0;
       const promotedCents = Math.round(applyPromotion(
-        await getVariantBasePriceInTx(client, tenantId, first.sku, first.size, locationId) ?? 0,
+        await getVariantBasePriceInTx(client, tenantId, first.sku, first.size, locationId, !!first.restaurantStockSnapshot) ?? 0,
         qty,
         promo
       ).amount * 100);
@@ -1270,13 +1284,15 @@ export async function createOrderInTx(
       );
     }
 
-    const stockNeeds = new Map<string, { sku: string; size: string; qty: number }>();
-    for (const consumption of resolvedConsumption) {
+    const stockNeeds = new Map<string, { sku: string; size: string; qty: number; newQty: number }>();
+    for (const [index, consumption] of resolvedConsumption.entries()) {
+      const cooked = !!items[index].restaurantStockSnapshot;
       for (const stockLine of consumption.lines) {
         const key = `${stockLine.sku}\u0000${stockLine.size}`;
-        const current = stockNeeds.get(key);
-        if (current) current.qty += stockLine.qty;
-        else stockNeeds.set(key, { sku: stockLine.sku, size: stockLine.size, qty: stockLine.qty });
+        const current = stockNeeds.get(key) ?? { sku: stockLine.sku, size: stockLine.size, qty: 0, newQty: 0 };
+        current.qty += stockLine.qty;
+        if (!cooked) current.newQty += stockLine.qty;
+        stockNeeds.set(key, current);
       }
     }
     const availableAfterByStockKey = new Map<string, number>();
@@ -1285,7 +1301,8 @@ export async function createOrderInTx(
     );
     for (const need of orderedStockNeeds) {
       const quality = await qualityStock(client, tenantId, locationId, need.sku, need.size);
-      if (!quality.reconciled || quality.available < need.qty) return { status: "INSUFFICIENT", sku: need.sku, size: need.size, available: quality.reconciled ? quality.available : 0, requested: need.qty };
+      // What the kitchen already used may come from a lot that expired since; only new food needs a sellable one.
+      if (!quality.reconciled || quality.available < need.newQty) return { status: "INSUFFICIENT", sku: need.sku, size: need.size, available: quality.reconciled ? quality.available : 0, requested: need.qty };
       const reserved = await client.query<{ available_after: number }>(
         `UPDATE bms_inventory
             SET reserved_stock = reserved_stock + $3, updated_at = now()
@@ -1339,19 +1356,19 @@ export async function createOrderInTx(
       const prod = await client.query<{ price: string; name: string; vat_category: string; cost_price: string | null }>(
         `SELECT p.price, p.name, p.vat_category, p.cost_price
            FROM bms_products p
-          WHERE p.tenant_id = $2 AND p.sku = $1 AND p.active
-            AND EXISTS (
+          WHERE p.tenant_id = $2 AND p.sku = $1
+            AND ($4::boolean OR (p.active AND EXISTS (
               SELECT 1 FROM bms_product_sales_surfaces surface
                WHERE surface.tenant_id = p.tenant_id AND surface.product_sku = p.sku
                  AND surface.surface = $3 AND surface.enabled
-            )`,
-        [it.sku, tenantId, salesSurface]
+            )))`,
+        [it.sku, tenantId, salesSurface, !!it.restaurantStockSnapshot]
       );
       if (prod.rowCount === 0) {
         return { status: "NOT_FOUND", sku: it.sku, size: it.size };
       }
 
-      const listPrice = await getVariantBasePriceInTx(client, tenantId, it.sku, it.size, locationId);
+      const listPrice = await getVariantBasePriceInTx(client, tenantId, it.sku, it.size, locationId, !!it.restaurantStockSnapshot);
       if (listPrice == null) {
         return { status: "NOT_FOUND", sku: it.sku, size: it.size };
       }

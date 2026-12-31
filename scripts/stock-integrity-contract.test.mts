@@ -382,6 +382,7 @@ test("count apply rolls back earlier lines when a negative variance has no inven
     if (sql === "BEGIN") { saved = stock; return rows(); }
     if (sql === "ROLLBACK") { stock = saved; movements = 0; return rows(); }
     if (sql.includes("FROM bms_stock_counts")) return rows([{ status: "DRAFT", location_id: "branch" }]);
+    if (sql.includes("FROM bms_stock_count_items mine")) return rows(); // No newer count adjusted it.
     if (sql.includes("FROM bms_stock_count_items")) return rows([
       { product_sku: "A", size: "BASE", snapshot_qty: 5, counted_qty: 6 },
       { product_sku: "B", size: "BASE", snapshot_qty: 5, counted_qty: 4 },
@@ -499,6 +500,7 @@ test("aggregate adjustment and count refuse actual lots even with tracking flags
       calls.push(sql);
       if (sql === "ROLLBACK") return rows();
       if (sql.includes("FROM bms_stock_counts")) return rows([{ status: "DRAFT", location_id: "branch" }]);
+      if (sql.includes("FROM bms_stock_count_items mine")) return rows();
       if (sql.includes("FROM bms_stock_count_items")) return rows([{ product_sku: "SKU", size: "BASE", snapshot_qty: 5, counted_qty: 6, stock_policy: "DIRECT" }]);
       if (sql.includes("FROM bms_products")) return rows([{}]);
       if (sql.includes("FROM bms_locations")) return rows([{ id: "branch" }]);

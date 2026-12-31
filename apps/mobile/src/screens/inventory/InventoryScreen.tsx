@@ -1521,6 +1521,11 @@ export default function InventoryScreen({ asTabRoot }: Props) {
                       response.data?.bmsPosRecordStockCountItem,
                     );
                     if (!error) {
+                      const cooking = response.data?.bmsPosRecordStockCountItem.openTableQty ?? 0;
+                      if (cooking > 0) Alert.alert(
+                        posText("มีโต๊ะที่ยังไม่จ่ายเงินใช้สินค้านี้อยู่"),
+                        posText("ครัวใช้ไปแล้ว {v0} แต่ระบบจะตัดสต็อกตอนลูกค้าจ่ายเงิน ถ้านับเฉพาะของที่เหลือบนชั้น ให้กรอก {v1} แทน", { v0: cooking, v1: Number(countedQty) + cooking }),
+                      );
                       setCountSku('');
                       setCountSize('');
                       setCountedQty('');

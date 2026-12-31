@@ -6,6 +6,8 @@ import ts from "../apps/web/node_modules/typescript/lib/typescript.js";
 import { buildReturnFinancialSnapshot as build, readReturnFinancialSnapshot as parse } from "../apps/web/lib/bms/returnFinancialSnapshot.ts";
 import { inspectSalesEvidence } from "../apps/web/lib/bms/salesEvidenceMath.ts";
 import { matchesPosReturnReplayLines, parsePosReturnOrderItemId } from "../apps/web/lib/bms/posReturnReplay.ts";
+import { divisibleReturnStep } from "../apps/web/lib/bms/returnStep.ts";
+import { DEADLOCK_ATTEMPTS, deadlockPause, isDeadlock } from "../apps/web/lib/bms/stockDeadlock.ts";
 import { MIGRATIONS } from "./schemaReadiness.mts";
 import { pgDateText } from "../apps/web/lib/bms/pgDate.ts";
 
@@ -245,6 +247,7 @@ function harness(orderItemId = "1") {
     RESTAURANT_CANCELLATION_CAUSES: ["CUSTOMER_CHANGED_MIND"],
     ensurePosReturnCreditNote: async () => { assert.equal(backup, null); assert.equal(calls.at(-1), "RELEASE"); credits++; return null; },
     toISO: (v: any) => v, matchesPosReturnReplayLines, parsePosReturnOrderItemId,
+    divisibleReturnStep, isDeadlock, deadlockPause, DEADLOCK_ATTEMPTS,
   };
   const source = read("apps/web/lib/bms/pos.ts");
   const start = source.indexOf("export async function processPosReturn(");

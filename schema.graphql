@@ -3847,6 +3847,11 @@ type BmsMobileStockCountActionResult {
   countId: ID
   countNo: String
   current: String
+
+  """
+  Stock the kitchen already used for tables that have not paid; still part of the system figure.
+  """
+  openTableQty: Int
   reason: String
   reserved: Float
   size: String
