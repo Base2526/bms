@@ -120,3 +120,77 @@ test("every issue code has a problem and a fix in both languages, with nothing l
     }
   }
 });
+
+const XLSX = createRequire(new URL("../apps/web/package.json", import.meta.url))("xlsx");
+/** Save with a real writer and read the bytes the way the upload screen does. */
+const throughFile = (book: any, bookType = "xlsx") => evaluateRecipeWorkbook(readRecipeWorkbookCells(
+  XLSX.read(XLSX.write(book, { type: "buffer", bookType }), { type: "buffer", ...RECIPE_WORKBOOK_READ_OPTIONS })));
+const typed = (ref: string, cell: any, edits: Record<string, Edit> = {}) => {
+  const book = editOwnMenu(edits); book.Sheets[OWN][ref] = cell;
+  return throughFile(cell.f ? book : editOwnMenu({}, { book }));
+};
+const lines = (result: { issues: Array<{ level: string; code: string; cell: string | null }> }) => result.issues.map((issue) => `${issue.level} ${issue.code} ${issue.cell}`);
+
+test("a percentage typed as 5% is questioned in every percent cell", () => {
+  for (const [ref, value, meant] of [["E5", 0.6, "60"], ["B22", 0.05, "5"], ["B25", 0.07, "7"], ["B26", 0.35, "35"]] as const) {
+    const result = typed(ref, { t: "n", v: value, z: "0%" });
+    assert.deepEqual(lines(result), [`WARNING YIELD_LOOKS_LIKE_FRACTION ${ref}`]);
+    assert.ok(recipeWorkbookIssueText(result.issues[0], "th").fix.endsWith(`พิมพ์ ${meant}`), ref);
+    assert.deepEqual(typed(ref, { t: "n", v: Number(meant) }).issues, [], `${ref}: doing what the message says clears it`);
+  }
+  assert.deepEqual(typed("B22", { t: "n", v: 0 }).issues, [], "no Q-factor is a normal choice");
+  assert.deepEqual(typed("B22", { t: "n", v: 1 }).issues, []);
+});
+
+test("a thirteenth ingredient below the table is refused, not left out of the cost", () => {
+  const extra: Record<string, Edit> = { A17: "X", B17: "ผักชี", C17: "กรัม", D17: 5, G17: 10, H17: 100 };
+  const result = throughFile(editOwnMenu(extra));
+  assert.deepEqual(lines(result), ["ERROR ROW_OUTSIDE_TABLE A17"]); assert.equal(result.input, null);
+  assert.deepEqual(lines(throughFile(editOwnMenu({ D17: 5 }))), ["ERROR ROW_OUTSIDE_TABLE D17"]);
+  const full = Object.fromEntries(Array.from({ length: 8 }, (_, i) => i + 9).flatMap((row) => Object.entries({ A: `X${row}`, B: "ผักชี", C: "กรัม", D: 5, G: 10, H: 100 }).map(([column, value]) => [`${column}${row}`, value])));
+  const twelve = throughFile(editOwnMenu(full));
+  assert.deepEqual(twelve.issues, []); assert.equal(twelve.input!.ingredients.length, 12); assert.ok(twelve.comparison.every((row) => row.matches));
+});
+
+test("codes and names are read as the person sees them", () => {
+  const first = (cell: any) => { const result = typed("A5", cell); assert.deepEqual(result.issues, []); return result.input!.ingredients[0].sku; };
+  assert.equal(first({ t: "s", v: "001" }), "001"); assert.equal(first({ t: "n", v: 1, z: "000" }), "001");
+  assert.equal(first({ t: "n", v: 8850999123456 }), "8850999123456"); assert.equal(first({ t: "s", v: " A\u200b1\ufeff " }), "A1");
+  assert.deepEqual(lines(typed("A5", { t: "n", v: 8850999123456789012 })), ["ERROR SKU_UNSAFE_NUMBER A5"]);
+  assert.equal(typed("B5", { t: "s", v: "🦐 กุ้ง" }).input!.ingredients[0].name, "🦐 กุ้ง");
+  assert.equal(typed("B5", { t: "s", v: "=กุ้ง" }).input!.ingredients[0].name, "=กุ้ง");
+  assert.deepEqual(lines(typed("B5", { t: "e", v: 0x1d, w: "#NAME?", f: "shrimp" })), ["ERROR EXCEL_ERROR B5"]);
+  const thai = typed("D5", { t: "s", v: "๑๐๐" });
+  assert.deepEqual(lines(thai), ["ERROR NOT_A_NUMBER D5"]); assert.match(recipeWorkbookIssueText(thai.issues[0], "th").fix, /เลขอารบิก/);
+  assert.equal(typed("G5", { t: "n", v: 1000, z: "#,##0" }).input!.ingredients[0].unitCost, 1);
+});
+
+test("a sheet that was hidden, moved, merged, renamed or saved by another program is still judged correctly", () => {
+  for (const type of ["biff8", "ods"]) { const result = throughFile(editOwnMenu({}), type); assert.deepEqual(result.issues, [], type); assert.ok(result.input); }
+  const hidden = editOwnMenu({}); hidden.Workbook = { ...hidden.Workbook, Sheets: hidden.SheetNames.map((name) => ({ name, Hidden: name === OWN ? 1 : 0 })) };
+  assert.deepEqual(throughFile(hidden).issues, []);
+  const moved = editOwnMenu({}); moved.SheetNames = [OWN, ...moved.SheetNames.filter((name) => name !== OWN)]; assert.deepEqual(throughFile(moved).issues, []);
+  const merged = editOwnMenu({ A6: null }); (merged.Sheets[OWN] as any)["!merges"].push(XLSX.utils.decode_range("A5:A6")); assert.deepEqual(lines(throughFile(merged)), ["ERROR REQUIRED A6"]);
+  const renamed = editOwnMenu({}); renamed.SheetNames = renamed.SheetNames.map((name) => name === OWN ? "เมนูฉัน" : name); renamed.Sheets["เมนูฉัน"] = renamed.Sheets[OWN];
+  assert.throws(() => throughFile(renamed), (error: any) => error.code === "NOT_BMS_FILE");
+  const uncalculated = editOwnMenu({}), sheet = uncalculated.Sheets[OWN]; for (const ref of Object.keys(sheet)) if (sheet[ref]?.f) delete sheet[ref].v;
+  const { issues } = throughFile(uncalculated); assert.equal(issues.length, 10); assert.ok(issues.every((issue) => issue.code === "RESULT_STALE"));
+  const wrongFormula = editOwnMenu({}); wrongFormula.Sheets[OWN].I21 = { t: "n", f: "10+10", v: 20 }; assert.deepEqual(lines(throughFile(wrongFormula)), ["ERROR RESULT_STALE I21"]);
+});
+
+test("a damaged or locked file cannot be read at all, and the screen says which file problem it is", () => {
+  const read = (bytes: Buffer) => () => readRecipeWorkbookCells(XLSX.read(bytes, { type: "buffer", ...RECIPE_WORKBOOK_READ_OPTIONS }));
+  const locked = XLSX.CFB.utils.cfb_new(); XLSX.CFB.utils.cfb_add(locked, "/EncryptionInfo", Buffer.from([4, 0, 4, 0, 0x40, 0, 0, 0])); XLSX.CFB.utils.cfb_add(locked, "/EncryptedPackage", Buffer.alloc(4096, 7));
+  assert.throws(read(XLSX.CFB.write(locked, { type: "buffer" })), /password/);
+  assert.throws(read((XLSX.write(editOwnMenu({}), { type: "buffer", bookType: "xlsx" }) as Buffer).subarray(0, 4000)));
+  assert.throws(read(Buffer.from("not a workbook")), (error: any) => error.code === "NOT_BMS_FILE");
+  const screen = readFileSync(new URL("../apps/web/app/(admin)/admin/stock-models/RecipeImportModal.tsx", import.meta.url), "utf8");
+  assert.match(screen, /file\.size > RECIPE_WORKBOOK_MAX_BYTES\) throw new RecipeWorkbookFileError\("FILE_TOO_LARGE"\)/);
+  assert.match(screen, /catch \{ throw new RecipeWorkbookFileError\("FILE_UNREADABLE"\); \}/);
+});
+
+test("a batch that cannot be split per plate says how many plates sell together", () => {
+  const result = check({ B21: 2, D7: 3 });
+  assert.deepEqual(lines(result), ["WARNING SALE_STEP B21"]); assert.equal(result.issues[0].params.step, "2"); assert.ok(result.input);
+  assert.deepEqual(found({ B21: 2, D7: 2 }), []);
+});
