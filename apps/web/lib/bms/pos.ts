@@ -36,6 +36,8 @@ import { refreshSessionFromGroupsInTx } from "./boardGameSessionStatus";
 import { createOrder, createOrderInTx, cancelOrder, type OrderItemInput } from "./orders";
 import { parsePosOpenItems, type PosOpenItem } from "./posOpenItems";
 import { resolveStockConsumptionInTx } from "./stockConsumption";
+import { stockRuleRefusal } from "./stockRuleError";
+import type { StockRuleCode, StockRuleParams } from "@/lib/pos/stockRuleText";
 import { cancelKitchenTicketsForOrderInTx, cancelKitchenTicketsForOrderItemsInTx, enqueueKitchenTicketsInTx } from "./kitchen";
 import { cancelPickupQueueForOrderInTx, formatPickupQueueNo } from "./pickupQueue";
 import { parseScaleBarcode } from "./barcode";
@@ -2816,7 +2818,7 @@ export type PosSaleResult =
   | { status: "EMPTY" }
   | { status: "LOT_EXPIRED_OR_SHORT"; sku: string; size: string; sellable: number; requested: number }
   | { status: "INVALID_PACK"; sku: string; packCode: string }
-  | { status: "PAYMENT_FAILED"; reason: string }
+  | { status: "PAYMENT_FAILED"; reason: string; code?: StockRuleCode; params?: StockRuleParams }
   | { status: "OFFLINE_NOT_ALLOWED"; reason: string }
   | {
       status: "PAYMENT_MISMATCH";
@@ -4149,7 +4151,7 @@ export async function recordPosSale(input: PosSaleInput): Promise<PosSaleResult>
     }
     lotLines = [...grouped.values()];
   } catch (error) {
-    return { status: "PAYMENT_FAILED", reason: error instanceof Error ? error.message : "คำนวณ Stock ไม่สำเร็จ" };
+    return { status: "PAYMENT_FAILED", ...stockRuleRefusal(error) };
   }
   const lotCheck = await checkSellableLots(tenantId, shift.location_id, lotLines);
   if (!lotCheck.ok) {

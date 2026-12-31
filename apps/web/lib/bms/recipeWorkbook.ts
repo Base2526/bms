@@ -1,5 +1,5 @@
 import { calculateRecipeCostEstimate } from "./recipeCosting";
-import { positiveBaseQuantity, stockQtyForUsable, validYieldPercent } from "./recipeDefinition";
+import { positiveBaseQuantity, stockQtyForUsable, validYieldPercent, recipeSaleStep } from "./recipeDefinition";
 import { calculatePricePlan } from "./restaurantPricePlanning";
 
 /**
@@ -32,7 +32,7 @@ export type RecipeWorkbookIssueCode =
   | "SKU_DUPLICATE" | "SKU_IS_MENU" | "UNIT_UNKNOWN" | "VAT_MODE_UNKNOWN" | "NOT_POSITIVE" | "NEGATIVE" | "NOT_WHOLE" | "QTY_NEEDS_WHOLE"
   | "YIELD_RANGE" | "PERCENT_RANGE" | "TOO_MANY_DECIMALS" | "TOO_LARGE" | "RESULT_OVERWRITTEN" | "RESULT_STALE"
   | "RECIPE_DISABLED" | "QUOTA" | "INGREDIENT_POLICY" | "MENU_POLICY" | "BASE_UNIT_MISMATCH" | "SIZE_UNCLEAR" | "MENU_HAS_SUBRECIPES"
-  | "YIELD_LOOKS_LIKE_FRACTION" | "COST_ZERO" | "COST_ROUNDED" | "NAME_DIFFERS" | "PRICE_DIFFERS" | "SHOP_COST_MISSING" | "VAT_DIFFERS" | "VAT_UNSET";
+  | "YIELD_LOOKS_LIKE_FRACTION" | "SALE_STEP" | "COST_ZERO" | "COST_ROUNDED" | "NAME_DIFFERS" | "PRICE_DIFFERS" | "SHOP_COST_MISSING" | "VAT_DIFFERS" | "VAT_UNSET";
 export type RecipeWorkbookIssue = { level: "ERROR" | "WARNING"; code: RecipeWorkbookIssueCode; cell: string | null; found: string | null; params: Record<string, string> };
 export type RecipeWorkbookIngredient = { row: number; sku: string; name: string; baseUnit: string; usable: number; yieldPercent: number | null; qty: number; unitCost: number };
 export type RecipeWorkbookMenu = { sku: string; name: string; outputQty: number; qFactorPercent: number; price: number;
@@ -205,6 +205,12 @@ export function evaluateRecipeWorkbook(cells: readonly RecipeWorkbookCell[]): {
     || !vatMode || vatPercent == null || targetFoodCostPercent == null) return failed();
 
   const input: RecipeWorkbookInput = { menu: { sku: menuSku, name: menuName, outputQty, qFactorPercent, price, vatMode, vatPercent, targetFoodCostPercent }, ingredients };
+  // The cost per plate is still right, but the register refuses a quantity that would split a base unit.
+  const { step, uneven } = recipeSaleStep({ outputQty, items: ingredients.map((item) => ({ sku: item.sku, size: "STD", qty: item.qty })) });
+  if (step > 1) {
+    add("WARNING", "SALE_STEP", "B21", { step: String(step), output: String(outputQty),
+      items: uneven.map((part) => `${ingredients.find((item) => item.sku === part.sku)!.name} ${part.qty}`).join(", ") });
+  }
   const result = calculateRecipeWorkbook(input.menu, ingredients);
   const comparison: RecipeWorkbookComparison[] = [];
   const compare = (metric: RecipeWorkbookMetric, cell: string, bms: number | null, name: string | null = null) => {

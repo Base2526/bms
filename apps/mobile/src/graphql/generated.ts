@@ -3870,6 +3870,7 @@ export type SchemaBmsMenuActualReport = {
   basis: Maybe<Scalars['String']['output']>;
   complete: Maybe<Scalars['Boolean']['output']>;
   costBasis: Maybe<Scalars['String']['output']>;
+  costGaps: Maybe<Array<SchemaBmsMenuCostGap>>;
   errorCode: Maybe<Scalars['String']['output']>;
   issues: Maybe<Array<Scalars['String']['output']>>;
   observedAt: Maybe<Scalars['String']['output']>;
@@ -3885,6 +3886,7 @@ export type SchemaBmsMenuActualRow = {
   classification: Scalars['String']['output'];
   contribution: Maybe<Scalars['String']['output']>;
   cost: Maybe<Scalars['String']['output']>;
+  name: Maybe<Scalars['String']['output']>;
   popularityPercent: Maybe<Scalars['Float']['output']>;
   revenue: Maybe<Scalars['String']['output']>;
   size: Scalars['String']['output'];
@@ -3899,6 +3901,18 @@ export type SchemaBmsMenuBundlePublicationInput = {
   sku: Scalars['String']['input'];
   surfaces: Array<Scalars['String']['input']>;
   vatCategory: Scalars['String']['input'];
+};
+
+/** A sold line without a known cost. reason: NO_STOCK_MOVEMENT (nothing was deducted) or VALUE_NOT_CONFIRMED. */
+export type SchemaBmsMenuCostGap = {
+  __typename?: 'BmsMenuCostGap';
+  firstDay: Scalars['String']['output'];
+  firstOrderId: Scalars['ID']['output'];
+  name: Maybe<Scalars['String']['output']>;
+  orderCount: Scalars['Int']['output'];
+  reason: Scalars['String']['output'];
+  size: Scalars['String']['output'];
+  sku: Scalars['String']['output'];
 };
 
 export type SchemaBmsMenuProfitInput = {
@@ -9035,6 +9049,7 @@ export type SchemaBmsRecipeFoodCost = {
 export type SchemaBmsRecipeIngredientCost = {
   __typename?: 'BmsRecipeIngredientCost';
   batchCost: Maybe<Scalars['Float']['output']>;
+  name: Maybe<Scalars['String']['output']>;
   qty: Scalars['Int']['output'];
   size: Scalars['String']['output'];
   sku: Scalars['String']['output'];

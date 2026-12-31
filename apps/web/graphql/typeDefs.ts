@@ -5047,11 +5047,14 @@ export const typeDefs = /* GraphQL */ `
   input BmsInventoryOpeningInput {
     locationId: ID!, sku: String!, size: String!, qty: String!, value: String!, version: String!, evidence: String!, requestId: ID!, confirmed: Boolean!
   }
-  type BmsMenuActualRow { sku: String!, size: String!, units: String!, revenue: String, cost: String, contribution: String, classification: String!, popularityPercent: Float }
+  type BmsMenuActualRow { sku: String!, name: String, size: String!, units: String!, revenue: String, cost: String, contribution: String, classification: String!, popularityPercent: Float }
   type BmsMenuActualReport {
     status: String!, errorCode: String, complete: Boolean, truncated: Boolean, observedAt: String,
-    totalUnits: String, totalContribution: String, rows: [BmsMenuActualRow!], issues: [String!], basis: String, costBasis: String
+    totalUnits: String, totalContribution: String, rows: [BmsMenuActualRow!], issues: [String!], basis: String, costBasis: String,
+    costGaps: [BmsMenuCostGap!]
   }
+  "A sold line without a known cost. reason: NO_STOCK_MOVEMENT (nothing was deducted) or VALUE_NOT_CONFIRMED."
+  type BmsMenuCostGap { sku: String!, name: String, size: String!, reason: String!, orderCount: Int!, firstDay: String!, firstOrderId: ID! }
   input BmsMenuProfitWeight {sku: String!, size: String!, weight: Int!}
   input BmsMenuProfitInput {month: String!, locationId: ID, method: String!, reason: String!, weights: [BmsMenuProfitWeight!]}
   input BmsMenuBundlePublicationInput {plan: BmsRestaurantMenuPlanInput!, sku: String!, name: String!, vatCategory: String!, surfaces: [String!]!, kitchenStation: String}
@@ -5258,7 +5261,7 @@ export const typeDefs = /* GraphQL */ `
   "Omitting qFactor keeps the saved value; null clears it."
   input BmsRecipeCostAssumptionsInput { labor: BmsRecipeCostRateInput, electricity: BmsRecipeCostRateInput, gas: BmsRecipeCostRateInput, qFactor: BmsRecipeQFactorInput }
   type BmsRecipeIngredientCost {
-    sku: String!, size: String!, qty: Int!, unitCost: Float, batchCost: Float, source: String!
+    sku: String!, name: String, size: String!, qty: Int!, unitCost: Float, batchCost: Float, source: String!
     yieldPercent: Float, usableQty: Float, usableUnitCost: Float
   }
   type BmsRecipeQFactorCost { percent: Float!, source: String!, batchCost: Float }

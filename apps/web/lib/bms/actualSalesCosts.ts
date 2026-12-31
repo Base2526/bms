@@ -40,9 +40,14 @@ export async function attachActualSalesCosts(client: PoolClient, tenant: string,
     if (event.kind!=='SALE' && event.kind!=='RETURN') continue;
     event.payload.actualCostBasis = 'MOVING_WEIGHTED_AVERAGE';
     if (!Array.isArray(event.payload.lines)) continue;
-    for (const line of event.payload.lines) line.actualCost = map.get(JSON.stringify([
-      String(event.kind==='SALE' ? line.id : line.orderItemId),event.kind==='SALE' ? 'SHIP' : 'RETURN',
-      event.kind==='SALE' ? null : event.key.slice('RETURN:'.length),
-    ])) ?? null;
+    for (const line of event.payload.lines) {
+      const cost = map.get(JSON.stringify([
+        String(event.kind==='SALE' ? line.id : line.orderItemId),event.kind==='SALE' ? 'SHIP' : 'RETURN',
+        event.kind==='SALE' ? null : event.key.slice('RETURN:'.length),
+      ]));
+      line.actualCost = cost ?? null;
+      // No entry at all: nothing left stock for this line. An entry without an amount: stock left before its value was confirmed.
+      line.actualCostGap = cost != null ? null : cost === undefined ? 'NO_STOCK_MOVEMENT' : 'VALUE_NOT_CONFIRMED';
+    }
   }
 }

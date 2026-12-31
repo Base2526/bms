@@ -31,3 +31,10 @@ const BANGKOK_DAY = new Intl.DateTimeFormat('en-CA', {
 export function bangkokDateKey(at: Date = new Date()): string {
     return BANGKOK_DAY.format(at);
 }
+
+/** A server timestamp as the shop reads it: Bangkok time, to the minute. */
+export function shopDateTime(iso: string, lang: string): string {
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return iso;
+  return at.toLocaleString(lang === "en" ? "en-GB" : "th-TH", { timeZone: "Asia/Bangkok", dateStyle: "medium", timeStyle: "short" });
+}

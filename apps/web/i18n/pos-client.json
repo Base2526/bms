@@ -3896,5 +3896,13 @@
   "ของที่รับคืนจะกลับเข้าสต็อกพร้อมขาย ถ้าขายต่อไม่ได้ ให้แยกไว้และแจ้งหัวหน้าให้ตัดออกที่หน้าของเสีย": "Returned goods go back into sellable stock. If they cannot be sold, set them aside and ask a supervisor to remove them on the Wastage page",
   "{v0} หมดอายุไปแล้ว ตรวจวันบนฉลากอีกครั้ง ต้องการรับเข้าสต็อกต่อไหม": "{v0} already expired. Check the date on the label. Receive into stock anyway?",
   "ยอด ฿{v0} · ยังมีช่องทางที่ต้องคืนเงินจริงให้ลูกค้า": "Amount ฿{v0} · Some of it still has to be returned to the customer",
-  "มีสินค้าที่หมดอายุแล้ว": "Some goods have already expired"
+  "มีสินค้าที่หมดอายุแล้ว": "Some goods have already expired",
+  "{v0}: ต้องขายครั้งละ {v2} หรือจำนวนที่หารด้วย {v2} ลงตัว เพราะสูตรแบ่ง {v1} ต่อหน่วยไม่ลงตัว — เปลี่ยนจำนวน หรือให้ผู้จัดการแก้สูตรที่หน้ารูปแบบสต็อก": "{v0}: sell {v2} at a time, or a multiple of {v2}, because the recipe does not split {v1} evenly per unit — change the quantity, or ask a manager to fix the recipe on the stock models page",
+  "{v0}: ยังไม่มีสูตรที่เปิดใช้ — ให้ผู้จัดการเปิดใช้สูตรที่หน้ารูปแบบสต็อกก่อนขาย": "{v0}: no recipe is switched on — ask a manager to activate one on the stock models page before selling",
+  "{v0}: ตัวเลือก {v1} เอาวัตถุดิบออกหมดทั้งเมนู — เอาตัวเลือกออก หรือให้ผู้จัดการแก้ตัวเลือก": "{v0}: option {v1} removes every ingredient — remove the option, or ask a manager to fix it",
+  "{v0}: ตัวเลือกที่เลือกลด {v1} มากกว่าที่สูตรใช้ — เอาตัวเลือกออก หรือให้ผู้จัดการแก้ตัวเลือก": "{v0}: the chosen option takes out more {v1} than the recipe uses — remove the option, or ask a manager to fix it",
+  "{v0}: ตัวเลือก {v1} ถูกปิดหรือลบแล้ว — ลบรายการแล้วเลือกเมนูใหม่": "{v0}: option {v1} was switched off or deleted — remove the line and choose the dish again",
+  "{v0}: ตัวเลือก {v1} เปลี่ยนวัตถุดิบ แต่เมนูนี้ไม่ได้ใช้สูตร — เอาตัวเลือกออก หรือให้ผู้จัดการแก้ที่หน้ารูปแบบสต็อก": "{v0}: option {v1} changes ingredients but this item has no recipe — remove the option, or ask a manager to fix it on the stock models page",
+  "{v0}: ต้องเลือก “{v1}” อย่างน้อย {v2} อย่าง": "{v0}: choose at least {v2} from “{v1}”",
+  "{v0}: เลือก “{v1}” ได้ไม่เกิน {v2} อย่าง": "{v0}: choose no more than {v2} from “{v1}”"
 }

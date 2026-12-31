@@ -8,7 +8,7 @@ import { useState, useRef, useEffect } from "react";
 import RecipeCostBasis, {costSelection} from "./RecipeCostBasis";
 import { useI18n } from "@/lib/i18nContext";
 import { operatorMessage, planningExportFailureCode } from "@/lib/operatorMessage";
-import { bangkokDateKey } from "@/lib/date";
+import { bangkokDateKey, shopDateTime } from "@/lib/date";
 const QUERY = gql`query RestaurantPricePlan($input: BmsRestaurantPricePlanInput!) {
   bmsRestaurantPricePlan(input: $input) { status errorCode
     estimate { recipeId recipeVersion calculatedAt status totalUnitCost foodUnitCost qFactor { percent } }
@@ -114,7 +114,7 @@ export default function RestaurantPricePlan({ recipeId }: { recipeId: string }) 
         {t("restaurant_price_plan.export_workbook")}
       </Button>}
       <Typography.Paragraph type="secondary">{t("restaurant_price_plan.rounding")}</Typography.Paragraph>
-      <Typography.Paragraph>{t("restaurant_price_plan.observation")}: v{result.estimate.recipeVersion} · {result.estimate.calculatedAt}<br />
+      <Typography.Paragraph>{t("restaurant_price_plan.observation")}: v{result.estimate.recipeVersion} · {shopDateTime(result.estimate.calculatedAt, lang)}<br />
         {t("restaurant_price_plan.cost")}: {show(result.estimate.totalUnitCost, " THB")}<br />
         {t("restaurant_price_plan.food_cost")}: {show(result.estimate.foodUnitCost, " THB")} · {t("admin_stock.q_factor_name")}: {result.estimate.qFactor ? `${result.estimate.qFactor.percent}%` : t("admin_stock.q_factor_none")}</Typography.Paragraph>
       {result.scenarios.map((row: any, scenarioIndex: number) => <Card key={row.label} title={row.label} style={{ marginBottom: 12 }}>
@@ -130,6 +130,7 @@ export default function RestaurantPricePlan({ recipeId }: { recipeId: string }) 
           [t("restaurant_price_plan.projected"), show(row.projectedDailyProfit, " THB")],
           [t("restaurant_price_plan.target_price"), `${show(row.targetPrice, " THB")} · ${states[row.targetPriceStatus] ?? row.targetPriceStatus}`],
         ].map(([label, value]) => <div key={label} style={{ marginBlock: 8 }}><dt>{label}</dt><dd style={{ marginInlineStart: 0, fontWeight: 600 }}>{value}</dd></div>)}</dl>
+        {plan && <Typography.Paragraph type="secondary" style={{ borderTop: "1px solid rgba(128,128,128,.25)", paddingTop: 12 }}>{t("restaurant_price_plan.not_in_use")}</Typography.Paragraph>}
         {plan && <RestaurantPricePublish plan={plan} scenarioIndex={scenarioIndex}/> }
       </Card>)}
     </section>}

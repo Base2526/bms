@@ -463,7 +463,7 @@ test("modifier surcharge is catalog-owned and reaches the immutable sale snapsho
   assert.match(migration, /CHECK \(price_delta >= 0\)/);
   assert.match(productRecipes, /price_delta = EXCLUDED\.price_delta/);
   assert.match(orders, /FROM bms_product_modifiers/);
-  assert.match(orders, /MODIFIER_NOT_FOUND:/);
+  assert.match(orders, /refuse\("MODIFIER_NOT_FOUND", missing\)/);
   assert.match(orders, /modifierUnitPrice/);
   assert.match(orders, /pricingSnapshot:[\s\S]*modifierUnitPrice/);
   assert.match(consumption, /MODIFIER_REQUIRES_RECIPE:/);

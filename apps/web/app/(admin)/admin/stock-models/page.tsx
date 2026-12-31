@@ -69,7 +69,7 @@ const Q_RECIPE_COST = gql`
     bmsRecipeCostEstimate(recipeId: $recipeId,costBasis:$costBasis,locationId:$locationId) {
       recipeId recipeVersion calculatedAt status currency scope outputQty missingIngredientCount
       ingredientBatchCost knownBatchCost totalBatchCost totalUnitCost foodBatchCost foodUnitCost
-      ingredients { sku size qty unitCost batchCost source yieldPercent usableQty usableUnitCost }
+      ingredients { sku name size qty unitCost batchCost source yieldPercent usableQty usableUnitCost }
       qFactor { percent source batchCost }
       foodCost { status sellingPrice netRevenue foodCostPercent }
       overhead { category quantity rate source batchCost }
@@ -130,7 +130,7 @@ const M_POLICY = gql`
 `;
 const M_RECIPE = gql`
   mutation SaveProductRecipe($input: BmsProductRecipeInput!) {
-    bmsUpsertProductRecipe(input: $input) { id version active }
+    bmsUpsertProductRecipe(input: $input) { id version active outputQty items { sku size qty } }
   }
 `;
 // ส่วนประกอบของชุด (8.8) — ก่อนหน้านี้ตารางนี้ไม่มีทางเขียนจากแอปเลย ทำให้ BUNDLE
@@ -170,10 +170,11 @@ type Modifier = {
 const POLICY_OPTIONS = PRODUCT_STOCK_POLICIES.map((value) => ({ value, label: value as string }));
 
 import {RecipeCostBasisSelect,costSelection} from "./RecipeCostBasis";
-import { stockQtyForUsable } from "@/lib/bms/recipeDefinition";
+import { shopDateTime } from "@/lib/date";
+import { recipeSaleStep, stockQtyForUsable } from "@/lib/bms/recipeDefinition";
 
 function RecipeCostDetails({ recipeId }: { recipeId: string }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [basis,setBasis]=useState("CATALOG");
   const result = useQuery(Q_RECIPE_COST, { variables: { recipeId,...costSelection(basis) }, fetchPolicy: "network-only" });
   const estimate = result.data?.bmsRecipeCostEstimate;
@@ -188,12 +189,12 @@ function RecipeCostDetails({ recipeId }: { recipeId: string }) {
     {result.loading ? <Spin /> : result.error ? <Alert closable type="error" message={operatorMessage(result.error,t)} /> : !estimate
       ? <Typography.Paragraph>{t("admin_stock.cost_unavailable")}</Typography.Paragraph> : <>
         <Typography.Paragraph style={{ marginTop: 12 }}>
-          {t("admin_stock.version")} {estimate.recipeVersion} · {t("admin_stock.output_qty")} {estimate.outputQty} · {t("admin_stock.cost_as_of")} {estimate.calculatedAt}
+          {t("admin_stock.version")} {estimate.recipeVersion} · {t("admin_stock.output_qty")} {estimate.outputQty} · {t("admin_stock.cost_as_of")} {shopDateTime(estimate.calculatedAt, lang)}
         </Typography.Paragraph>
         <Tag color={estimate.status === "COMPLETE" ? "green" : "orange"}>{estimate.status === "COMPLETE" ? t("admin_stock.cost_complete") : t("admin_stock.cost_incomplete")}</Tag>
         <Typography.Paragraph>{t("admin_stock.cost_ingredients")}: {amount(estimate.ingredientBatchCost)} · {t("admin_stock.cost_missing")}: {estimate.missingIngredientCount}</Typography.Paragraph>
         <Table size="small" rowKey={(row: any) => JSON.stringify([row.sku, row.size])} pagination={false} scroll={{ x: 760 }} dataSource={estimate.ingredients} columns={[
-          { title: t("admin_stock.components"), render: (_: unknown, row: any) => `${row.sku}/${row.size}` },
+          { title: t("admin_stock.components"), render: (_: unknown, row: any) => <>{row.name ?? row.sku}<br /><Typography.Text type="secondary">{row.sku}/{row.size}</Typography.Text></> },
           { title: t("admin_stock.cost_quantity"), dataIndex: "qty" },
           { title: t("admin_stock.cost_unit_price"), dataIndex: "unitCost", render: amount },
           { title: t("admin_stock.cost_batch"), dataIndex: "batchCost", render: amount },
@@ -485,6 +486,9 @@ export default function StockModelsPage() {
     } catch (error) { message.error(errorText(error, t("admin_stock.action_failed"))); }
   }
 
+  const saleStepText = (step: number, uneven: Array<{ sku: string }>) =>
+    t("admin_stock.recipe_sale_step", { step, items: uneven.map((item) => item.sku).join(", ") });
+
   function openRecipe(recipe?: Recipe) {
     const next = recipe ?? null;
     setEditingRecipe(next);
@@ -518,7 +522,7 @@ export default function StockModelsPage() {
     const values = await recipeForm.validateFields().catch(() => null);
     if (!values) return;
     try {
-      await saveRecipe({ variables: { input: { id: editingRecipe?.id, productSku: selectedSku,
+      const saved = await saveRecipe({ variables: { input: { id: editingRecipe?.id, productSku: selectedSku,
         size: values.size, outputQty: values.outputQty, active: values.active,
         directItems: (values.items ?? []).map((item: any) => ({ sku: item.sku, size: item.size, qty: item.qty, yieldPercent: item.yieldPercent ?? null })),
         subrecipes: (values.subrecipes ?? []).map((ref: any) => ({ recipeId: ref.recipeId, qty: ref.qty })),
@@ -530,7 +534,9 @@ export default function StockModelsPage() {
       } } });
       setRecipeOpen(false);
       await model.refetch();
-      message.success(t("admin_stock.recipe_saved"));
+      const { step, uneven } = recipeSaleStep(saved.data?.bmsUpsertProductRecipe ?? { outputQty: 1, items: [] });
+      if (step > 1) message.warning(`${t("admin_stock.recipe_saved")} · ${saleStepText(step, uneven)}`, 8);
+      else message.success(t("admin_stock.recipe_saved"));
     } catch (error) { message.error(errorText(error, t("admin_stock.action_failed"))); }
   }
 
@@ -964,7 +970,10 @@ export default function StockModelsPage() {
           </div> }} locale={{ emptyText: <Empty description={t("admin_stock.no_recipes")} /> }} columns={[
           { title: t("admin_stock.size"), dataIndex: "size" },
           { title: t("admin_stock.version"), dataIndex: "version", width: 90 },
-          { title: t("admin_stock.output_qty"), dataIndex: "outputQty", width: 110 },
+          { title: t("admin_stock.output_qty"), width: 150, render: (_: unknown, row: Recipe) => {
+            const { step, uneven } = recipeSaleStep(row);
+            return <>{row.outputQty}{step > 1 && <><br /><Tag color="orange" title={saleStepText(step, uneven)}>{t("admin_stock.recipe_sale_step_tag", { step })}</Tag></>}</>;
+          } },
           { title: t("admin_stock.components"), render: (_: unknown, row: Recipe) => row.items.map((i) => `${i.sku}/${i.size} × ${i.qty}`).join(", ") },
           { title: t("admin_stock.status"), render: (_: unknown, row: Recipe) => <Tag color={row.active ? "green" : "default"}>{row.active ? t("admin_stock.active") : t("admin_stock.inactive")}</Tag> },
           ...(canEdit ? [{ title: "", width: 90, render: (_: unknown, row: Recipe) => <Button size="small" onClick={() => openRecipe(row)}>{t("admin_stock.edit")}</Button> }] : []),
@@ -1005,8 +1014,20 @@ export default function StockModelsPage() {
           <Form.Item name="outputQty" label={t("admin_stock.output_qty")} rules={[{ required: true }]}><InputNumber min={1} precision={0} /></Form.Item>
           <Form.Item name="active" label={t("admin_stock.active")} valuePropName="checked"><Switch /></Form.Item>
         </Space>
+        <Form.Item noStyle shouldUpdate={(before, after) => before.active !== after.active}>
+          {({ getFieldValue }) => getFieldValue("active") && model.data && !["RECIPE", "NON_STOCK"].includes(model.data.bmsProductStockPolicy?.stockPolicy ?? "DIRECT")
+            && <Alert closable type="warning" showIcon message={t("admin_stock.recipe_switches_stock")} style={{ marginBottom: 12 }} />}
+        </Form.Item>
         <Typography.Paragraph type="secondary">{t("admin_stock.yield_hint")}</Typography.Paragraph>
         {componentFields("recipe")}
+        <Form.Item noStyle shouldUpdate>
+          {({ getFieldValue }) => {
+            // A subrecipe can add to the same ingredient, so only the server's answer counts then.
+            if ((getFieldValue("subrecipes") ?? []).length) return null;
+            const { step, uneven } = recipeSaleStep({ outputQty: getFieldValue("outputQty"), items: (getFieldValue("items") ?? []).filter((item: any) => item?.sku) });
+            return step > 1 ? <Alert closable key={step} type="warning" showIcon message={saleStepText(step, uneven)} style={{ marginBlock: 12 }} /> : null;
+          }}
+        </Form.Item>
         <Typography.Title level={5}>{t("admin_stock.cost_title")}</Typography.Title>
         <Alert closable type="info" showIcon message={t("admin_stock.cost_scope")} style={{ marginBottom: 12 }} />
         <Typography.Paragraph type="secondary">{t("admin_stock.cost_input_hint")}</Typography.Paragraph>

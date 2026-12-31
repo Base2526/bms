@@ -91,6 +91,8 @@ import {
   snapshotOrderItemConsumptionInTx,
   type ResolvedStockConsumption,
 } from "./stockConsumption";
+import { StockRuleError, stockRuleRefusal } from "./stockRuleError";
+import type { StockRuleCode, StockRuleParams } from "@/lib/pos/stockRuleText";
 export { validateOrderItems } from "./orderValidation";
 import { crossSkuGiftPricing, type CrossSkuPromotion, type GiftSaleEvidence } from "@pos-core/crossSkuPromotion";
 import { promotionFromRow, validateCrossSkuProducts } from "./crossSkuPromotions";
@@ -303,7 +305,8 @@ export type CreateOrderResult =
   | { status: "COUPON_INVALID"; reason: string }
   | { status: "POINTS_INVALID"; reason: string }
   | { status: "DISCOUNT_UNAPPROVED"; reason: string }
-  | { status: "INVALID_ITEM"; index: number; reason: string }
+  /** code/params ให้หน้าจอแปลเป็นภาษาของตัวเองได้ ส่วน reason อ่านรู้เรื่องได้เลย */
+  | { status: "INVALID_ITEM"; index: number; reason: string; code?: StockRuleCode; params?: StockRuleParams }
   /** สินค้าชุดที่ยังไม่ได้ใส่ส่วนประกอบ — ขายไปคือของไม่ออกจากคลัง (8.8) */
   | { status: "BUNDLE_INCOMPLETE"; sku: string }
   | {
@@ -1061,11 +1064,10 @@ export async function createOrderInTx(
           modifierCodes: item.modifierCodes,
         }));
       } catch (error) {
-        const reason = error instanceof Error ? error.message : "คำนวณ Stock ไม่สำเร็จ";
-        if (reason.startsWith("BUNDLE_INCOMPLETE:")) {
+        if (error instanceof Error && error.message.startsWith("BUNDLE_INCOMPLETE:")) {
           return { status: "BUNDLE_INCOMPLETE", sku: item.sku };
         }
-        return { status: "INVALID_ITEM", index: resolvedConsumption.length, reason };
+        return { status: "INVALID_ITEM", index: resolvedConsumption.length, ...stockRuleRefusal(error) };
       }
     }
 
@@ -1093,16 +1095,18 @@ export async function createOrderInTx(
     const selectedModifierCodes = Array.from(new Set(items.flatMap((item) => item.modifierCodes ?? [])));
     const modifierPriceByKey = new Map<string, number>();
     const modifierRules = await client.query<{
-      product_sku: string; size: string; code: string; price_delta: string;
+      product_sku: string; product_name: string; size: string; code: string; price_delta: string;
       group_code: string; group_name: string; selection_type: "SINGLE" | "MULTIPLE";
       min_select: number; max_select: number | null;
     }>(
-      `SELECT modifier.product_sku, modifier.size, upper(modifier.code) AS code,
+      `SELECT modifier.product_sku, product.name AS product_name, modifier.size, upper(modifier.code) AS code,
               modifier.price_delta, group_row.code AS group_code, group_row.name AS group_name,
               group_row.selection_type, group_row.min_select, group_row.max_select
          FROM bms_product_modifiers modifier
          JOIN bms_product_modifier_groups group_row
            ON group_row.tenant_id = modifier.tenant_id AND group_row.id = modifier.group_id
+         JOIN bms_products product
+           ON product.tenant_id = modifier.tenant_id AND product.sku = modifier.product_sku
         WHERE modifier.tenant_id = $1 AND modifier.product_sku = ANY($2::text[])
           AND modifier.active AND group_row.active`,
       [tenantId, productSkus]
@@ -1125,10 +1129,10 @@ export async function createOrderInTx(
       const missing = selected.find((code) => !modifierPriceByKey.has(
         `${item.sku}\u0000${item.size}\u0000${code}`
       ));
-      if (missing) {
-        return { status: "INVALID_ITEM", index, reason: `MODIFIER_NOT_FOUND:${missing}` };
-      }
       const rules = rulesByVariant.get(`${item.sku}\u0000${item.size}`) ?? [];
+      const refuse = (code: StockRuleCode, detail: string, limit?: number) => ({ status: "INVALID_ITEM" as const, index,
+        ...stockRuleRefusal(new StockRuleError(code, `${code}:${detail}`, { menu: rules[0]?.product_name ?? item.sku, detail, limit })) });
+      if (missing) return refuse("MODIFIER_NOT_FOUND", missing);
       const groups = new Map<string, typeof rules>();
       for (const rule of rules) {
         const group = groups.get(rule.group_code) ?? [];
@@ -1140,13 +1144,13 @@ export async function createOrderInTx(
         if (!first) continue;
         const selectedCount = group.filter((rule) => selected.includes(rule.code)).length;
         if (selectedCount < Number(first.min_select)) {
-          return { status: "INVALID_ITEM", index, reason: `MODIFIER_GROUP_MIN:${first.group_code}` };
+          return refuse("MODIFIER_GROUP_MIN", first.group_name, Number(first.min_select));
         }
         if (first.max_select != null && selectedCount > Number(first.max_select)) {
-          return { status: "INVALID_ITEM", index, reason: `MODIFIER_GROUP_MAX:${first.group_code}` };
+          return refuse("MODIFIER_GROUP_MAX", first.group_name, Number(first.max_select));
         }
         if (first.selection_type === "SINGLE" && selectedCount > 1) {
-          return { status: "INVALID_ITEM", index, reason: `MODIFIER_GROUP_SINGLE:${first.group_code}` };
+          return refuse("MODIFIER_GROUP_SINGLE", first.group_name, 1);
         }
       }
     }

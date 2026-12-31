@@ -32,6 +32,7 @@ function mount() {
     };
     if (name === "@apollo/client") return { gql: () => "QUERY", useApolloClient: () => ({ query: (request: any) =>
       new Promise((resolve, reject) => pending.push({ request, resolve: (data: any) => resolve({ data: { bmsRestaurantMenuPlan: data } }), reject })) }) };
+    if (name === "@/lib/date") return { shopDateTime: (iso: string) => iso };
     if (name === "@/lib/i18nContext") return { useI18n: () => ({ t: (key: string) => key }) };
     if (name === "@/lib/operatorMessage") return { operatorMessage: (error: unknown) => error instanceof Error ? error.message : String(error) };
     if (name === "./MenuBundlePublish") return {default:()=>null};

@@ -4,6 +4,7 @@ import { Alert, Button, Card, Checkbox, Form, Input, InputNumber, Select, Space,
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import MenuBundlePublish from "./MenuBundlePublish";
 import RecipeCostBasis, {costSelection} from "./RecipeCostBasis";
+import { shopDateTime } from "@/lib/date";
 import { useI18n } from "@/lib/i18nContext";
 import { operatorMessage } from "@/lib/operatorMessage";
 const QUERY = gql`query RestaurantMenuPlan($input: BmsRestaurantMenuPlanInput!) {
@@ -18,7 +19,7 @@ const QUERY = gql`query RestaurantMenuPlan($input: BmsRestaurantMenuPlanInput!) 
   }
 }`;
 export default function RestaurantMenuPlan({ recipeSelect }: { recipeSelect: () => ReactElement }) {
-  const { t } = useI18n(), client = useApolloClient();
+  const { t, lang } = useI18n(), client = useApolloClient();
   const [result, setResult] = useState<any>(null), [error, setError] = useState<string | null>(null), [loading, setLoading] = useState(false);
   const [form] = Form.useForm();
   const requestRevision = useRef(0);
@@ -131,7 +132,7 @@ export default function RestaurantMenuPlan({ recipeSelect }: { recipeSelect: () 
             [t("restaurant_price_plan.variable"), row.price.variableUnitCost], [t("restaurant_price_plan.contribution"), row.price.contribution],
             [t("restaurant_price_plan.target_price"), row.price.targetPrice]])}
           <Typography.Paragraph>{state[row.price.targetPriceStatus]}</Typography.Paragraph>
-          <Typography.Paragraph type="secondary">{t("restaurant_price_plan.observation")}: v{estimate?.recipeVersion} · {estimate?.calculatedAt}<br />
+          <Typography.Paragraph type="secondary">{t("restaurant_price_plan.observation")}: v{estimate?.recipeVersion} · {estimate ? shopDateTime(estimate.calculatedAt, lang) : null}<br />
             {t("restaurant_price_plan.cost")}: {amount(estimate?.totalUnitCost)}</Typography.Paragraph>
         </Card>;
       })}

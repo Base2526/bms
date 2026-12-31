@@ -33,7 +33,7 @@ const ERROR_NAMES: ReadonlySet<string> = new Set([
   "PickupQueueError", "PosConnectionError", "PosGraphqlError",
   "PosPairingError", "PosSaleResultError", "PosVariantSelectionRequiredError",
   "QuotationValidationError", "RealtimeEventValidationError", "RealtimeTicketError",
-  "RestaurantCheckError", "RestaurantRequestRejection", "RetailLocalLeadError", "RetailLocalReleaseError",
+  "RestaurantCheckError", "RestaurantRequestRejection", "RetailLocalLeadError", "StockRuleError", "RetailLocalReleaseError",
   "RetailLocalReleaseUploadError", "SignupRequestTimeout", "SlipReaderError",
 ]);
 

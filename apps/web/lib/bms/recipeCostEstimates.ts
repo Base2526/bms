@@ -32,9 +32,9 @@ export async function getRecipeCostEstimate(tenantId: string, recipeId: string, 
   const runQuery = client ? client.query.bind(client) : query;
   const result = await runQuery<{
     id: string; version: number; output_qty: number; cost_assumptions: unknown; direct_items?: RecipeComponentInput[] | null; calculated_at: Date | string;
-    ingredients: Array<{ sku: string; size: string; qty: number; unitCost: string | null }>;
+    ingredients: Array<{ sku: string; name: string | null; size: string; qty: number; unitCost: string | null }>;
   }>(`SELECT r.id, r.version, r.output_qty, r.cost_assumptions, r.direct_items, statement_timestamp() AS calculated_at,
-       COALESCE((SELECT jsonb_agg(jsonb_build_object('sku', i.component_sku, 'size', i.component_size,
+       COALESCE((SELECT jsonb_agg(jsonb_build_object('sku', i.component_sku, 'name', p.name, 'size', i.component_size,
          'qty', i.qty, 'unitCost', CASE WHEN $4='WEIGHTED_AVERAGE' THEN
            CASE WHEN v.qty>0 AND v.qty=stock.current_stock THEN round(v.value/v.qty,6)::text END ELSE p.cost_price::text END) ORDER BY i.component_sku, i.component_size)
          FROM bms_product_recipe_items i LEFT JOIN bms_products p
@@ -47,7 +47,9 @@ export async function getRecipeCostEstimate(tenantId: string, recipeId: string, 
        FROM bms_product_recipes r WHERE r.tenant_id=$1 AND r.id=$2`, [tenantId, recipeId,chosen.locationId,chosen.costBasis]);
   const row = result.rows[0];
   if (!row) return null; // Missing and foreign-tenant ids have the same response.
+  const names = new Map(row.ingredients.map(item => [item.sku, item.name ?? null]));
+  const estimate = calculateRecipeCostEstimate({ outputQty: Number(row.output_qty), assumptions: row.cost_assumptions, ingredients: row.ingredients, directItems: row.direct_items, costSource: chosen.costBasis === "WEIGHTED_AVERAGE" ? "MOVING_WEIGHTED_AVERAGE" : "CATALOG_CURRENT" });
   return { costBasis:chosen.costBasis, locationId:chosen.locationId, recipeId: row.id, recipeVersion: Number(row.version),
     calculatedAt: new Date(row.calculated_at).toISOString(),
-    ...calculateRecipeCostEstimate({ outputQty: Number(row.output_qty), assumptions: row.cost_assumptions, ingredients: row.ingredients, directItems: row.direct_items, costSource: chosen.costBasis === "WEIGHTED_AVERAGE" ? "MOVING_WEIGHTED_AVERAGE" : "CATALOG_CURRENT" }) };
+    ...estimate, ingredients: estimate.ingredients.map(item => ({ ...item, name: names.get(item.sku) ?? null })) };
 }
