@@ -77,6 +77,9 @@ export function describePosFailure(data: any, posText: PosTranslator = createPos
     case "SERIAL_ALREADY_SOLD":
       return posText("เลขเครื่อง {v0} เคยขายไปแล้ว — หยิบกล่องผิดใบหรือยิงซ้ำ", { v0: data.serial });
     case "PAYMENT_FAILED":
+      if (/^VALUATION_[A-Z_]+$/.test(String(data.reason ?? ""))) {
+        return posText("ยังไม่ได้ขายและไม่ได้ตัดสต็อก เพราะจำนวนกับมูลค่าสต็อกของวัตถุดิบไม่ตรงกัน — แจ้งผู้จัดการให้ตรวจที่หน้ามูลค่าสต็อก (รหัส {v0})", { v0: data.reason });
+      }
       return stockRuleFrom(data, posText) ?? posText("บันทึกการชำระเงินไม่สำเร็จ: {v0}", { v0: data.reason });
     // เซิร์ฟเวอร์พังกลางคำขอ — บิลอาจถูกสร้างไปแล้ว ห้ามบอกให้ "ยิงใหม่" ลอย ๆ
     case "SERVER_ERROR":

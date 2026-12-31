@@ -3897,6 +3897,7 @@
   "{v0} หมดอายุไปแล้ว ตรวจวันบนฉลากอีกครั้ง ต้องการรับเข้าสต็อกต่อไหม": "{v0} already expired. Check the date on the label. Receive into stock anyway?",
   "ยอด ฿{v0} · ยังมีช่องทางที่ต้องคืนเงินจริงให้ลูกค้า": "Amount ฿{v0} · Some of it still has to be returned to the customer",
   "มีสินค้าที่หมดอายุแล้ว": "Some goods have already expired",
+  "ยังไม่ได้ขายและไม่ได้ตัดสต็อก เพราะจำนวนกับมูลค่าสต็อกของวัตถุดิบไม่ตรงกัน — แจ้งผู้จัดการให้ตรวจที่หน้ามูลค่าสต็อก (รหัส {v0})": "Nothing was sold and no stock moved, because the quantity and value of an ingredient do not match. Ask a manager to check the stock value page (code {v0})",
   "{v0}: ต้องขายครั้งละ {v2} หรือจำนวนที่หารด้วย {v2} ลงตัว เพราะสูตรแบ่ง {v1} ต่อหน่วยไม่ลงตัว — เปลี่ยนจำนวน หรือให้ผู้จัดการแก้สูตรที่หน้ารูปแบบสต็อก": "{v0}: sell {v2} at a time, or a multiple of {v2}, because the recipe does not split {v1} evenly per unit — change the quantity, or ask a manager to fix the recipe on the stock models page",
   "{v0}: ยังไม่มีสูตรที่เปิดใช้ — ให้ผู้จัดการเปิดใช้สูตรที่หน้ารูปแบบสต็อกก่อนขาย": "{v0}: no recipe is switched on — ask a manager to activate one on the stock models page before selling",
   "{v0}: ตัวเลือก {v1} เอาวัตถุดิบออกหมดทั้งเมนู — เอาตัวเลือกออก หรือให้ผู้จัดการแก้ตัวเลือก": "{v0}: option {v1} removes every ingredient — remove the option, or ask a manager to fix it",

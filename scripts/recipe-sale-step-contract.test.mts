@@ -6,6 +6,7 @@ import { recipeSaleStep } from "../apps/web/lib/bms/recipeDefinition.ts";
 import { evaluateRecipeWorkbook } from "../apps/web/lib/bms/recipeWorkbook.ts";
 import { recipeWorkbookIssueText } from "../apps/web/lib/bms/recipeWorkbookMessages.ts";
 import { describeStockRule, stockRuleFrom, type StockRuleCode } from "../apps/web/lib/pos/stockRuleText.ts";
+import { describePosFailure } from "../apps/web/lib/pos/failureMessage.ts";
 import { shopDateTime } from "../apps/web/lib/date.ts";
 import { editedCells } from "./testing/foodCostWorkbook.mts";
 
@@ -57,4 +58,11 @@ test("a calculation time is shown in Thai shop time, not UTC", () => {
   assert.match(shopDateTime("2026-12-31T18:30:00.000Z", "en"), /1 Jan 2027.*01:30/);
   assert.match(shopDateTime("2026-12-31T18:30:00.000Z", "th"), /1 ม\.ค\. 2570.*01:30/);
   assert.equal(shopDateTime("not a date", "en"), "not a date");
+});
+
+test("a stock value mismatch tells the cashier nothing was sold and who can fix it", () => {
+  const refused = { status: "PAYMENT_FAILED", reason: "VALUATION_QUANTITY_MISMATCH" };
+  assert.match(describePosFailure(refused, createPosTranslator("th")), /ยังไม่ได้ขาย.*ผู้จัดการ.*VALUATION_QUANTITY_MISMATCH/);
+  assert.match(describePosFailure(refused, createPosTranslator("en")), /Nothing was sold.*manager/);
+  assert.match(describePosFailure({ ...refused, reason: "ยอดไม่พอ" }, createPosTranslator("th")), /บันทึกการชำระเงินไม่สำเร็จ: ยอดไม่พอ/);
 });
