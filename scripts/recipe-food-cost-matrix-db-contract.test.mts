@@ -256,6 +256,7 @@ test("one day's sales read the same on the shift report, dashboards, saved repor
   const shifts = await Promise.all([...new Set(sold.map((sale) => sale.shift))].map((shift) => getPosShiftReport(f.tenant, shift))), profit = await getProfitSummary(f.tenant, today, today), sales = await getSalesSummary(f.tenant, today, today);
   assert.equal(shifts.reduce((sum, shift) => sum + shift!.salesTotal, 0), 321); assert.equal(shifts.reduce((sum, shift) => sum + shift!.billCount, 0), 2);
   assert.deepEqual([profit.cost, Number((profit.revenue - profit.cost).toFixed(2)), profit.profit], [90, 231, 231]);
+  assert.match(profit.disclaimer, /ต้นทุนราคากลาง.*ต้นทุนเฉลี่ยซื้อจริง/, "two cost bases on one page are named");
   const told: any = await getSalesDiagnostic(f.tenant, "PROFIT", today, today, null); const saved = JSON.stringify(buildProfitReportDoc({ summary: profit } as any));
   assert.ok(JSON.stringify(sales).includes("321")); assert.match(JSON.stringify(told), /231/); assert.match(JSON.stringify(told), /\b90\b/); assert.match(saved, /321/); assert.match(saved, /231/);
   const menu = await getRestaurantMenuActual(f.tenant, f.actor, month(f)), net = await getNetProfitReport(f.tenant, f.actor, f.month, true);

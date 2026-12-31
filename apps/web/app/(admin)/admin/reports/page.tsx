@@ -277,6 +277,7 @@ const englishProfitNote = (p: { complete: boolean; legacyCostLineCount: number; 
     ? "Revenue is after settled refunds and excludes shipping. Cost uses the cost at the time of sale, less returned goods."
       + (p.legacyCostLineCount > 0 ? ` ${p.legacyCostLineCount} older lines have no cost saved at the time of sale.` : "")
     : `Total profit cannot be calculated yet: ${p.missingCostSkuCount} SKUs have no cost (${p.missingCostLineCount} sold lines).`)
+  + " This cost is the product's shared cost when it was sold, so it can differ from the menu results and net profit, which use the average purchase cost."
   + " For a VAT-registered shop, this revenue and profit still include VAT collected from customers; see Net profit for figures without VAT."
   + " Refunds given without a receipt are not deducted.";
 const changePrefix = (value: number | null | undefined) => value != null && value >= 0 ? "+" : "";
