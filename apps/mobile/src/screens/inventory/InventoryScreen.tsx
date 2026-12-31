@@ -1515,6 +1515,7 @@ export default function InventoryScreen({ asTabRoot }: Props) {
                   });
                   const typed = Number(countedQty);
                   let cooking = 0;
+                  let restarted: string | null | undefined;
                   const saved = await run(`count-item-${selectedCount.id}`, async () => {
                     if (!countedQty.trim()) return posText("กรุณากรอกจำนวนที่นับได้ หรือ 0 หากไม่มีสินค้า");
                     const response = await save(typed, retryKey(`count-item-${selectedCount.id}`));
@@ -1522,11 +1523,7 @@ export default function InventoryScreen({ asTabRoot }: Props) {
                       response.data?.bmsPosRecordStockCountItem,
                     );
                     if (!error) {
-                      const restarted = response.data?.bmsPosRecordStockCountItem.restartedAfterCount;
-                      if (restarted) Alert.alert(
-                        posText("เริ่มเทียบยอดสินค้านี้ใหม่"),
-                        posText("ใบนับ {v0} ปรับยอดสินค้านี้ไปแล้ว ถ้าตัวเลขที่กรอกเป็นของที่นับไว้ก่อนหน้านั้น ให้นับของบนชั้นใหม่แล้วกรอกอีกครั้ง", { v0: restarted }),
-                      );
+                      restarted = response.data?.bmsPosRecordStockCountItem.restartedAfterCount;
                       cooking = response.data?.bmsPosRecordStockCountItem.openTableQty ?? 0;
                       setCountSku('');
                       setCountSize('');
@@ -1537,7 +1534,7 @@ export default function InventoryScreen({ asTabRoot }: Props) {
                   });
                   // Asked after the first save has finished, or a quick answer would be ignored as "still working".
                   // Only the person who counted knows whether the figure includes food the kitchen already took.
-                  if (saved && cooking > 0) Alert.alert(
+                  const askCooked = () => cooking > 0 && Alert.alert(
                     posText("มีโต๊ะที่ยังไม่จ่ายเงินใช้สินค้านี้อยู่"),
                     posText("ครัวใช้ไปแล้ว {v0} แต่ระบบจะตัดสต็อกตอนลูกค้าจ่ายเงิน จำนวน {v1} ที่กรอก รวมของที่ครัวใช้ไปแล้วหรือยัง ถ้านับเฉพาะของที่เหลือบนชั้น แปลว่ายังไม่รวม", { v0: cooking, v1: typed }),
                     [
@@ -1551,6 +1548,13 @@ export default function InventoryScreen({ asTabRoot }: Props) {
                       },
                     ],
                   );
+                  // One alert at a time: Android closes the first when a second opens.
+                  if (saved && restarted) Alert.alert(
+                    posText("เริ่มเทียบยอดสินค้านี้ใหม่"),
+                    posText("ใบนับ {v0} ปรับยอดสินค้านี้ไปแล้ว ถ้าตัวเลขที่กรอกเป็นของที่นับไว้ก่อนหน้านั้น ให้นับของบนชั้นใหม่แล้วกรอกอีกครั้ง", { v0: restarted }),
+                    [{ text: posText("ตกลง"), onPress: askCooked }],
+                  );
+                  else if (saved) askCooked();
                 }}
               />
               {selectedCount.items.map(item => (

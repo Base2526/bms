@@ -141,18 +141,20 @@ export async function computeSalesSummary(tenantId: string, periodStart: Date, p
          JOIN bms_orders o ON o.tenant_id = oi.tenant_id AND o.id = oi.order_id
          JOIN bms_products p ON p.tenant_id = oi.tenant_id AND p.sku = oi.product_sku
         WHERE oi.tenant_id = $1 AND o.status = ANY($2)
-          AND COALESCE(o.paid_at, o.created_at) >= $3 AND COALESCE(o.paid_at, o.created_at) < $4
+          AND COALESCE(o.paid_at, o.created_at) >= ($3::date::timestamp AT TIME ZONE $5)
+          AND COALESCE(o.paid_at, o.created_at) < (($4::date + 1)::timestamp AT TIME ZONE $5)
         GROUP BY oi.product_sku, p.name
        HAVING SUM(${KEPT_QTY}) > 0
         ORDER BY revenue DESC LIMIT 5`,
-      [tenantId, PAID_STATUSES, periodStart.toISOString(), periodEnd.toISOString()]
+      [tenantId, PAID_STATUSES, from, to, timeZone]
     ),
     query<any>(
       `SELECT COALESCE(SUM(discount_amount), 0) AS discount_total
          FROM bms_orders
         WHERE tenant_id = $1 AND status = ANY($2)
-          AND COALESCE(paid_at, created_at) >= $3 AND COALESCE(paid_at, created_at) < $4`,
-      [tenantId, [...PAID_STATUSES, "RETURNED"], periodStart.toISOString(), periodEnd.toISOString()]
+          AND COALESCE(paid_at, created_at) >= ($3::date::timestamp AT TIME ZONE $5)
+          AND COALESCE(paid_at, created_at) < (($4::date + 1)::timestamp AT TIME ZONE $5)`,
+      [tenantId, [...PAID_STATUSES, "RETURNED"], from, to, timeZone]
     ),
   ]);
   return {
@@ -684,7 +686,7 @@ export async function sendDigestForTenant(
     retry: results.some((r) => r.retryable && attemptsOf(r.channel) + 1 < DIGEST_MAX_ATTEMPTS) };
 }
 
-/** ทดสอบส่งทันที — ใช้ "24 ชั่วโมงล่าสุด" เป็น period เสมอ (ไม่ผูกกับ frequency/schedule ที่ตั้งไว้
+/** ทดสอบส่งทันที — ใช้ "เมื่อวานและวันนี้" (วันที่ 24 ชั่วโมงล่าสุดแตะ) เป็น period เสมอ (ไม่ผูกกับ frequency/schedule ที่ตั้งไว้
  *  เพื่อให้เห็นข้อมูลจริงของร้านตอนนี้ทันที ไม่ต้องรอรอบจริง) */
 export async function sendTestDigest(tenantId: string): Promise<{ results: ChannelResult[]; overallStatus: "SUCCESS" | "PARTIAL" | "FAILED" }> {
   const periodEnd = new Date();

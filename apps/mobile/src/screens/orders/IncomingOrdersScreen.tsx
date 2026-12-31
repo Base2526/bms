@@ -151,7 +151,7 @@ export default function IncomingOrdersScreen({ navigation }: Props) {
       }
       if (
         result.reason ||
-        !['RETURNED', 'CANCELLED', 'COMPLETED'].includes(result.status ?? '')
+        !['PARTIAL_RETURNED', 'RETURNED', 'CANCELLED', 'COMPLETED'].includes(result.status ?? '')
       ) {
         delete cancelKeys.current[intent];
         throw new Error(

@@ -6,10 +6,12 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { query } from "../apps/web/lib/db.ts";
+import { enqueueKitchenTicketsInTx } from "../apps/web/lib/bms/kitchen.ts";
+import { upsertStoreCapability } from "../apps/web/lib/bms/storeCapabilities.ts";
 import { confirmInventoryValue, inventoryValuation } from "../apps/web/lib/bms/inventoryValuation.ts";
 import { getNetProfitReport } from "../apps/web/lib/bms/netProfit.ts";
 import { getCustomerProducts } from "../apps/web/lib/bms/customer360.ts";
-import { cancelOrder, createOrder, shipOrder } from "../apps/web/lib/bms/orders.ts";
+import { cancelOrder, createOrder, OrderCancelRefusedError, shipOrder } from "../apps/web/lib/bms/orders.ts";
 import { cancelRestaurantOrderLines, partiallyReturnPosSale, recordPosSale } from "../apps/web/lib/bms/pos.ts";
 import { upsertProductModifier, upsertProductRecipe } from "../apps/web/lib/bms/productRecipes.ts";
 import { createPurchaseOrder, receivePurchaseOrder } from "../apps/web/lib/bms/purchase.ts";
@@ -279,7 +281,7 @@ test("an online order with one dish cancelled ships or cancels only what is left
   const order = async (qty = 1) => { const made: any = await createOrder({ tenantId: f.tenant, channel: "web", customerRef: "FAKE", locationId: f.location, items: [{ sku: "SOUP", size: "BASE", qty }, { sku: "RICE", size: "BASE", qty: 1 }] } as any);
     assert.equal(made.status, "CREATED", JSON.stringify(made)); await query("UPDATE bms_orders SET status='PACKING',paid_at=now(),fulfillment_type='PICKUP' WHERE tenant_id=$1 AND id=$2", [f.tenant, made.orderId]);
     await query("INSERT INTO bms_payments(tenant_id,order_id,amount,method,status) SELECT tenant_id,id,total_amount,'QR','CONFIRMED' FROM bms_orders WHERE tenant_id=$1 AND id=$2", [f.tenant, made.orderId]); return made.orderId as string; };
-  const drop = async (id: string, packQty = 1) => { const item = (await query("SELECT id FROM bms_order_items WHERE tenant_id=$1 AND order_id=$2 AND product_sku='SOUP'", [f.tenant, id])).rows[0];
+  const drop = async (id: string, packQty = 1, sku = "SOUP") => { const item = (await query("SELECT id FROM bms_order_items WHERE tenant_id=$1 AND order_id=$2 AND product_sku=$3", [f.tenant, id, sku])).rows[0];
     const got: any = await cancelRestaurantOrderLines({ tenantId: f.tenant, locationId: f.location, orderId: id, actorUserId: f.actor, idempotencyKey: randomUUID(), lines: [{ orderItemId: item.id, packQty, cause: "MERCHANT_OUT_OF_STOCK" as any }] }); assert.equal(got.status, "PARTIAL_RETURNED", JSON.stringify(got)); };
   const ing = () => stockOf(f, "ING");
   // Soup uses 2 and rice 3: without the soup 3 are left to ship.
@@ -288,11 +290,18 @@ test("an online order with one dish cancelled ships or cancels only what is left
   // Another order's reservation must not be taken, and a dish cancelled in part keeps the rest.
   const other = await order(), part = await order(3); await drop(part, 2); assert.deepEqual(await ing(), { current_stock: 97, reserved_stock: 10 });
   assert.equal(await shipOrder(f.tenant, part, f.actor), true); assert.deepEqual(await ing(), { current_stock: 92, reserved_stock: 5 });
-  await drop(other); assert.equal(await cancelOrder(f.tenant, other, f.actor), true); assert.deepEqual(await ing(), { current_stock: 92, reserved_stock: 0 });
+  // A dish cancelled before the order is accepted is not cooked.
+  await upsertStoreCapability(f.tenant, { capability: "KITCHEN_WORKFLOW", enabled: true } as any);
+  await drop(other); await enqueueKitchenTicketsInTx({ query } as any, f.tenant, other);
+  assert.deepEqual((await query("SELECT oi.product_sku FROM bms_kitchen_tickets k JOIN bms_order_items oi ON oi.tenant_id=k.tenant_id AND oi.id=k.order_item_id WHERE k.tenant_id=$1 AND k.order_id=$2", [f.tenant, other])).rows, [{ product_sku: "RICE" }]);
+  // Cancelling the whole order would strand the rest of the customer's money: the payment can no longer be refunded in one piece.
+  await assert.rejects(cancelOrder(f.tenant, other, f.actor), OrderCancelRefusedError); assert.deepEqual(await ing(), { current_stock: 92, reserved_stock: 3 });
+  await drop(other, 1, "RICE"); assert.deepEqual(await ing(), { current_stock: 92, reserved_stock: 0 });
+  assert.equal((await query("SELECT status FROM bms_orders WHERE tenant_id=$1 AND id=$2", [f.tenant, other])).rows[0].status, "RETURNED");
   const value = await valueOf(f, "ING"); assert.deepEqual([Number(value.qty), Number(value.value)], [92, 920], "the ledger moved the same quantity");
-  // The dishes that were sent have their cost; only the order cancelled after payment is still named.
+  // Every dish that was sent has its cost, and the cancelled ones ask for none.
   const report: any = await getRestaurantMenuActual(f.tenant, f.actor, month(f));
-  assert.deepEqual(report.costGaps.map((gap: any) => [gap.sku, gap.firstOrderId, gap.orders ?? gap.orderCount]), [["RICE", other, 1]], JSON.stringify(report.costGaps));
+  assert.deepEqual(report.costGaps, []);
   assert.equal(report.rows.find((row: any) => row.sku === "SOUP").cost, "20.00");
 }));
 
@@ -301,4 +310,5 @@ test("a refund paid before the order was cancelled leaves net sales at zero", as
   const orderId = await sell(f, "ITEM", 3, 300); await giveBack(f, orderId, 1);
   await query("UPDATE bms_orders SET status='CANCELLED' WHERE tenant_id=$1 AND id=$2", [f.tenant, orderId]);
   const got = await getSalesSummary(f.tenant, from, to); assert.deepEqual([got.revenue, got.refundTotal, got.netRevenue], [0, 0, 0]);
+  assert.deepEqual(await profit(f), [0, 0, 0], "profit reads the same refunds");
 }));

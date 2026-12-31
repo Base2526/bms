@@ -2620,6 +2620,17 @@ export async function cancelOrder(tenantId: string, orderId: string, actor = "sy
       );
     }
 
+    // Some dishes were already cancelled and refunded. That payment can no longer be refunded in one piece,
+    // so cancelling the order here would leave the rest of the customer's money with no way back.
+    const partlyRefunded = await client.query(
+      `SELECT 1 FROM bms_pos_returns WHERE tenant_id = $1 AND order_id = $2 LIMIT 1`, [tenantId, orderId]);
+    if (partlyRefunded.rowCount) {
+      await client.query("ROLLBACK");
+      throw new OrderCancelRefusedError(
+        "ออร์เดอร์นี้ยกเลิกบางรายการและคืนเงินไปแล้ว — ยกเลิกรายการที่เหลือที่หน้าออร์เดอร์เข้าของเครื่องขาย ระบบจะคืนเงินส่วนที่เหลือและปิดออร์เดอร์ให้"
+      );
+    }
+
     await enqueueOrderStatusEmailInTx(client, tenantId, orderId, "cancelled");
     await client.query("COMMIT");
     await afterOrderCancellationCommitted(tenantId, orderId);
