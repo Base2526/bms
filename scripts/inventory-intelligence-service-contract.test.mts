@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
 import * as quality from "../apps/web/lib/bms/forecastQuality.ts";
+import * as keptSaleLines from "../apps/web/lib/bms/keptSaleLines.ts";
 
 const require = createRequire(new URL("../apps/web/package.json", import.meta.url));
 const ts = require("typescript");
@@ -50,7 +51,7 @@ function harness(items = [row("A", 0)], options: { cold?: string; fail?: boolean
   const evidence = load("inventoryEvidenceRead", { "@/lib/db": db, "./tenant": tenantModule });
   const lot = load("lotQuality", { "./operationQualityDispatch": {} });
   const tenantQuery = load("tenantQuery", { "@/lib/db": db, "./tenant": tenantModule });
-  const deps = { "@/lib/db": db, "./tenant": tenantModule, "./tenantQuery": tenantQuery, "./forecastQuality": quality, "./lotQuality": lot, "./inventoryEvidenceRead": evidence };
+  const deps = { "@/lib/db": db, "./tenant": tenantModule, "./tenantQuery": tenantQuery, "./forecastQuality": quality, "./lotQuality": lot, "./inventoryEvidenceRead": evidence, "./keptSaleLines": keptSaleLines };
   return { service: load("inventoryIntelligence", deps), anomalies: load("inventoryAnomalies", deps),
     suppliers: load("supplierIntelligence", deps), calls, released: () => released };
 }

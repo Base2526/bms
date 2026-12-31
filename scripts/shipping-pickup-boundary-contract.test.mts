@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
+import * as keptSaleLines from "../apps/web/lib/bms/keptSaleLines.ts";
 
 const read = (relative: string) => readFileSync(new URL(`../${relative}`, import.meta.url), "utf8");
 const require = createRequire(new URL("../apps/web/package.json", import.meta.url));
@@ -44,6 +45,7 @@ function shipmentHarness(fulfillmentType: string | null, orderStatus = "PACKING"
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
   new Function("require", "module", "exports", stockSource)((name: string) => {
+    if (name === "./keptSaleLines") return keptSaleLines;
     if (name === "./orderLots") return { consumeOrderLotsInTx: async () => { calls.lots++; } };
     if (name === "./movements") return { recordOrderMovements: async () => { calls.movements++; } };
     throw new Error(`Unexpected stock dependency: ${name}`);
