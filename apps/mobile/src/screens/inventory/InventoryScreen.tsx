@@ -1543,6 +1543,8 @@ export default function InventoryScreen({ asTabRoot }: Props) {
                         text: posText("ยังไม่รวม บันทึกเป็น {v0}", { v0: typed + cooking }),
                         onPress: () => {
                           const key = `count-item-cooked-${selectedCount.id}`;
+                          // Each question is a new save: a key left by a lost reply would replay the old answer.
+                          delete operationKeys.current[key];
                           run(key, async () => resultError((await save(typed + cooking, retryKey(key))).data?.bmsPosRecordStockCountItem));
                         },
                       },

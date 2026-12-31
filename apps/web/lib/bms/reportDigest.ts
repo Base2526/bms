@@ -217,7 +217,7 @@ function buildEmailHtml(opts: { tenantName: string; themeColor: string; frequenc
         summary.topProducts.length
           ? `<h2 style="font-size:14px;margin:0 0 8px;">สินค้าขายดี</h2>
              <table style="width:100%;border-collapse:collapse;margin-bottom:18px;">${productRows}</table>`
-          : `<p style="font-size:13px;color:#888;">${summary.orderCount ? "ลูกค้าคืนสินค้าทั้งหมดของช่วงนี้แล้ว" : "ไม่มีออเดอร์ในช่วงนี้"}</p>`
+          : `<p style="font-size:13px;color:#888;">${summary.orderCount ? "ไม่มีรายการสินค้าขายดีในช่วงนี้" : "ไม่มีออเดอร์ในช่วงนี้"}</p>`
       }
       ${
         summary.byChannel.length
