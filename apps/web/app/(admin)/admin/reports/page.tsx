@@ -2,7 +2,7 @@
 
 import { useUiText } from "@/lib/useUiText";
 import { gql, useQuery, useMutation } from "@apollo/client";
-import { Card, Statistic, Row, Col, Table, Tag, Button, Alert, DatePicker, Typography, Select, Space, message, Switch } from "antd";
+import { Card, Row, Col, Table, Tag, Button, Alert, DatePicker, Typography, Select, Space, message, Switch } from "antd";
 import { DollarOutlined, ShoppingCartOutlined, ReloadOutlined, InboxOutlined, WarningOutlined, FileExcelOutlined, DownloadOutlined } from "@ant-design/icons";
 import { useState } from "react";
 import { useEffect } from "react";
@@ -10,6 +10,8 @@ import dayjs, { type Dayjs } from "dayjs";
 import { useSearchParams } from "next/navigation";
 import { useIsMobile } from "@/app/hooks/useMediaQuery";
 import AdminPageHeader from "@/components/admin/AdminPageHeader";
+// Not antd's own Statistic: that one cuts decimals off, so a profit could read one satang low.
+import Statistic from "@/components/admin/RoundedStatistic";
 import { useI18n } from "@/lib/i18nContext";
 import { localizedShopArchetypeLabel } from "@/lib/bms/shopArchetypes";
 import { useBmsPermissions } from "@/app/hooks/useBmsPermissions";
