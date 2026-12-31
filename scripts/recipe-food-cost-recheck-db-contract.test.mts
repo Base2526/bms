@@ -14,7 +14,7 @@ import { upsertProductModifier, upsertProductRecipe } from "../apps/web/lib/bms/
 import { createPurchaseOrder, receivePurchaseOrder } from "../apps/web/lib/bms/purchase.ts";
 import { getProfitSummary, getTopSellingProducts } from "../apps/web/lib/bms/reports.ts";
 import { getRestaurantMenuActual } from "../apps/web/lib/bms/restaurantMenuActual.ts";
-import { addRestaurantCheckItem, getRestaurantCheck, openRestaurantCheck, sendRestaurantKitchenRound, settleRestaurantCheck } from "../apps/web/lib/bms/restaurantPos.ts";
+import { addRestaurantCheckItem, cancelRestaurantCheck, getRestaurantCheck, openRestaurantCheck, sendRestaurantKitchenRound, settleRestaurantCheck } from "../apps/web/lib/bms/restaurantPos.ts";
 import { previewPricePublication } from "../apps/web/lib/bms/restaurantPricePublishing.ts";
 import { applyStockCount, createStockCount, recordCountItem } from "../apps/web/lib/bms/stockCounts.ts";
 import { withCostingFixture } from "./testing/restaurantCostingFixture.mts";
@@ -58,7 +58,8 @@ const table = async (f: F) => {
   const add = (sku: string, packQty = 1, modifierCodes: string[] = [], packCode = "BASE") => addRestaurantCheckItem({ ...at, checkId: check.id, sku, size: "BASE", packQty, modifierCodes, packCode } as any);
   const send = () => sendRestaurantKitchenRound({ ...at, checkId: check.id }) as Promise<any>;
   const pay = async () => { const due = (await getRestaurantCheck(f.tenant, check.id))!.amountDue; return settleRestaurantCheck({ ...at, checkId: check.id, payments: [{ method: "CASH", amount: due, cashTendered: due }] }) as Promise<any>; };
-  return { add, send, pay };
+  const cancel = () => cancelRestaurantCheck({ ...at, checkId: check.id, approvedByUserId: f.approver, reason: "CUSTOMER_LEFT", note: "FAKE" } as any);
+  return { add, send, pay, cancel };
 };
 /** An online order that was paid, then ended; the rows are the ones payments.ts and orders.ts leave behind. */
 const webOrder = async (f: F, sku: string, end: "CANCELLED" | "RETURNED", refunded: boolean) => {
@@ -132,6 +133,17 @@ test("six tables sending kitchen rounds that share ingredients all finish", asyn
     const sent = await Promise.allSettled(tables.map((bill) => bill.send())); assert.deepEqual(sent.map((row) => row.status === "fulfilled" ? row.value.status : (row.reason as any).code), Array(6).fill("SENT")); }
   for (const bill of tables) assert.equal((await bill.pay()).status, "SOLD");
   assert.deepEqual([await stockOf(f, "ING-RICE"), await stockOf(f, "ING-egg")], [{ current_stock: 985, reserved_stock: 0 }, { current_stock: 973, reserved_stock: 0 }]);
+}));
+
+test("cancelling tables while the kitchen takes other rounds never fails or leaves stock held", async () => withCostingFixture(async (f) => {
+  await enable(f, "RECIPE"); const names = ["ING-RICE", "ING-egg", "ING-Oil"]; for (const sku of names) await f.product(sku, 1);
+  for (const [i, sku] of ["M1", "M2", "M3"].entries()) { await f.product(sku, null, 10); await recipe(f, sku, 1, { [names[i]]: 1, [names[(i + 1) % 3]]: 1 }); }
+  for (let round = 0; round < 5; round++) {
+    const tables = await Promise.all(Array.from({ length: 6 }, () => table(f))); for (const [i, bill] of tables.entries()) { await bill.add(["M1", "M2", "M3"][i % 3]); await bill.send(); await bill.add(["M3", "M1", "M2"][i % 3]); }
+    const done = await Promise.allSettled(tables.map((bill, i) => i % 2 ? bill.cancel() : bill.send())); assert.deepEqual(done.filter((row) => row.status === "rejected").map((row: any) => row.reason?.code ?? row.reason?.message), []);
+    for (const [i, bill] of tables.entries()) if (!(i % 2)) await bill.cancel();
+  }
+  for (const sku of names) assert.deepEqual(await stockOf(f, sku), { current_stock: 1000, reserved_stock: 0 });
 }));
 
 test("a cancelled or returned web order leaves neither revenue, cost nor profit behind", async () => withCostingFixture(async (f) => {

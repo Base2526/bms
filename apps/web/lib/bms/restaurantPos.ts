@@ -2655,6 +2655,7 @@ export async function cancelRestaurantCheck(input: {
       }
       const reservationId = current.rows[0].current_order_id;
       if (reservationId) {
+        await lockKitchenStockInTx(client, input.tenantId, input.locationId);
         const released = await releaseCheckReservationInTx(client, input.tenantId, reservationId);
         // ใบจองที่หายไปแล้วต้องไม่ทำให้ "ปิดโต๊ะ" เป็นไปไม่ได้ — โต๊ะที่ยกเลิกไม่ได้จะค้าง
         // อยู่บนผังตลอดไปและเปิดบิลใหม่ทับไม่ได้ (unique index กันโต๊ะละหนึ่งบิลที่เปิดอยู่)
