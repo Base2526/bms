@@ -1,6 +1,7 @@
 import type { PoolClient } from "pg";
 import { usableLotSql, inheritQualityHold } from "./lotQuality";
 import { validateTransferLotReceiptInTx } from "./lots";
+import { LIVE_ORDER_STOCK } from "./keptSaleLines";
 /** Called after the order's stock update has locked inventory; throws => caller rolls back all. */
 export async function consumeOrderLotsInTx(
   c: PoolClient,
@@ -9,7 +10,7 @@ export async function consumeOrderLotsInTx(
 ) {
   const items = (
     await c.query(
-      `SELECT order_item_id id,location_id,product_sku,size,qty FROM bms_order_stock_lines WHERE tenant_id=$1 AND order_id=$2 ORDER BY location_id,product_sku,size,order_item_id`,
+      `SELECT order_item_id id,location_id,product_sku,size,qty FROM ${LIVE_ORDER_STOCK} live WHERE tenant_id=$1 AND order_id=$2 ORDER BY location_id,product_sku,size,order_item_id`,
       [tenant, order],
     )
   ).rows;

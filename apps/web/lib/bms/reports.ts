@@ -1170,7 +1170,7 @@ export async function getManagementReport(
   ] = await Promise.all([
     getProfitSummary(tenantId, r.from, r.to, locationId),
     query(
-      `SELECT l.id, l.code, l.name,
+      `SELECT l.id, l.code, l.name, l.active,
               COUNT(o.id) FILTER (WHERE o.status = ANY($4::text[]))::int AS orders,
               COALESCE(SUM(o.total_amount) FILTER (WHERE o.status = ANY($4::text[])), 0) AS revenue
          FROM bms_locations l
@@ -1178,9 +1178,9 @@ export async function getManagementReport(
            ON o.tenant_id = l.tenant_id AND o.location_id = l.id
           AND COALESCE(o.paid_at, o.created_at) >= ($2::date::timestamp AT TIME ZONE COALESCE((SELECT tz.name FROM bms_store_profile store_profile JOIN pg_timezone_names tz ON tz.name = COALESCE(NULLIF(btrim(to_jsonb(store_profile)->>'timezone_code'), ''), NULLIF(btrim(store_profile.timezone), '')) WHERE store_profile.tenant_id = $1), 'Asia/Bangkok'))
           AND COALESCE(o.paid_at, o.created_at) < (($3::date + 1)::timestamp AT TIME ZONE COALESCE((SELECT tz.name FROM bms_store_profile store_profile JOIN pg_timezone_names tz ON tz.name = COALESCE(NULLIF(btrim(to_jsonb(store_profile)->>'timezone_code'), ''), NULLIF(btrim(store_profile.timezone), '')) WHERE store_profile.tenant_id = $1), 'Asia/Bangkok'))
-        WHERE l.tenant_id = $1 AND l.active
+        WHERE l.tenant_id = $1
           AND ($5::uuid IS NULL OR l.id = $5::uuid)
-        GROUP BY l.id, l.code, l.name
+        GROUP BY l.id, l.code, l.name, l.active
         ORDER BY revenue DESC, l.code`,
       [tenantId, r.from, r.to, FINANCIAL_ORDER_STATUSES, locationId || null]
     ),
@@ -1430,7 +1430,14 @@ export async function getManagementReport(
                     WHERE o.tenant_id=$1 AND o.status=ANY($5::text[])
                       AND ($4::uuid IS NULL OR o.location_id=$4::uuid)
                       AND COALESCE(o.paid_at,o.created_at) >= ($2::date::timestamp AT TIME ZONE COALESCE((SELECT tz.name FROM bms_store_profile store_profile JOIN pg_timezone_names tz ON tz.name = COALESCE(NULLIF(btrim(to_jsonb(store_profile)->>'timezone_code'), ''), NULLIF(btrim(store_profile.timezone), '')) WHERE store_profile.tenant_id = $1), 'Asia/Bangkok'))
-                      AND COALESCE(o.paid_at,o.created_at) < (($3::date + 1)::timestamp AT TIME ZONE COALESCE((SELECT tz.name FROM bms_store_profile store_profile JOIN pg_timezone_names tz ON tz.name = COALESCE(NULLIF(btrim(to_jsonb(store_profile)->>'timezone_code'), ''), NULLIF(btrim(store_profile.timezone), '')) WHERE store_profile.tenant_id = $1), 'Asia/Bangkok'))),0) AS paid_order_amount,
+                      AND COALESCE(o.paid_at,o.created_at) < (($3::date + 1)::timestamp AT TIME ZONE COALESCE((SELECT tz.name FROM bms_store_profile store_profile JOIN pg_timezone_names tz ON tz.name = COALESCE(NULLIF(btrim(to_jsonb(store_profile)->>'timezone_code'), ''), NULLIF(btrim(store_profile.timezone), '')) WHERE store_profile.tenant_id = $1), 'Asia/Bangkok'))),0)
+         -- Paid, then cancelled and paid back: the refund is subtracted below, so the receipt belongs here too.
+         + COALESCE((SELECT SUM(p.amount) FROM bms_payments p
+                       JOIN bms_orders o ON o.tenant_id=p.tenant_id AND o.id=p.order_id AND o.status='CANCELLED'
+                      WHERE p.tenant_id=$1 AND p.status='REFUNDED' AND p.source_payment_id IS NULL
+                        AND ($4::uuid IS NULL OR o.location_id=$4::uuid)
+                        AND COALESCE(p.confirmed_at,p.created_at) >= ($2::date::timestamp AT TIME ZONE COALESCE((SELECT tz.name FROM bms_store_profile store_profile JOIN pg_timezone_names tz ON tz.name = COALESCE(NULLIF(btrim(to_jsonb(store_profile)->>'timezone_code'), ''), NULLIF(btrim(store_profile.timezone), '')) WHERE store_profile.tenant_id = $1), 'Asia/Bangkok'))
+                     AND COALESCE(p.confirmed_at,p.created_at) < (($3::date + 1)::timestamp AT TIME ZONE COALESCE((SELECT tz.name FROM bms_store_profile store_profile JOIN pg_timezone_names tz ON tz.name = COALESCE(NULLIF(btrim(to_jsonb(store_profile)->>'timezone_code'), ''), NULLIF(btrim(store_profile.timezone), '')) WHERE store_profile.tenant_id = $1), 'Asia/Bangkok'))),0) AS paid_order_amount,
          (SELECT COUNT(*)::int FROM bms_orders o
            WHERE o.tenant_id=$1 AND o.status=ANY($5::text[])
              AND ($4::uuid IS NULL OR o.location_id=$4::uuid)
@@ -1689,7 +1696,8 @@ export async function getManagementReport(
       promotionLineCount: Number(discountRow.promotion_line_count ?? 0),
     },
     customerSegments: reportBuckets(customerSegmentsRaw.rows),
-    branches: branches.rows.map((row: any) => ({
+    // A branch closed since then still sold in this period.
+    branches: branches.rows.filter((row: any) => row.active || row.orders > 0 || branchRefunds.byLocation.has(String(row.id))).map((row: any) => ({
       locationId: String(row.id),
       code: String(row.code),
       name: String(row.name),

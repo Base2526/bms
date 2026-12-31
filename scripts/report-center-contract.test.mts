@@ -8,7 +8,7 @@ const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.ur
 test("management report stays tenant-scoped and supports a branch filter", () => {
   const reports = read("apps/web/lib/bms/reports.ts");
   assert.match(reports, /export async function getManagementReport/);
-  assert.match(reports, /WHERE l\.tenant_id = \$1 AND l\.active/);
+  assert.match(reports, /WHERE l\.tenant_id = \$1\s+AND \(\$5::uuid IS NULL OR l\.id = \$5::uuid\)/);
   assert.match(reports, /WHERE p\.tenant_id=\$1 AND p\.active/);
   assert.match(reports, /WHERE p\.tenant_id=\$1 AND p\.status IN \('CONFIRMED','REFUNDED'\)/);
   assert.match(reports, /WHERE po\.tenant_id=\$1/);

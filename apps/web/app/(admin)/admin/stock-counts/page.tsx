@@ -230,9 +230,19 @@ export default function StockCountsPage() {
       });
     }
     if (body.openTableQty > 0) {
-      Modal.warning({
+      // Only the person who counted knows whether the figure includes food the kitchen already took.
+      const total = values.countedQty + body.openTableQty;
+      Modal.confirm({
         title: uiText("admin_ui.count_open_tables_title", { v0: values.sku }),
-        content: uiText("admin_ui.count_open_tables_body", { v0: body.openTableQty, v1: values.countedQty + body.openTableQty }),
+        content: uiText("admin_ui.count_open_tables_body", { v0: body.openTableQty, v1: values.countedQty }),
+        okText: uiText("admin_ui.count_open_tables_add", { v0: total }),
+        cancelText: uiText("admin_ui.count_open_tables_keep", { v0: values.countedQty }),
+        onOk: async () => {
+          if (await post({
+            action: "item", countId: openId, sku: values.sku.trim(), size: values.size.trim(),
+            countedQty: total, note: values.note?.trim() || null,
+          })) await load();
+        },
       });
     }
     itemForm.resetFields();

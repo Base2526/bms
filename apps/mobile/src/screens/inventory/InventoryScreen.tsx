@@ -1499,24 +1499,25 @@ export default function InventoryScreen({ asTabRoot }: Props) {
                 disabled={
                   !countSku.trim() || !countSize.trim() || !countedQty.trim()
                 }
-                onPress={() =>
-                  run(`count-item-${selectedCount.id}`, async () => {
-                    if (!countedQty.trim()) return posText("กรุณากรอกจำนวนที่นับได้ หรือ 0 หากไม่มีสินค้า");
-                    const response = await recordCountItem({
-                      variables: {
-                        input: {
-                          ...inputCredentials,
-                          idempotencyKey: retryKey(
-                            `count-item-${selectedCount.id}`,
-                          ),
-                          countId: selectedCount.id,
-                          sku: countSku.trim(),
-                          size: countSize.trim(),
-                          countedQty: Number(countedQty),
-                          note: countItemNote.trim() || null,
-                        },
+                onPress={async () => {
+                  const save = (qty: number, idempotencyKey: string) => recordCountItem({
+                    variables: {
+                      input: {
+                        ...inputCredentials,
+                        idempotencyKey,
+                        countId: selectedCount.id,
+                        sku: countSku.trim(),
+                        size: countSize.trim(),
+                        countedQty: qty,
+                        note: countItemNote.trim() || null,
                       },
-                    });
+                    },
+                  });
+                  const typed = Number(countedQty);
+                  let cooking = 0;
+                  const saved = await run(`count-item-${selectedCount.id}`, async () => {
+                    if (!countedQty.trim()) return posText("กรุณากรอกจำนวนที่นับได้ หรือ 0 หากไม่มีสินค้า");
+                    const response = await save(typed, retryKey(`count-item-${selectedCount.id}`));
                     const error = resultError(
                       response.data?.bmsPosRecordStockCountItem,
                     );
@@ -1526,19 +1527,31 @@ export default function InventoryScreen({ asTabRoot }: Props) {
                         posText("เริ่มเทียบยอดสินค้านี้ใหม่"),
                         posText("ใบนับ {v0} ปรับยอดสินค้านี้ไปแล้ว ถ้าตัวเลขที่กรอกเป็นของที่นับไว้ก่อนหน้านั้น ให้นับของบนชั้นใหม่แล้วกรอกอีกครั้ง", { v0: restarted }),
                       );
-                      const cooking = response.data?.bmsPosRecordStockCountItem.openTableQty ?? 0;
-                      if (cooking > 0) Alert.alert(
-                        posText("มีโต๊ะที่ยังไม่จ่ายเงินใช้สินค้านี้อยู่"),
-                        posText("ครัวใช้ไปแล้ว {v0} แต่ระบบจะตัดสต็อกตอนลูกค้าจ่ายเงิน ถ้านับเฉพาะของที่เหลือบนชั้น ให้กรอก {v1} แทน", { v0: cooking, v1: Number(countedQty) + cooking }),
-                      );
+                      cooking = response.data?.bmsPosRecordStockCountItem.openTableQty ?? 0;
                       setCountSku('');
                       setCountSize('');
                       setCountedQty('');
                       setCountItemNote('');
                     }
                     return error;
-                  })
-                }
+                  });
+                  // Asked after the first save has finished, or a quick answer would be ignored as "still working".
+                  // Only the person who counted knows whether the figure includes food the kitchen already took.
+                  if (saved && cooking > 0) Alert.alert(
+                    posText("มีโต๊ะที่ยังไม่จ่ายเงินใช้สินค้านี้อยู่"),
+                    posText("ครัวใช้ไปแล้ว {v0} แต่ระบบจะตัดสต็อกตอนลูกค้าจ่ายเงิน จำนวน {v1} ที่กรอก รวมของที่ครัวใช้ไปแล้วหรือยัง ถ้านับเฉพาะของที่เหลือบนชั้น แปลว่ายังไม่รวม", { v0: cooking, v1: typed }),
+                    [
+                      { text: posText("รวมแล้ว ใช้ {v0}", { v0: typed }), style: 'cancel' },
+                      {
+                        text: posText("ยังไม่รวม บันทึกเป็น {v0}", { v0: typed + cooking }),
+                        onPress: () => {
+                          const key = `count-item-cooked-${selectedCount.id}`;
+                          run(key, async () => resultError((await save(typed + cooking, retryKey(key))).data?.bmsPosRecordStockCountItem));
+                        },
+                      },
+                    ],
+                  );
+                }}
               />
               {selectedCount.items.map(item => (
                 <View key={item.id} style={styles.between}>

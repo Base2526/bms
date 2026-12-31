@@ -121,13 +121,13 @@ export const SYSTEM_GUIDES: readonly SystemGuide[] = [
       "เลือกสาขา แล้วกด ตรวจยอดตั้งต้น ที่แถวซึ่งยังไม่ทราบต้นทุน",
       "ใส่มูลค่ารวมเป็นบาทของจำนวนที่มีอยู่ และหลักฐานและเหตุผล",
       "กด ตรวจสอบก่อนยืนยัน แล้วกด ยืนยันมูลค่าตั้งต้นตามหลักฐาน",
-      "เลือกช่วงวันที่เพื่อดูต้นทุนจริงและกลุ่มเมนู",
+      "เลือกเดือนเพื่อดูต้นทุนจริงและกลุ่มเมนู",
     ], [
       "Open Reports and use the actual cost and Menu Engineering card.",
       "Choose a branch, then review the opening balance on a row whose cost is unknown.",
       "Enter the total value in baht of the quantity on hand, plus the evidence and reason.",
       "Review it, then confirm the opening value.",
-      "Choose a date range to read actual cost and menu groups.",
+      "Choose a month to read actual cost and menu groups.",
     ]),
     warnings: lists([
       "ยืนยันก่อนเริ่มขาย บิลที่ขายก่อนยืนยันจะไม่มีต้นทุนจริง และแก้ย้อนหลังไม่ได้",

@@ -9,8 +9,8 @@ import { query } from "../apps/web/lib/db.ts";
 import { confirmInventoryValue, inventoryValuation } from "../apps/web/lib/bms/inventoryValuation.ts";
 import { getNetProfitReport } from "../apps/web/lib/bms/netProfit.ts";
 import { getCustomerProducts } from "../apps/web/lib/bms/customer360.ts";
-import { createOrder } from "../apps/web/lib/bms/orders.ts";
-import { partiallyReturnPosSale, recordPosSale } from "../apps/web/lib/bms/pos.ts";
+import { cancelOrder, createOrder, shipOrder } from "../apps/web/lib/bms/orders.ts";
+import { cancelRestaurantOrderLines, partiallyReturnPosSale, recordPosSale } from "../apps/web/lib/bms/pos.ts";
 import { upsertProductModifier, upsertProductRecipe } from "../apps/web/lib/bms/productRecipes.ts";
 import { createPurchaseOrder, receivePurchaseOrder } from "../apps/web/lib/bms/purchase.ts";
 import { computeSalesSummary } from "../apps/web/lib/bms/reportDigest.ts";
@@ -49,6 +49,8 @@ const month = (f: F) => ({ from: `${f.month}-01`, to: new Date(Date.UTC(+f.month
 const bill = async (f: F, lines: Array<{ sku: string; packQty: number; modifierCodes?: string[] }>, amount: number, key = randomUUID() as string, branch = f.location) => { const reg = await f.register(branch);
   return recordPosSale({ tenantId: f.tenant, deviceId: reg.device, shiftId: reg.shift, cashierUserId: f.actor, idempotencyKey: key, lines: lines.map((line) => ({ size: "BASE", ...line })), payments: [{ method: "CASH", amount, cashTendered: amount }] } as any) as any; };
 
+const recipeMenus = async (f: F) => { await f.product("SOUP", null, 50); await recipe(f, "SOUP", 1, { ING: 2 }); await f.product("RICE", null, 60); await recipe(f, "RICE", 1, { ING: 3 });
+  for (const sku of ["SOUP", "RICE"]) await query("INSERT INTO bms_product_sales_surfaces(tenant_id,product_sku,surface) VALUES($1,$2,'ONLINE_ORDER') ON CONFLICT DO NOTHING", [f.tenant, sku]); };
 const count = async (f: F, sku: string, countedQty: number) => {
   const made: any = await createStockCount({ tenantId: f.tenant, locationId: f.location, createdBy: f.actor, idempotencyKey: randomUUID() }); assert.ok(made.countId, JSON.stringify(made));
   const item: any = await recordCountItem({ tenantId: f.tenant, countId: made.countId, sku, size: "BASE", countedQty, actorUserId: f.actor, idempotencyKey: randomUUID() }); assert.equal(item.status, "OK", JSON.stringify(item));
@@ -90,10 +92,7 @@ test("counting while a table has not paid says how much the kitchen already hold
   await enable(f, "RECIPE"); await f.product("ING"); await setStock(f, "ING", 10); await f.product("MENU", null, 50); await recipe(f, "MENU", 1, { ING: 2 });
   const bill = await table(f); await bill.add("MENU"); assert.equal((await bill.send()).status, "SENT");
   const shelf = await count(f, "ING", 8), again = async (countedQty: number) => (await recordCountItem({ ...shelf.at, sku: "ING", size: "BASE", countedQty } as any) as any).openTableQty;
-  assert.equal(shelf.item.openTableQty, 2); assert.equal(await again(10), 0, "the advice was followed; it must not ask for 12"); assert.equal(await again(10), 0, "saving the same figure again is not new advice"); assert.equal(await again(9), 0, "9 + 2 would pass the system figure");
-  // One is really missing: 7 on the shelf + 2 cooked = 9. Following the advice once must end it, also after a large loss.
-  const lost = await count(f, "ING", 7), next = async (countedQty: number) => (await recordCountItem({ ...lost.at, sku: "ING", size: "BASE", countedQty } as any) as any).openTableQty;
-  assert.deepEqual([lost.item.openTableQty, await next(9), await next(3), await next(5), await next(3)], [2, 0, 2, 0, 2]);
+  assert.equal(shelf.item.openTableQty, 2); assert.equal(await again(10), 0, "the advice was followed; it must not ask for 12"); assert.equal(await again(10), 0, "saving the same figure again is not new advice"); assert.equal(await again(9), 2, "the screen asks whether 9 includes the 2");
   // Following the advice (8 on the shelf + 2 cooked) leaves the shelf figure right after payment.
   const counted = await count(f, "ING", 10); assert.equal(counted.item.variance, 0); await counted.apply();
   assert.equal((await bill.pay()).status, "SOLD"); assert.equal((await stockOf(f, "ING")).current_stock, 8);
@@ -259,4 +258,47 @@ test("the scheduled summary and sales by branch are net of refunds, like the pag
   const report = await getManagementReport(f.tenant, from, to);
   assert.equal(report.branches.find((row: any) => row.locationId === f.location)!.revenue, 500);
   assert.equal(report.branches.reduce((sum: number, row: any) => sum + row.revenue, 0), page.netRevenue);
+}));
+
+test("a branch closed later keeps its sales in the report, and a refunded cancellation leaves no warning", async () => withCostingFixture(async (f) => {
+  await f.product("ITEM", 1, 100); await setStock(f, "ITEM", 10); const { from, to } = month(f);
+  await sell(f, "ITEM", 1, 100); await query("UPDATE bms_locations SET active=FALSE WHERE tenant_id=$1 AND id=$2", [f.tenant, f.location]);
+  let report = await getManagementReport(f.tenant, from, to);
+  assert.deepEqual(report.branches.filter((row: any) => row.revenue).map((row: any) => [row.locationId, row.orders, row.revenue]), [[f.location, 1, 100]]);
+  assert.equal(report.branches.reduce((sum: number, row: any) => sum + row.revenue, 0), report.comparison.currentNetRevenue);
+  await query("UPDATE bms_locations SET active=TRUE WHERE tenant_id=$1 AND id=$2", [f.tenant, f.location]);
+  const difference = report.reconciliation.paymentDifference; assert.equal(difference, 0, JSON.stringify(report.reconciliation));
+  await webOrder(f, "ITEM", "CANCELLED", true); report = await getManagementReport(f.tenant, from, to);
+  assert.deepEqual([report.reconciliation.paymentDifference, report.reconciliation.netOrderAmount], [0, 100]);
+  await webOrder(f, "ITEM", "CANCELLED", false); report = await getManagementReport(f.tenant, from, to);
+  assert.equal(report.reconciliation.paymentDifference, 100, "money kept for a cancelled order still needs attention");
+}));
+
+test("an online order with one dish cancelled ships or cancels only what is left", async () => withCostingFixture(async (f) => {
+  await enable(f, "RECIPE"); await f.product("ING"); await setStock(f, "ING", 0); await receive(f, "ING", 100, 10); await recipeMenus(f);
+  const order = async (qty = 1) => { const made: any = await createOrder({ tenantId: f.tenant, channel: "web", customerRef: "FAKE", locationId: f.location, items: [{ sku: "SOUP", size: "BASE", qty }, { sku: "RICE", size: "BASE", qty: 1 }] } as any);
+    assert.equal(made.status, "CREATED", JSON.stringify(made)); await query("UPDATE bms_orders SET status='PACKING',paid_at=now(),fulfillment_type='PICKUP' WHERE tenant_id=$1 AND id=$2", [f.tenant, made.orderId]);
+    await query("INSERT INTO bms_payments(tenant_id,order_id,amount,method,status) SELECT tenant_id,id,total_amount,'QR','CONFIRMED' FROM bms_orders WHERE tenant_id=$1 AND id=$2", [f.tenant, made.orderId]); return made.orderId as string; };
+  const drop = async (id: string, packQty = 1) => { const item = (await query("SELECT id FROM bms_order_items WHERE tenant_id=$1 AND order_id=$2 AND product_sku='SOUP'", [f.tenant, id])).rows[0];
+    const got: any = await cancelRestaurantOrderLines({ tenantId: f.tenant, locationId: f.location, orderId: id, actorUserId: f.actor, idempotencyKey: randomUUID(), lines: [{ orderItemId: item.id, packQty, cause: "MERCHANT_OUT_OF_STOCK" as any }] }); assert.equal(got.status, "PARTIAL_RETURNED", JSON.stringify(got)); };
+  const ing = () => stockOf(f, "ING");
+  // Soup uses 2 and rice 3: without the soup 3 are left to ship.
+  const alone = await order(); await drop(alone); assert.deepEqual(await ing(), { current_stock: 100, reserved_stock: 3 });
+  assert.equal(await shipOrder(f.tenant, alone, f.actor), true); assert.deepEqual(await ing(), { current_stock: 97, reserved_stock: 0 });
+  // Another order's reservation must not be taken, and a dish cancelled in part keeps the rest.
+  const other = await order(), part = await order(3); await drop(part, 2); assert.deepEqual(await ing(), { current_stock: 97, reserved_stock: 10 });
+  assert.equal(await shipOrder(f.tenant, part, f.actor), true); assert.deepEqual(await ing(), { current_stock: 92, reserved_stock: 5 });
+  await drop(other); assert.equal(await cancelOrder(f.tenant, other, f.actor), true); assert.deepEqual(await ing(), { current_stock: 92, reserved_stock: 0 });
+  const value = await valueOf(f, "ING"); assert.deepEqual([Number(value.qty), Number(value.value)], [92, 920], "the ledger moved the same quantity");
+  // The dishes that were sent have their cost; only the order cancelled after payment is still named.
+  const report: any = await getRestaurantMenuActual(f.tenant, f.actor, month(f));
+  assert.deepEqual(report.costGaps.map((gap: any) => [gap.sku, gap.firstOrderId, gap.orders ?? gap.orderCount]), [["RICE", other, 1]], JSON.stringify(report.costGaps));
+  assert.equal(report.rows.find((row: any) => row.sku === "SOUP").cost, "20.00");
+}));
+
+test("a refund paid before the order was cancelled leaves net sales at zero", async () => withCostingFixture(async (f) => {
+  await f.product("ITEM", 1, 100); await setStock(f, "ITEM", 10); const { from, to } = month(f);
+  const orderId = await sell(f, "ITEM", 3, 300); await giveBack(f, orderId, 1);
+  await query("UPDATE bms_orders SET status='CANCELLED' WHERE tenant_id=$1 AND id=$2", [f.tenant, orderId]);
+  const got = await getSalesSummary(f.tenant, from, to); assert.deepEqual([got.revenue, got.refundTotal, got.netRevenue], [0, 0, 0]);
 }));

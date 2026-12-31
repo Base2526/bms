@@ -189,8 +189,8 @@ export const SYSTEM_FAQ: readonly SystemFaq[] = [
     guideId: "inventory.count",
     question: both("นับสต็อกตอนมีโต๊ะยังไม่จ่ายเงินได้ไหม", "Can I count stock while tables are unpaid?"),
     answer: both(
-      "ได้ แต่ระวัง ครัวใช้วัตถุดิบไปแล้วแต่ระบบตัดสต็อกตอนโต๊ะจ่ายเงิน ระบบจะเตือนและบอกจำนวนที่ควรกรอก ถ้านับเฉพาะของบนชั้นให้ใช้จำนวนที่แนะนำ หรือรอโต๊ะจ่ายก่อนแล้วค่อยนับ",
-      "Yes, with care. The kitchen has used the food, but stock is deducted when the table pays. BMS warns you and shows the quantity to enter if you counted only the shelf. You can also wait until the tables have paid."
+      "ได้ แต่ระวัง ครัวใช้วัตถุดิบไปแล้วแต่ระบบตัดสต็อกตอนโต๊ะจ่ายเงิน ระบบจะบอกว่าครัวใช้ไปเท่าไร และถามว่าจำนวนที่กรอกรวมส่วนนั้นแล้วหรือยัง ถ้านับเฉพาะของบนชั้นให้เลือก ยังไม่รวม หรือรอโต๊ะจ่ายก่อนแล้วค่อยนับ",
+      "Yes, with care. The kitchen has used the food, but stock is deducted when the table pays. BMS shows how much was used and asks whether your figure includes it. If you counted only the shelf, choose Not included. You can also wait until the tables have paid."
     ),
     aliases: lists(
       ["นับสต็อกตอนมีโต๊ะ", "โต๊ะยังไม่จ่ายนับสต็อก", "นับสต็อกตอนร้านเปิด"],

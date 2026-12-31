@@ -96,6 +96,7 @@ import type { StockRuleCode, StockRuleParams } from "@/lib/pos/stockRuleText";
 export { validateOrderItems } from "./orderValidation";
 import { crossSkuGiftPricing, type CrossSkuPromotion, type GiftSaleEvidence } from "@pos-core/crossSkuPromotion";
 import { promotionFromRow, validateCrossSkuProducts } from "./crossSkuPromotions";
+import { LIVE_ORDER_STOCK } from "./keptSaleLines";
 
 /**
  * qty คือ "หน่วยฐาน" เสมอ (สต็อกนับเป็นหน่วยฐาน) — ถ้าลูกค้าซื้อเป็นกล่อง
@@ -2343,7 +2344,7 @@ export async function markRetailPickupReady(tenantId: string, orderId: string, a
     if (order.rows[0].retail_pickup_ready_at) { await client.query("COMMIT"); return true; }
     const expected = await client.query<{ location_id: string; product_sku: string; size: string; qty: number }>(
       `SELECT location_id,product_sku,size,SUM(qty)::integer AS qty
-         FROM bms_order_stock_lines WHERE tenant_id=$1 AND order_id=$2
+         FROM ${LIVE_ORDER_STOCK} live WHERE tenant_id=$1 AND order_id=$2
         GROUP BY location_id,product_sku,size
         ORDER BY location_id,product_sku,size`, [tenantId, orderId]
     );
@@ -2523,7 +2524,7 @@ export async function cancelOrderInTx(
       `WITH expected AS (
            -- view ไม่ใช่ตารางตรง ๆ (8.8) — สินค้าชุดถูกแทนด้วยส่วนประกอบแล้ว
            SELECT tenant_id, location_id, product_sku, size, SUM(qty)::integer AS qty
-             FROM bms_order_stock_lines WHERE tenant_id = $2 AND order_id = $1
+             FROM ${LIVE_ORDER_STOCK} live WHERE tenant_id = $2 AND order_id = $1
             GROUP BY tenant_id, location_id, product_sku, size
          ), updated AS (
            UPDATE bms_inventory inv

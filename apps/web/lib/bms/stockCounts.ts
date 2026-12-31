@@ -408,9 +408,6 @@ export async function recordCountItem(input: {
     // that figure is useless, so typing the item again starts a new comparison for this line only,
     // and the person is told, because a figure copied from the old sheet no longer fits.
     const newer = await client.query<{ count_no: string }>(NEWER_COUNT_SQL, line);
-    const earlier = newer.rowCount ? null : await client.query<{ counted_qty: number }>(
-      `SELECT counted_qty FROM bms_stock_count_items WHERE tenant_id=$1 AND count_id=$2 AND product_sku=$3 AND size=$4`,
-      [input.tenantId, input.countId, input.sku, size]);
     const res = await client.query<{ snapshot_qty: number; created_at: string }>(
       `INSERT INTO bms_stock_count_items (tenant_id, count_id, product_sku, size, snapshot_qty, counted_qty, note, created_at)
        VALUES ($1,$2,$3,$4,$5,$6,$7,clock_timestamp())
@@ -448,15 +445,12 @@ export async function recordCountItem(input: {
           AND (bill.status IN ('OPEN','CLOSING') OR bill.updated_at > $5::timestamptz)`,
       [input.tenantId, head.rows[0].location_id, input.sku, size, res.rows[0].created_at],
     ) : null;
-    // Say nothing once the advice was followed (7 on the shelf + 2 cooked, saved as 9), or when adding the
-    // food would pass the system figure: a second round of advice would hide what is really missing.
-    const cooked = Number(cooking?.rows[0].qty ?? 0), before = earlier?.rows[0]?.counted_qty;
-    const advise = counted + cooked <= kept && (before == null || counted !== Number(before) + cooked);
     const response = {
       status: "OK" as const,
       snapshotQty: kept,
       variance: counted - kept,
-      openTableQty: advise ? cooked : 0,
+      // Nothing here can tell whether the figure already includes that food, so the screens ask.
+      openTableQty: Number(cooking?.rows[0].qty ?? 0),
       restartedAfterCount: newer.rows[0]?.count_no ?? null,
     };
     await storeInventoryResult(client, input.tenantId, idempotency, response);
