@@ -8,17 +8,20 @@ import test from "node:test";
 import { bmsRestaurantCostingResolvers } from "../apps/web/graphql/bmsRestaurantCosting.ts";
 import { bmsStockCapabilityResolvers } from "../apps/web/graphql/bmsStockCapabilities.ts";
 import { query } from "../apps/web/lib/db.ts";
+import { buildProfitReportDoc } from "../apps/web/lib/bms/documentGenerator.ts";
 import { confirmInventoryValue, inventoryValuation } from "../apps/web/lib/bms/inventoryValuation.ts";
 import { getNetProfitReport } from "../apps/web/lib/bms/netProfit.ts";
 import { createOrder } from "../apps/web/lib/bms/orders.ts";
-import { recordPosSale } from "../apps/web/lib/bms/pos.ts";
-import { upsertProductRecipe } from "../apps/web/lib/bms/productRecipes.ts";
+import { getPosShiftReport, recordPosSale } from "../apps/web/lib/bms/pos.ts";
+import { upsertProductModifier, upsertProductRecipe } from "../apps/web/lib/bms/productRecipes.ts";
 import { adjustStock } from "../apps/web/lib/bms/products.ts";
 import { createPurchaseOrder, receivePurchaseOrder } from "../apps/web/lib/bms/purchase.ts";
 import { getRecipeCostEstimate } from "../apps/web/lib/bms/recipeCostEstimates.ts";
 import { getRecipeFoodCost } from "../apps/web/lib/bms/recipeFoodCost.ts";
-import { getProfitSummary } from "../apps/web/lib/bms/reports.ts";
+import { getProfitSummary, getSalesSummary } from "../apps/web/lib/bms/reports.ts";
+import { getRestaurantMenuActual } from "../apps/web/lib/bms/restaurantMenuActual.ts";
 import { addRestaurantCheckItem, getRestaurantCheck, openRestaurantCheck, sendRestaurantKitchenRound, settleRestaurantCheck } from "../apps/web/lib/bms/restaurantPos.ts";
+import { getSalesDiagnostic } from "../apps/web/lib/bms/salesInsights.ts";
 import { applyStockCount, createStockCount, recordCountItem } from "../apps/web/lib/bms/stockCounts.ts";
 import { createStockTransfer, receiveStockTransfer, sendStockTransfer } from "../apps/web/lib/bms/stockTransfers.ts";
 import { upsertStoreCapability } from "../apps/web/lib/bms/storeCapabilities.ts";
@@ -212,4 +215,50 @@ test("who may read costs, change recipes or value stock is decided on the server
   });
   await query("INSERT INTO bms_user_allowed_locations(tenant_id,user_id,location_id) VALUES($1,$2,$3)", [f.tenant, f.actor, f.locations[1]]);
   assert.ok(await denied(Q.bmsInventoryValuation(null, { locationId: f.location }, f.ctx())), "a branch-limited manager cannot open the other branch"); assert.equal((await Q.bmsInventoryValuation(null, { locationId: f.locations[1] }, f.ctx())).status, "OK");
+}));
+
+test("options add, remove or keep ingredients, and a required group is checked by the server", async () => withCostingFixture(async (f) => {
+  await enable(f, "RECIPE", "MODIFIER"); await f.product("RICE", 1); await f.product("EGG", 5); await f.product("DISH", null, 50); await setStock(f, "RICE", 100); await setStock(f, "EGG", 10); await recipe(f, "DISH", 1, { RICE: 4 });
+  const option = (code: string, priceDelta: number, items: Array<[string, number]>, group: object = {}) => upsertProductModifier(f.tenant, { productSku: "DISH", size: "BASE", code, name: code, priceDelta, ...group,
+    items: items.map(([sku, qtyDelta]) => ({ sku, size: "BASE", qtyDelta })) } as any, f.actor);
+  await option("EGG", 10, [["EGG", 1]]); await option("LESS", 0, [["RICE", -3]]); await option("NONE", 0, [["RICE", -5]]); const spicy = await option("SPICY", 0, []);
+  const reg = await f.register(), sell = (codes: string[], amount: number, packQty = 1) => recordPosSale({ tenantId: f.tenant, deviceId: reg.device, shiftId: reg.shift, cashierUserId: f.actor, idempotencyKey: randomUUID(),
+    lines: [{ sku: "DISH", size: "BASE", packQty, modifierCodes: codes }], payments: [{ method: "CASH", amount, cashTendered: amount }] } as any) as Promise<any>;
+  const used = async (codes: string[], amount: number, packQty = 1) => { const before = [await stockAt(f, "RICE"), await stockAt(f, "EGG")], sold = await sell(codes, amount, packQty); assert.equal(sold.status, "SOLD", JSON.stringify(sold));
+    return [before[0] - await stockAt(f, "RICE"), before[1] - await stockAt(f, "EGG"), Number((await lineOf(f, sold.orderId)).cost)]; };
+  assert.deepEqual(await used([], 50), [4, 0, 4]); assert.deepEqual(await used(["EGG"], 120, 2), [8, 2, 18]); assert.deepEqual(await used(["LESS", "SPICY"], 50), [1, 0, 1]);
+  const nothing = await sell(["NONE"], 50); assert.notEqual(nothing.status, "SOLD", "a dish cannot use less than nothing"); assert.deepEqual([await stockAt(f, "RICE"), await stockAt(f, "EGG")], [87, 8]);
+  await option("HOT", 0, [], { groupCode: "HEAT", groupName: "FAKE ความเผ็ด", selectionType: "SINGLE", minSelect: 1 }); await option("MILD", 0, [], { groupCode: "HEAT", groupName: "FAKE ความเผ็ด", selectionType: "SINGLE", minSelect: 1 });
+  for (const codes of [[], ["HOT", "MILD"]]) { const refused = await sell(codes, 50); assert.notEqual(refused.status, "SOLD"); assert.match(JSON.stringify(refused), /FAKE ความเผ็ด/); }
+  assert.equal((await sell(["HOT"], 50)).status, "SOLD");
+  // Switched off while the cashier still has it in the basket.
+  await upsertProductModifier(f.tenant, { id: (spicy as any).id, productSku: "DISH", size: "BASE", code: "SPICY", name: "SPICY", active: false, items: [] } as any, f.actor);
+  const stale = await sell(["HOT", "SPICY"], 50); assert.notEqual(stale.status, "SOLD"); assert.match(JSON.stringify(stale), /SPICY/); assert.equal(await stockAt(f, "RICE"), 83);
+}));
+
+test("the reference dishes give the workbook figures in both branches", async () => withCostingFixture(async (f) => {
+  await enable(f, "RECIPE"); const [a, b] = f.locations;
+  const set = (change: string) => query(`UPDATE bms_store_profile SET ${change} WHERE tenant_id=$1`, [f.tenant]);
+  // sku, plates per batch, ingredient cost per batch, price, VAT, food cost each, net price, %
+  const dishes = [["A1", 1, 48.52, 139, "NONE", 50.95, 139, 36.65], ["A2", 1, 48.52, 139, "INCLUSIVE", 50.95, 129.91, 39.22], ["A3", 1, 48.52, 139, "EXCLUSIVE", 50.95, 139, 36.65],
+    ["C", 20, 405, 59, "INCLUSIVE", 20.86, 55.14, 37.83], ["D", 20, 360, 59, "INCLUSIVE", 18.54, 55.14, 33.62]] as const;
+  for (const [sku, plates, batch, price, vat, unit, net, percent] of dishes) {
+    await f.product(`ING-${sku}`, batch); await f.product(sku, null, price); const saved = await recipe(f, sku, plates, { [`ING-${sku}`]: 1 }, { costAssumptions: { qFactor: { percent: sku === "C" || sku === "D" ? 3 : 5, source: "FAKE" } } });
+    await set(vat === "NONE" ? "vat_registered=FALSE" : `vat_registered=TRUE,vat_rate=7,price_includes_vat=${vat === "INCLUSIVE"}`);
+    for (const branch of [a, b]) { await query("UPDATE bms_inventory SET current_stock=10 WHERE tenant_id=$1 AND product_sku=$2", [f.tenant, `ING-${sku}`]); await confirmValue(f, `ING-${sku}`, (batch * 10).toFixed(2), branch);
+      const { estimate, result } = await foodCost(f, saved.id, branch); assert.deepEqual([estimate.foodUnitCost, result.netRevenue, result.foodCostPercent], [unit, net, percent], `${sku} ${branch === a ? "first" : "second"} branch`); }
+  }
+}));
+
+test("one day's sales read the same on the shift report, dashboards, saved report and assistant", async () => withCostingFixture(async (f) => {
+  await enable(f, "RECIPE"); await f.product("ING", 10); await f.product("DISH", null, 107); await setStock(f, "ING", 100); await confirmValue(f, "ING", "1000"); await recipe(f, "DISH", 1, { ING: 3 });
+  const { today } = (await query("SELECT (now() AT TIME ZONE 'Asia/Bangkok')::date::text AS today")).rows[0], sold = [await f.sale("DISH", 2), await f.sale("DISH", 1)];
+  const shifts = await Promise.all([...new Set(sold.map((sale) => sale.shift))].map((shift) => getPosShiftReport(f.tenant, shift))), profit = await getProfitSummary(f.tenant, today, today), sales = await getSalesSummary(f.tenant, today, today);
+  assert.equal(shifts.reduce((sum, shift) => sum + shift!.salesTotal, 0), 321); assert.equal(shifts.reduce((sum, shift) => sum + shift!.billCount, 0), 2);
+  assert.deepEqual([profit.cost, Number((profit.revenue - profit.cost).toFixed(2)), profit.profit], [90, 231, 231]);
+  const told: any = await getSalesDiagnostic(f.tenant, "PROFIT", today, today, null); const saved = JSON.stringify(buildProfitReportDoc({ summary: profit } as any));
+  assert.ok(JSON.stringify(sales).includes("321")); assert.match(JSON.stringify(told), /231/); assert.match(JSON.stringify(told), /\b90\b/); assert.match(saved, /321/); assert.match(saved, /231/);
+  const menu = await getRestaurantMenuActual(f.tenant, f.actor, month(f)), net = await getNetProfitReport(f.tenant, f.actor, f.month, true);
+  // Shops see VAT-free revenue where profit after costs is judged, and say so by name.
+  assert.deepEqual([Number(menu.rows[0].units), Number(menu.rows[0].cost)], [3, 90]); assert.deepEqual([net.totals.netRevenue, net.totals.netCost], ["300.00", "90.00"]);
 }));

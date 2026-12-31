@@ -29,6 +29,7 @@ import { finalizeAiUsageEvent, recordAiProviderAttempt } from "./aiUsage";
 import { listCustomerCouponWallet } from "./coupons";
 import { resolveActiveCustomerId } from "./customers";
 import { inboxReadScopeSql } from "./inbox";
+import { KEPT_JOIN, KEPT_QTY, keptAmount } from "./keptSaleLines";
 
 // Every read of orders below takes the branches of a branch-limited staff member; `null` = every branch.
 type Branches = string[] | null;
@@ -229,14 +230,15 @@ export async function getRecentOrders(tenantId: string, customerId: string, limi
 export async function getCustomerProducts(tenantId: string, customerId: string, limit = 5, branches: Branches = null) {
   const res = await query(
     `SELECT oi.product_sku AS sku, p.name, p.category,
-            SUM(oi.qty)::int AS qty,
-            SUM(oi.line_amount) AS revenue,
+            SUM(${KEPT_QTY})::int AS qty,
+            ROUND(SUM(${keptAmount("oi.line_amount")}), 2) AS revenue,
             MAX(o.created_at) AS last_purchased_at,
             COUNT(DISTINCT o.id)::int AS order_count
        FROM bms_order_items oi
        JOIN bms_orders o ON o.id = oi.order_id
        JOIN bms_products p ON p.tenant_id = oi.tenant_id AND p.sku = oi.product_sku
-      WHERE oi.tenant_id = $1 AND o.customer_id = $2 AND o.status = ANY($3)
+       ${KEPT_JOIN}
+      WHERE oi.tenant_id = $1 AND ${KEPT_QTY} > 0 AND o.customer_id = $2 AND o.status = ANY($3)
         AND ($4::uuid[] IS NULL OR o.location_id = ANY($4::uuid[]))
       GROUP BY oi.product_sku, p.name, p.category`,
     [tenantId, customerId, PAID_STATUSES, branches]

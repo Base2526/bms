@@ -285,6 +285,17 @@ export type CountItemResult =
  * ที่กรอกผิดได้โดยฐานเปรียบเทียบไม่ขยับ ถ้า snapshot ขยับตามทุกครั้งที่แก้
  * ยอดขายที่เกิดระหว่างนั้นจะถูกกลืนเข้าไปในส่วนต่างของการนับ
  */
+/** Another count that already adjusted this item after this sheet wrote its line. */
+const NEWER_COUNT_SQL = `SELECT other.count_no
+   FROM bms_stock_count_items mine
+   JOIN bms_stock_count_items counted ON counted.tenant_id = mine.tenant_id AND counted.count_id <> mine.count_id
+    AND counted.product_sku = mine.product_sku AND counted.size = mine.size
+    AND counted.counted_qty <> counted.snapshot_qty
+   JOIN bms_stock_counts other ON other.tenant_id = counted.tenant_id AND other.id = counted.count_id
+    AND other.location_id = $3 AND other.status = 'APPLIED' AND other.applied_at > mine.created_at
+  WHERE mine.tenant_id = $1 AND mine.count_id = $2 AND mine.product_sku = $4 AND mine.size = $5
+  LIMIT 1`;
+
 export async function recordCountItem(input: {
   tenantId: string;
   countId: string;
@@ -404,11 +415,22 @@ export async function recordCountItem(input: {
         WHERE bill.tenant_id = $1 AND bill.location_id = $2 AND bill.status IN ('OPEN','CLOSING')`,
       [input.tenantId, head.rows[0].location_id, input.sku, size],
     );
+    const line = [input.tenantId, input.countId, head.rows[0].location_id, input.sku, size];
+    const before = await client.query<{ counted_qty: number }>(
+      `SELECT counted_qty FROM bms_stock_count_items
+        WHERE tenant_id = $1 AND count_id = $2 AND product_sku = $3 AND size = $4`,
+      [input.tenantId, input.countId, input.sku, size],
+    );
+    // Correcting a typo keeps the figure the shelf was compared with. Once another count has moved the stock
+    // that figure is useless, so typing the item again starts a new comparison for this line only.
+    const recount = !!before.rowCount && !!(await client.query(NEWER_COUNT_SQL, line)).rowCount;
     const res = await client.query<{ snapshot_qty: number }>(
       `INSERT INTO bms_stock_count_items (tenant_id, count_id, product_sku, size, snapshot_qty, counted_qty, note)
        VALUES ($1,$2,$3,$4,$5,$6,$7)
        ON CONFLICT (count_id, product_sku, size)
-         DO UPDATE SET counted_qty = EXCLUDED.counted_qty, note = EXCLUDED.note
+         DO UPDATE SET counted_qty = EXCLUDED.counted_qty, note = EXCLUDED.note,
+           snapshot_qty = CASE WHEN $8 THEN EXCLUDED.snapshot_qty ELSE bms_stock_count_items.snapshot_qty END,
+           created_at = CASE WHEN $8 THEN now() ELSE bms_stock_count_items.created_at END
        RETURNING snapshot_qty`,
       [
         input.tenantId,
@@ -418,6 +440,7 @@ export async function recordCountItem(input: {
         snapshot,
         counted,
         input.note ?? null,
+        recount,
       ],
     );
     const kept = Number(res.rows[0].snapshot_qty);
@@ -425,7 +448,9 @@ export async function recordCountItem(input: {
       status: "OK" as const,
       snapshotQty: kept,
       variance: counted - kept,
-      openTableQty: Number(cooking.rows[0].qty),
+      // Someone who was told to add the cooked food and did must not be told to add it again.
+      openTableQty: before.rowCount && counted === Number(before.rows[0].counted_qty) + Number(cooking.rows[0].qty)
+        ? 0 : Number(cooking.rows[0].qty),
     };
     await storeInventoryResult(client, input.tenantId, idempotency, response);
     await client.query("COMMIT");
@@ -588,20 +613,12 @@ export async function applyStockCount(input: {
       // The row is locked, so a count that finished first is visible here. Its adjustment is already in
       // the stock; applying this older difference on top would take the same loss away twice.
       const newer = await client.query<{ count_no: string }>(
-        `SELECT other.count_no
-           FROM bms_stock_count_items mine
-           JOIN bms_stock_count_items counted ON counted.tenant_id = mine.tenant_id AND counted.count_id <> mine.count_id
-            AND counted.product_sku = mine.product_sku AND counted.size = mine.size
-            AND counted.counted_qty <> counted.snapshot_qty
-           JOIN bms_stock_counts other ON other.tenant_id = counted.tenant_id AND other.id = counted.count_id
-            AND other.location_id = $3 AND other.status = 'APPLIED' AND other.applied_at > mine.created_at
-          WHERE mine.tenant_id = $1 AND mine.count_id = $2 AND mine.product_sku = $4 AND mine.size = $5
-          LIMIT 1`,
+        NEWER_COUNT_SQL,
         [input.tenantId, input.countId, c.location_id, item.product_sku, item.size],
       );
       if (newer.rowCount) {
         await client.query("ROLLBACK");
-        return { status: "INVALID", reason: `${item.product_sku} ถูกปรับยอดแล้วด้วยใบนับ ${newer.rows[0].count_no} หลังจากที่จดใบนี้ กรุณายกเลิกใบนี้แล้วนับใหม่ / ${item.product_sku} was already adjusted by count ${newer.rows[0].count_no}. Cancel this count and count again.` };
+        return { status: "INVALID", reason: `${item.product_sku} ถูกปรับยอดแล้วด้วยใบนับ ${newer.rows[0].count_no} หลังจากที่จดใบนี้ กรุณานับสินค้านี้ใหม่แล้วกรอกในใบนี้อีกครั้ง / ${item.product_sku} was already adjusted by count ${newer.rows[0].count_no}. Count this item again and enter it on this sheet.` };
       }
 
       const current = Number(inv.rows[0]?.current_stock ?? 0);

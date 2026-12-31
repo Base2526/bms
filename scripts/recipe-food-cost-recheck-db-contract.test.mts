@@ -8,6 +8,7 @@ import test from "node:test";
 import { query } from "../apps/web/lib/db.ts";
 import { confirmInventoryValue, inventoryValuation } from "../apps/web/lib/bms/inventoryValuation.ts";
 import { getNetProfitReport } from "../apps/web/lib/bms/netProfit.ts";
+import { getCustomerProducts } from "../apps/web/lib/bms/customer360.ts";
 import { createOrder } from "../apps/web/lib/bms/orders.ts";
 import { partiallyReturnPosSale, recordPosSale } from "../apps/web/lib/bms/pos.ts";
 import { upsertProductModifier, upsertProductRecipe } from "../apps/web/lib/bms/productRecipes.ts";
@@ -50,7 +51,7 @@ const bill = async (f: F, lines: Array<{ sku: string; packQty: number; modifierC
 const count = async (f: F, sku: string, countedQty: number) => {
   const made: any = await createStockCount({ tenantId: f.tenant, locationId: f.location, createdBy: f.actor, idempotencyKey: randomUUID() }); assert.ok(made.countId, JSON.stringify(made));
   const item: any = await recordCountItem({ tenantId: f.tenant, countId: made.countId, sku, size: "BASE", countedQty, actorUserId: f.actor, idempotencyKey: randomUUID() }); assert.equal(item.status, "OK", JSON.stringify(item));
-  return { item, apply: () => applyStockCount({ tenantId: f.tenant, countId: made.countId, actorUserId: f.actor, idempotencyKey: randomUUID() }) as Promise<any> }; };
+  return { item, at: { tenantId: f.tenant, countId: made.countId, actorUserId: f.actor }, apply: () => applyStockCount({ tenantId: f.tenant, countId: made.countId, actorUserId: f.actor, idempotencyKey: randomUUID() }) as Promise<any> }; };
 const table = async (f: F) => {
   await query("UPDATE bms_store_profile SET business_archetype='restaurant' WHERE tenant_id=$1", [f.tenant]);
   const reg = await f.register(), at = { tenantId: f.tenant, locationId: f.location, deviceId: reg.device, shiftId: reg.shift, actorUserId: f.actor };
@@ -75,15 +76,20 @@ test("two counts of the same shelf adjust it once", async () => withCostingFixtu
   await f.product("ING"); await setStock(f, "ING", 10);
   const first = await count(f, "ING", 8), second = await count(f, "ING", 8);
   assert.equal((await first.apply()).status, "APPLIED"); assert.equal((await stockOf(f, "ING")).current_stock, 8);
-  const again = await second.apply(); assert.equal(again.status, "INVALID", JSON.stringify(again)); assert.match(again.reason, /ING.*นับใหม่/);
+  const again = await second.apply(); assert.equal(again.status, "INVALID", JSON.stringify(again)); assert.match(again.reason, /ING.*นับสินค้านี้ใหม่/);
   assert.equal((await stockOf(f, "ING")).current_stock, 8);
+  // Counting that one item again rescues the sheet; correcting a typo keeps the figure the shelf was compared with.
+  await recordCountItem({ ...second.at, sku: "ING", size: "BASE", countedQty: 8 } as any); assert.equal((await second.apply()).status, "APPLIED"); assert.equal((await stockOf(f, "ING")).current_stock, 8);
+  const typo = await count(f, "ING", 80); await setStock(f, "ING", 5); const fixed: any = await recordCountItem({ ...typo.at, sku: "ING", size: "BASE", countedQty: 8 } as any); assert.equal(fixed.variance, 0, "3 were sold after the shelf was counted");
+  await setStock(f, "ING", 8);
   const fresh = await count(f, "ING", 7); assert.equal((await fresh.apply()).status, "APPLIED"); assert.equal((await stockOf(f, "ING")).current_stock, 7);
 }));
 
 test("counting while a table has not paid says how much the kitchen already holds", async () => withCostingFixture(async (f) => {
   await enable(f, "RECIPE"); await f.product("ING"); await setStock(f, "ING", 10); await f.product("MENU", null, 50); await recipe(f, "MENU", 1, { ING: 2 });
   const bill = await table(f); await bill.add("MENU"); assert.equal((await bill.send()).status, "SENT");
-  assert.equal((await count(f, "ING", 8)).item.openTableQty, 2);
+  const shelf = await count(f, "ING", 8), again = async (countedQty: number) => (await recordCountItem({ ...shelf.at, sku: "ING", size: "BASE", countedQty } as any) as any).openTableQty;
+  assert.equal(shelf.item.openTableQty, 2); assert.equal(await again(10), 0, "the advice was followed; it must not ask for 12"); assert.equal(await again(9), 2);
   // Following the advice (8 on the shelf + 2 cooked) leaves the shelf figure right after payment.
   const counted = await count(f, "ING", 10); assert.equal(counted.item.variance, 0); await counted.apply();
   assert.equal((await bill.pay()).status, "SOLD"); assert.equal((await stockOf(f, "ING")).current_stock, 8);
@@ -175,7 +181,9 @@ test("a cancelled or returned web order leaves neither revenue, cost nor profit 
 }));
 
 test("best sellers count what customers kept, and a return without a receipt is mentioned", async () => withCostingFixture(async (f) => {
-  await f.product("ITEM", 40, 100); await giveBack(f, await sell(f, "ITEM", 10, 1000), 9); const { from, to } = month(f);
+  await f.product("ITEM", 40, 100); const bill = await sell(f, "ITEM", 10, 1000); await giveBack(f, bill, 9); const { from, to } = month(f);
+  const customer = (await query("INSERT INTO bms_customers(tenant_id,name) VALUES($1,'FAKE') RETURNING id", [f.tenant])).rows[0].id; await query("UPDATE bms_orders SET customer_id=$2 WHERE tenant_id=$1", [f.tenant, customer]);
+  assert.deepEqual((await getCustomerProducts(f.tenant, customer)).topPurchased.map((row: any) => [row.sku, row.qty]), [["ITEM", 1]], "the customer page tells the same story");
   assert.deepEqual((await getTopSellingProducts(f.tenant, from, to)).map((row) => [row.sku, row.qty, row.revenue]), [["ITEM", 1, 100]]);
   assert.deepEqual(await profit(f), [100, 40, 60]); assert.doesNotMatch((await getProfitSummary(f.tenant, from, to)).disclaimer, /ไม่มีใบเสร็จ/);
   const reg = await f.register(); await query(`INSERT INTO bms_pos_blind_returns(tenant_id,location_id,device_id,shift_id,returned_by,approved_by,reason,refund_amount,idempotency_key) VALUES($1,$2,$3,$4,$5,$6,'FAKE',30,'FAKE-blind')`, [f.tenant, f.location, reg.device, reg.shift, f.actor, f.approver]);
