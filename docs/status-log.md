@@ -1898,3 +1898,9 @@ already at `FALSE` need their owner's decision. Rules: [pos.md § Blind close](b
 - `/api/pos/search` and `/api/pos/scan` now say `stockTracked`, as the mobile GraphQL scan already did. Restaurant and mobile screens were
   not affected. Counted stock keeps its rule, and a menu marked sold out today is shown but cannot be pressed.
 - Tests: `pos-search-choices-contract`, `pos-recipe-search-browser-smoke`, and one real sale on a throwaway shop.
+
+**Report totals are rounded, not cut (2026-12-31; branch `claude/reports-rounding`, no migration, not deployed).**
+- antd `Statistic` cuts extra decimals off. Gross profit 278 − 97.04 is stored as 180.9599…, so `/admin/reports` showed 180.95 and a margin
+  of 65.0%; a calculator says 180.96 and 65.1%. Stored figures and exports were right; only these cards were wrong.
+- The page now uses `components/admin/RoundedStatistic`. Other admin pages still use antd's own card and were not changed.
+- Test: `reports-rounded-statistic-contract`, which renders the card.
