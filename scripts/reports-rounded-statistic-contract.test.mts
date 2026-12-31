@@ -51,6 +51,14 @@ test("rounding agrees with integer satang for every amount up to 1,000 baht", ()
   }
 });
 
+test("a comparison with nothing to compare against shows a dash, never 0%", () => {
+  const markup = renderToStaticMarkup(createElement(RoundedStatistic, { title: "", value: "—", precision: 1, suffix: undefined }));
+  assert.match(markup, />—</); assert.doesNotMatch(markup, /0|%/);
+  const page = readFileSync(new URL("../apps/web/app/(admin)/admin/reports/page.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(page, /value=\{\(value as number \| null \| undefined\) \?\? 0\}/);
+  assert.match(page, /suffix=\{value == null \? undefined : "%"\}/);
+});
+
 test("the reports page uses the rounding card, not antd's own", () => {
   const page = readFileSync(new URL("../apps/web/app/(admin)/admin/reports/page.tsx", import.meta.url), "utf8");
   assert.match(page, /import Statistic from "@\/components\/admin\/RoundedStatistic"/);

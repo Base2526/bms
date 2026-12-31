@@ -271,7 +271,7 @@ const CHANNEL_COLOR: Record<string, string> = {
 };
 const baht = (v: number) => `${Number(v).toLocaleString()} ฿`;
 const changeColor = (value: number | null | undefined) => value == null ? undefined : value >= 0 ? "#389e0d" : "#cf1322";
-const changePrefix = (value: number | null | undefined) => value == null ? "—" : value >= 0 ? "+" : "";
+const changePrefix = (value: number | null | undefined) => value != null && value >= 0 ? "+" : "";
 
 function rangeFromUrl(params: { get(name: string): string | null } | null): [Dayjs, Dayjs] | null {
   const parseDay = (value: string | null) => {
@@ -525,10 +525,10 @@ export default function Page() {
             <Col xs={24} md={8} key={String(key)}>
               <Statistic
                 title={t(`admin_reports.${key}`)}
-                value={(value as number | null | undefined) ?? 0}
+                value={(value as number | null | undefined) ?? "—"}
                 precision={1}
                 prefix={changePrefix(value as number | null | undefined)}
-                suffix="%"
+                suffix={value == null ? undefined : "%"}
                 valueStyle={{ color: changeColor(value as number | null | undefined) }}
               />
             </Col>
