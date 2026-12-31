@@ -479,6 +479,12 @@ export default function StockModelsPage() {
     // ที่ไม่ล้างอะไรเลย) · ส่งเฉพาะตอนช่องนี้แสดงอยู่ ไม่งั้นหน้าที่ซ่อนช่องจะล้างของร้าน
     const input: Record<string, unknown> = { productSku: selectedSku, ...values };
     if (stockSectionVisible("KITCHEN_STATION")) input.kitchenStationId = values.kitchenStationId ?? null;
+    // Changing the unit renames it; quantities in stock, recipes and costs keep their numbers.
+    const previousUnit = model.data?.bmsProductStockPolicy?.baseUnit, nextUnit = String(values.baseUnit ?? "").trim().toUpperCase();
+    if (previousUnit && nextUnit && nextUnit !== previousUnit && !await new Promise<boolean>((resolve) => Modal.confirm({
+      title: t("admin_stock.unit_change_title", { before: previousUnit, after: nextUnit }), content: t("admin_stock.unit_change_body"),
+      okText: t("admin_stock.unit_change_ok"), cancelText: t("common.cancel"), onOk: () => resolve(true), onCancel: () => resolve(false),
+    }))) return;
     try {
       await savePolicy({ variables: { input } });
       await model.refetch();
