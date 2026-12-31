@@ -60,11 +60,35 @@ export async function qualityStock(
     stock,
     reserved,
     lots,
+    day: day as string,
     reconciled: lots.length ? total === stock : !tracking || stock === 0,
     available: lots.length
       ? Math.max(0, Math.min(stock, eligible) - reserved)
       : tracking ? 0 : Math.max(0, stock - reserved),
   };
+}
+/**
+ * How much of the food cooked earlier came from lots that have expired since. Paying takes lots by the day each
+ * dish went to the kitchen, earliest expiry first; reserving again must leave out exactly that part and no more.
+ */
+export function cookedFromExpiredLots(
+  lots: Array<{ qty: number; expiry_date: string | null; usable: boolean }>,
+  cooked: Array<{ qty: number; day: string }>,
+  today: string,
+) {
+  const left = lots.filter((lot) => lot.usable && lot.expiry_date && lot.expiry_date < today)
+    .sort((a, b) => a.expiry_date!.localeCompare(b.expiry_date!)).map((lot) => ({ qty: Number(lot.qty), expiry: lot.expiry_date! }));
+  let covered = 0;
+  for (const dish of [...cooked].sort((a, b) => a.day.localeCompare(b.day))) {
+    let need = dish.qty;
+    for (const lot of left) {
+      if (need <= 0) break;
+      if (lot.expiry < dish.day) continue;
+      const take = Math.min(need, lot.qty);
+      lot.qty -= take; need -= take; covered += take;
+    }
+  }
+  return covered;
 }
 export type QualityHoldRejection = {
   status: "LOT_QUALITY_HOLD";

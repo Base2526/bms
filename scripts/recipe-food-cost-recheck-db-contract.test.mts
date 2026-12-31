@@ -59,7 +59,8 @@ const table = async (f: F) => {
   const send = () => sendRestaurantKitchenRound({ ...at, checkId: check.id }) as Promise<any>;
   const pay = async () => { const due = (await getRestaurantCheck(f.tenant, check.id))!.amountDue; return settleRestaurantCheck({ ...at, checkId: check.id, payments: [{ method: "CASH", amount: due, cashTendered: due }] }) as Promise<any>; };
   const cancel = () => cancelRestaurantCheck({ ...at, checkId: check.id, approvedByUserId: f.approver, reason: "CUSTOMER_LEFT", note: "FAKE" } as any);
-  return { add, send, pay, cancel };
+  const due = async () => Number((await getRestaurantCheck(f.tenant, check.id))!.amountDue);
+  return { add, send, pay, cancel, due };
 };
 /** An online order that was paid, then ended; the rows are the ones payments.ts and orders.ts leave behind. */
 const webOrder = async (f: F, sku: string, end: "CANCELLED" | "RETURNED", refunded: boolean) => {
@@ -116,6 +117,27 @@ test("food sent before midnight can be paid after its ingredient lot expired", a
   assert.equal(Number((await query("SELECT qty FROM bms_inventory_lots WHERE tenant_id=$1", [f.tenant])).rows[0].qty), 2);
   // A new table still may not be served from the expired lot.
   const late = await table(f); await late.add("DISH"); assert.equal((await late.send()).status, "INSUFFICIENT");
+}));
+
+test("a second kitchen round never counts an expired lot as food for the first one", async () => withCostingFixture(async (f) => {
+  await enable(f, "RECIPE"); await f.product("FISH", 1); await f.product("DISH", null, 100); await setStock(f, "FISH", 10); await recipe(f, "DISH", 1, { FISH: 5 });
+  const lot = (no: string, days: number) => query(`INSERT INTO bms_inventory_lots(tenant_id,location_id,product_sku,size,lot_no,expiry_date,qty) VALUES($1,$2,'FISH','BASE',$3,(now() AT TIME ZONE 'Asia/Bangkok')::date+$4::int,5)`, [f.tenant, f.location, no, days]);
+  await lot("OLD", -1); await lot("NEW", 3);
+  // Both rounds today: only the new lot may feed them, so there is one dish and not two.
+  const bill = await table(f); await bill.add("DISH"); assert.equal((await bill.send()).status, "SENT"); await bill.add("DISH");
+  const second = await bill.send(); assert.equal(second.status, "INSUFFICIENT", JSON.stringify(second)); assert.equal((await stockOf(f, "FISH")).reserved_stock, 5);
+  // Had the first dish been cooked yesterday, the old lot was still good for it and the new one is free for today.
+  await query("UPDATE bms_restaurant_check_items SET sent_at=sent_at-interval '1 day' WHERE tenant_id=$1 AND status='SENT'", [f.tenant]);
+  assert.equal((await bill.send()).status, "SENT"); const paid = await bill.pay(); assert.equal(paid.status, "SOLD", JSON.stringify(paid));
+  assert.equal((await stockOf(f, "FISH")).current_stock, 0);
+}));
+
+test("a pack sent to the kitchen keeps its size price after the dish is switched off", async () => withCostingFixture(async (f) => {
+  await enable(f, "RECIPE"); await f.product("ING", 1); await f.product("ROLL", null, 50); await f.product("TEA", 1, 20); await recipe(f, "ROLL", 1, { ING: 1 });
+  await query("INSERT INTO bms_product_packs(tenant_id,product_sku,size,pack_code,unit_name,base_qty,price,is_base) VALUES($1,'ROLL','BASE','BASE','FAKE',1,80,TRUE),($1,'ROLL','BASE','TRAY','FAKE',2,NULL,FALSE)", [f.tenant]);
+  const bill = await table(f); await bill.add("ROLL", 1, [], "TRAY"); assert.equal((await bill.send()).status, "SENT"); const before = await bill.due();
+  await query("UPDATE bms_products SET active=FALSE WHERE tenant_id=$1 AND sku='ROLL'", [f.tenant]);
+  await bill.add("TEA"); assert.equal((await bill.send()).status, "SENT"); assert.deepEqual([before, await bill.due()], [160, 180]);
 }));
 
 test("returning part of a batch that cannot be split is refused with the quantity that works", async () => withCostingFixture(async (f) => {

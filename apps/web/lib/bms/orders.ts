@@ -1,5 +1,5 @@
 import { branchPrice } from "./branchPrices";
-import { qualityStock } from "./lotQuality";
+import { cookedFromExpiredLots, qualityStock } from "./lotQuality";
 import { restoreOrderLotsInTx } from "./orderLots";
 import { consumeReservedOrderStockInTx } from "./orderShippingStock";
 import { promotionForVariant } from "./pricing";
@@ -424,7 +424,7 @@ async function revalidateOrderPacksInTx(
       packUnitName: pack.unit_name,
       packQty: Number(packQty),
       packUnitPrice: (await branchPrice(client,tenantId,locationId,item.sku,item.size,pack.pack_code)) ?? (pack.price == null
-        ? (await getVariantBasePriceInTx(client, tenantId, item.sku, item.size, locationId) ?? Number(pack.base_price)) * baseQty
+        ? (await getVariantBasePriceInTx(client, tenantId, item.sku, item.size, locationId, !!item.restaurantStockSnapshot) ?? Number(pack.base_price)) * baseQty
         : Number(pack.price)),
       modifierCodes: item.modifierCodes ?? [],
     });
@@ -1284,14 +1284,19 @@ export async function createOrderInTx(
       );
     }
 
-    const stockNeeds = new Map<string, { sku: string; size: string; qty: number; newQty: number }>();
+    const cookedIds = items.filter((item) => item.restaurantStockSnapshot).map((item) => item.restaurantCheckItemId);
+    const cookedDay = new Map(cookedIds.length ? (await client.query<{ id: string; day: string }>(
+      `SELECT id, (sent_at AT TIME ZONE 'Asia/Bangkok')::date::text AS day FROM bms_restaurant_check_items
+        WHERE tenant_id = $1 AND id = ANY($2::uuid[]) AND sent_at IS NOT NULL`, [tenantId, cookedIds]
+    )).rows.map((row) => [row.id, row.day] as const) : []);
+    const stockNeeds = new Map<string, { sku: string; size: string; qty: number; cooked: Array<{ qty: number; day: string }> }>();
     for (const [index, consumption] of resolvedConsumption.entries()) {
-      const cooked = !!items[index].restaurantStockSnapshot;
+      const day = items[index].restaurantStockSnapshot && cookedDay.get(items[index].restaurantCheckItemId ?? "");
       for (const stockLine of consumption.lines) {
         const key = `${stockLine.sku}\u0000${stockLine.size}`;
-        const current = stockNeeds.get(key) ?? { sku: stockLine.sku, size: stockLine.size, qty: 0, newQty: 0 };
+        const current = stockNeeds.get(key) ?? { sku: stockLine.sku, size: stockLine.size, qty: 0, cooked: [] };
         current.qty += stockLine.qty;
-        if (!cooked) current.newQty += stockLine.qty;
+        if (day) current.cooked.push({ qty: stockLine.qty, day });
         stockNeeds.set(key, current);
       }
     }
@@ -1301,8 +1306,8 @@ export async function createOrderInTx(
     );
     for (const need of orderedStockNeeds) {
       const quality = await qualityStock(client, tenantId, locationId, need.sku, need.size);
-      // What the kitchen already used may come from a lot that expired since; only new food needs a sellable one.
-      if (!quality.reconciled || quality.available < need.newQty) return { status: "INSUFFICIENT", sku: need.sku, size: need.size, available: quality.reconciled ? quality.available : 0, requested: need.qty };
+      // What the kitchen already used may come from a lot that expired since; everything else needs a sellable one.
+      if (!quality.reconciled || quality.available < need.qty - cookedFromExpiredLots(quality.lots, need.cooked, quality.day)) return { status: "INSUFFICIENT", sku: need.sku, size: need.size, available: quality.reconciled ? quality.available : 0, requested: need.qty };
       const reserved = await client.query<{ available_after: number }>(
         `UPDATE bms_inventory
             SET reserved_stock = reserved_stock + $3, updated_at = now()
