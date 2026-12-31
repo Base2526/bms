@@ -13,6 +13,7 @@ import type { NextRequest } from "next/server";
 import {
   authenticatePosDevice,
   getPosVariantAvailable,
+  isPosVariantStockTracked,
   isPosVariantSelectionRequiredError,
   listPosVariantChoices,
   resolvePosScan,
@@ -67,12 +68,11 @@ async function handleGET(req: NextRequest) {
   if (!hit) return NextResponse.json({ error: "ไม่พบสินค้าจากรหัสนี้", code }, { status: 404 });
 
   // ของคงเหลือของสาขานี้ — จอขายต้องเห็นก่อนกดเพิ่มลงตะกร้า
-  const available = await getPosVariantAvailable(
-    device.tenantId,
-    device.locationId,
-    hit.sku,
-    hit.size,
-  );
+  // stockTracked = false (สูตร/ไม่นับสต็อก/ชุดสินค้า) แปลว่าเลข 0 ไม่ใช่ "หมด"
+  const [available, stockTracked] = await Promise.all([
+    getPosVariantAvailable(device.tenantId, device.locationId, hit.sku, hit.size),
+    isPosVariantStockTracked(device.tenantId, hit.sku),
+  ]);
 
   // รูปเฉพาะโหมด "เช็คของ" ที่คนกำลังดูว่าใช่ตัวไหน — การยิงเพื่อ "ขาย" ไม่ขอ
   // เพราะเป็นเส้นทางที่ถูกเรียกทุกชิ้นของทุกบิล คิวรีที่เพิ่มมาตรงนั้นคือความหน่วง
@@ -88,6 +88,7 @@ async function handleGET(req: NextRequest) {
   return NextResponse.json({
     ...hit,
     available,
+    stockTracked,
     ...imagePatch,
   });
 }

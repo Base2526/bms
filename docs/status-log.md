@@ -1891,3 +1891,10 @@ already at `FALSE` need their owner's decision. Rules: [pos.md § Blind close](b
   exit code, counts and TAP. A batch that dies leaves the merged result marked unfinished.
 - `/learn/recipe-food-cost` now leads with the Excel exercise: four steps under the hero, an import section, an eleventh lesson
   (`recipe-excel-import`) and two import screens per language. The 12-step narrated Flow is unchanged. Not deployed.
+
+**Retail register: a recipe menu can be picked from search (2026-12-31; branch `claude/pos-search-recipe-menu`, no migration, not deployed).**
+- Since 2026-08-16 the search result only accepted a size with its own stock above 0. A recipe or non-stock product keeps 0 by design, so
+  pressing it did nothing and said nothing; typing the code and Enter worked. "Check stock" called the same menu sold out.
+- `/api/pos/search` and `/api/pos/scan` now say `stockTracked`, as the mobile GraphQL scan already did. Restaurant and mobile screens were
+  not affected. Counted stock keeps its rule, and a menu marked sold out today is shown but cannot be pressed.
+- Tests: `pos-search-choices-contract`, `pos-recipe-search-browser-smoke`, and one real sale on a throwaway shop.

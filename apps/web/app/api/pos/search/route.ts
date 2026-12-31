@@ -48,6 +48,8 @@ async function handleGET(req: NextRequest) {
       price: item.price,
       availableTotal: item.availableTotal,
       availability: item.availability,
+      // RECIPE/NON_STOCK keep their own stock at 0 by design — 0 here is not "sold out"
+      stockTracked: item.stockPolicy !== "RECIPE" && item.stockPolicy !== "NON_STOCK",
       availableSizes: item.availableSizes,
       imageUrl: imagesBySku.get(item.sku) ?? null,
     })),
