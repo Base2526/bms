@@ -140,6 +140,40 @@ test("a sale at 23:59 belongs to that Thai day and month, and an empty month is 
   const empty = await getNetProfitReport(f.tenant, f.actor, "2026-08", true); assert.deepEqual([empty.totals.complete, empty.totals.netRevenue, empty.totals.netCost], [true, "0.00", "0.00"], JSON.stringify(empty.totals)); assert.equal((await getProfitSummary(f.tenant, "2026-08-01", "2026-08-31")).revenue, 0);
 }));
 
+test("two people switching on different versions leave exactly one in use, and reordering is not an edit", async () => withCostingFixture(async (f) => {
+  await enable(f, "RECIPE"); for (const sku of ["A", "B"]) await f.product(sku, 1); await f.product("DISH", null, 50);
+  const versions = []; for (const qty of [1, 2, 3, 4]) versions.push(await recipe(f, "DISH", 1, { A: qty, B: 1 }, { active: false }));
+  const got = await Promise.allSettled(versions.map((version, i) => recipe(f, "DISH", 1, { A: i + 1, B: 1 }, { id: version.id, active: true })));
+  assert.ok(got.some((one) => one.status === "fulfilled")); assert.deepEqual(got.filter((one) => one.status === "rejected").map((one: any) => String(one.reason?.code ?? one.reason)), [], "nobody meets a database error");
+  const rows = async () => (await query("SELECT id,version,active FROM bms_product_recipes WHERE tenant_id=$1 AND product_sku='DISH' ORDER BY version", [f.tenant])).rows;
+  const kept = await rows(); assert.equal(kept.filter((row: any) => row.active).length, 1); assert.equal(kept.length, 4);
+  const active = kept.find((row: any) => row.active), index = versions.findIndex((version) => version.id === active.id);
+  assert.equal((await recipe(f, "DISH", 1, { B: 1, A: index + 1 }, { id: active.id })).id, active.id); assert.equal((await rows()).length, 4);
+}));
+
+test("yield and Q-Factor keep their value when a screen omits them and clear only when told to", async () => withCostingFixture(async (f) => {
+  await enable(f, "RECIPE"); await f.product("A", 10); await f.product("DISH", null, 107);
+  const save = (id: string | undefined, item: object, extra: object = {}) => upsertProductRecipe(f.tenant, { ...(id ? { id } : {}), productSku: "DISH", size: "BASE", outputQty: 1, active: true, directItems: [{ sku: "A", size: "BASE", qty: 3, ...item }], ...extra } as any, f.actor);
+  const seen = async (id: string) => { const { estimate, result } = await foodCost(f, id); return [estimate.foodUnitCost, result.foodCostPercent]; };
+  const q = { costAssumptions: { qFactor: { percent: 5, source: "FAKE" } } };
+  let saved: any = await save(undefined, { yieldPercent: 80 }, q); assert.deepEqual(await seen(saved.id), [31.5, 31.5]); assert.equal(saved.directItems[0].yieldPercent, 80);
+  saved = await save(saved.id, { qty: 4 }); assert.equal(saved.directItems[0].yieldPercent, 80); assert.deepEqual(await seen(saved.id), [42, 42], "an older screen that does not know Q-Factor keeps it");
+  saved = await save(saved.id, { qty: 4, yieldPercent: null }, { costAssumptions: null }); assert.equal(saved.directItems[0].yieldPercent ?? null, null); assert.deepEqual(await seen(saved.id), [40, 40]);
+  for (const percent of [0.01, 33.33, 99.99, 100]) { saved = await save(saved.id, { yieldPercent: percent }); assert.equal(saved.directItems[0].yieldPercent, percent); assert.equal((await seen(saved.id))[0], 30, "yield explains the quantity; it never changes the cost"); }
+  for (const percent of [0, -1, 100.01, 33.333, NaN, "80"]) await assert.rejects(save(saved.id, { yieldPercent: percent }), `yield ${percent}`);
+}));
+
+test("eight levels of sub-recipes cost and deduct exactly; the ninth is refused in plain words", async () => withCostingFixture(async (f) => {
+  await enable(f, "RECIPE"); await f.product("ING", 1); await setStock(f, "ING", 1000);
+  let child: any = null; const make = async (level: number) => { const sku = `L${level}`; await f.product(sku, null, 1000);
+    return upsertProductRecipe(f.tenant, { productSku: sku, size: "BASE", outputQty: 1, active: true, directItems: child ? [] : [{ sku: "ING", size: "BASE", qty: 1 }], subrecipes: child ? [{ recipeId: child.id, qty: 2 }] : [] } as any, f.actor); };
+  let deepest = 0, refused = "";
+  for (let level = 0; level < 12; level++) { try { child = await make(level); deepest = level; } catch (error: any) { refused = error.message; break; } }
+  assert.match(refused, /8 ระดับ/); assert.ok(deepest >= 7, `stopped at ${deepest}`);
+  const expected = 2 ** deepest; assert.equal((await foodCost(f, child.id)).estimate.foodUnitCost, expected);
+  await f.sale(`L${deepest}`, 1, f.location, 1000); assert.equal(await stockAt(f, "ING"), 1000 - expected);
+}));
+
 test("who may read costs, change recipes or value stock is decided on the server", async () => withCostingFixture(async (f) => {
   await enable(f, "RECIPE"); await f.product("ING", 10); await f.product("DISH", null, 107); const saved = await recipe(f, "DISH", 1, { ING: 2 }), { from, to } = month(f);
   const Q: any = { ...bmsStockCapabilityResolvers.Query, ...bmsRestaurantCostingResolvers.Query }, M: any = { ...bmsStockCapabilityResolvers.Mutation, ...bmsRestaurantCostingResolvers.Mutation };
