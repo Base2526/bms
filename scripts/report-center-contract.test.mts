@@ -169,7 +169,7 @@ test("branch comparison binds the branch separately from its date range and paid
   const branchQuery = reports.slice(reports.indexOf("`SELECT l.id, l.code, l.name"), reports.indexOf("`WITH sold AS"));
   assert.match(branchQuery, /ANY\(\$4::text\[\]\)/);
   assert.match(branchQuery, /AND \(\$5::uuid IS NULL OR l\.id = \$5::uuid\)/);
-  assert.match(branchQuery, /\[tenantId, r\.from, r\.to, PAID, locationId \|\| null\]/);
+  assert.match(branchQuery, /\[tenantId, r\.from, r\.to, FINANCIAL_ORDER_STATUSES, locationId \|\| null\]/);
 });
 
 test("shipment aggregates use shipment status and timestamps after joining orders", () => {
