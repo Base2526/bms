@@ -18,6 +18,7 @@ import { getLocation } from "./locations";
 import { normalizeShopArchetype, type ShopArchetype } from "./shopArchetypes";
 import { DEFAULT_STORE_TIMEZONE, resolveStoreTimezone } from "./storeLocale";
 import { getCompletedMerchandiseRefunds } from "./reportRefunds";
+import { KEPT_JOIN, KEPT_QTY, keptAmount } from "./keptSaleLines";
 import { pgDateText } from "./pgDate";
 
 const PAID = ["PAID", "PACKING", "SHIPPED", "COMPLETED"];
@@ -270,9 +271,10 @@ export async function getTopSellingProducts(
   const lim = Math.min(Math.max(limit, 1), 100);
   const res = await query(
     `SELECT oi.product_sku AS sku, p.name,
-            SUM(oi.qty)::int AS qty,
-            SUM(oi.line_amount) AS revenue
+            SUM(${KEPT_QTY})::int AS qty,
+            ROUND(SUM(${keptAmount("oi.line_amount")}), 2) AS revenue
        FROM bms_order_items oi
+       ${KEPT_JOIN}
        JOIN bms_orders o ON o.id = oi.order_id AND o.tenant_id = oi.tenant_id
        JOIN bms_products p ON p.tenant_id = oi.tenant_id AND p.sku = oi.product_sku
       WHERE oi.tenant_id = $1 AND o.status = ANY($2::text[])
@@ -280,6 +282,7 @@ export async function getTopSellingProducts(
         AND COALESCE(o.paid_at,o.created_at) >= ($3::date::timestamp AT TIME ZONE COALESCE((SELECT tz.name FROM bms_store_profile store_profile JOIN pg_timezone_names tz ON tz.name = COALESCE(NULLIF(btrim(to_jsonb(store_profile)->>'timezone_code'), ''), NULLIF(btrim(store_profile.timezone), '')) WHERE store_profile.tenant_id = $1), 'Asia/Bangkok'))
         AND COALESCE(o.paid_at,o.created_at) < (($4::date + 1)::timestamp AT TIME ZONE COALESCE((SELECT tz.name FROM bms_store_profile store_profile JOIN pg_timezone_names tz ON tz.name = COALESCE(NULLIF(btrim(to_jsonb(store_profile)->>'timezone_code'), ''), NULLIF(btrim(store_profile.timezone), '')) WHERE store_profile.tenant_id = $1), 'Asia/Bangkok'))
       GROUP BY oi.product_sku, p.name
+     HAVING SUM(${KEPT_QTY}) > 0
       ORDER BY qty DESC
       LIMIT $5::int`,
     [tenantId, PAID, r.from, r.to, lim, locationId || null]
@@ -292,13 +295,15 @@ export async function getLifetimeTopSellingProducts(tenantId: string, limit = 10
   const lim = Math.min(Math.max(limit, 1), 100);
   const res = await query(
     `SELECT oi.product_sku AS sku, p.name,
-            SUM(oi.qty)::int AS qty,
-            SUM(oi.line_amount) AS revenue
+            SUM(${KEPT_QTY})::int AS qty,
+            ROUND(SUM(${keptAmount("oi.line_amount")}), 2) AS revenue
        FROM bms_order_items oi
+       ${KEPT_JOIN}
        JOIN bms_orders o ON o.id = oi.order_id AND o.tenant_id = oi.tenant_id
        JOIN bms_products p ON p.tenant_id = oi.tenant_id AND p.sku = oi.product_sku
       WHERE oi.tenant_id = $1 AND o.status = ANY($2::text[])
       GROUP BY oi.product_sku, p.name
+     HAVING SUM(${KEPT_QTY}) > 0
       ORDER BY qty DESC
       LIMIT $3::int`,
     [tenantId, PAID, lim]
@@ -317,7 +322,13 @@ export async function getProfitSummary(
 ) {
   const timeZone = await resolveStoreTimezone(tenantId);
   const r = range(from, to, timeZone);
-  const [totals, salesByDay, refundsByDay, returnedCostsByDay] = await Promise.all([
+  const [blindReturns, totals, salesByDay, refundsByDay, returnedCostsByDay] = await Promise.all([
+    query<{ amount: string }>(
+      `SELECT COALESCE(SUM(refund_amount), 0)::text AS amount FROM bms_pos_blind_returns
+        WHERE tenant_id=$1 AND ($4::uuid IS NULL OR location_id=$4::uuid)
+          AND (created_at AT TIME ZONE $5)::date BETWEEN $2::date AND $3::date`,
+      [tenantId, r.from, r.to, locationId || null, timeZone]
+    ),
     query(
       `WITH eligible_orders AS (
          SELECT id, total_amount
@@ -388,7 +399,7 @@ export async function getProfitSummary(
                 COALESCE(p.refunded_at,p.updated_at) AS occurred_at
            FROM bms_payments p
            JOIN bms_orders o ON o.tenant_id=p.tenant_id AND o.id=p.order_id
-          WHERE p.tenant_id=$1 AND p.status='REFUNDED'
+          WHERE p.tenant_id=$1 AND p.status='REFUNDED' AND o.status<>'CANCELLED'
             AND NOT EXISTS (
               SELECT 1 FROM bms_pos_refund_allocations a
                WHERE a.tenant_id=p.tenant_id AND a.payment_id=p.id
@@ -443,13 +454,19 @@ export async function getProfitSummary(
          -- The web/back-office flow returns a whole order and creates no
          -- bms_pos_returns row. Exclude POS-linked orders to avoid reversing a
          -- full POS return through both paths.
-         SELECT COALESCE(o.returned_at,o.updated_at) AS occurred_at,
+         -- Revenue only drops when the money goes back, so the cost waits for the same moment.
+         SELECT refunded.occurred_at,
                 o.location_id, oi.product_sku, oi.cost_amount_snapshot,
                 oi.cost_amount_snapshot AS returned_cost,
                 oi.line_amount AS missing_cost_revenue
            FROM bms_orders o
            JOIN bms_order_items oi
              ON oi.tenant_id=o.tenant_id AND oi.order_id=o.id
+           JOIN LATERAL (
+             SELECT MAX(COALESCE(p.refunded_at,p.updated_at)) AS occurred_at FROM bms_payments p
+              WHERE p.tenant_id=o.tenant_id AND p.order_id=o.id AND p.status IN ('CONFIRMED','REFUNDED')
+             HAVING BOOL_AND(p.status='REFUNDED')
+           ) refunded ON TRUE
           WHERE o.tenant_id=$1 AND o.status='RETURNED'
             AND NOT EXISTS (
               SELECT 1 FROM bms_pos_returns pr
@@ -503,14 +520,19 @@ export async function getProfitSummary(
   const authoritative = complete && legacyCostLineCount === 0;
   const profit = complete ? revenue - knownCost : null;
   const toISO = pgDateText;
+  const blindReturnTotal = Number(blindReturns.rows[0].amount);
 
   return {
     method: authoritative ? "sale_time_snapshot" as const : "mixed_evidence" as const,
-    disclaimer: complete
+    disclaimer: (complete
       ? legacyCostLineCount > 0
         ? `รายได้หัก refund ที่ชำระแล้ว (ไม่รวมค่าส่ง); ต้นทุนหักสินค้าคืน POS ที่ settlement ครบและออเดอร์เว็บ/หลังบ้านที่คืนแล้ว แต่มี ${legacyCostLineCount} บรรทัดย้อนหลังที่ reconstruct จากต้นทุนปัจจุบันตอน migration`
         : "รายได้หัก refund ที่ชำระแล้ว (ไม่รวมค่าส่ง) และต้นทุนหักสินค้าคืน POS ที่ settlement ครบ/ออเดอร์เว็บหรือหลังบ้านที่คืนแล้ว จาก snapshot ณ เวลาขาย"
-      : `รายได้ใช้ออเดอร์สุทธิหลังส่วนลด แต่ยังคำนวณกำไรรวมไม่ได้ เพราะมี ${missingCostSkuCount} SKU ที่ไม่มีต้นทุน (${missingCostLineCount} บรรทัดขาย) — ห้ามตีต้นทุนที่หายเป็นศูนย์`,
+      : `รายได้ใช้ออเดอร์สุทธิหลังส่วนลด แต่ยังคำนวณกำไรรวมไม่ได้ เพราะมี ${missingCostSkuCount} SKU ที่ไม่มีต้นทุน (${missingCostLineCount} บรรทัดขาย) — ห้ามตีต้นทุนที่หายเป็นศูนย์`)
+      + " · ร้านที่จด VAT: รายได้และกำไรนี้ยังรวม VAT ที่เก็บจากลูกค้า ดูกำไรที่หัก VAT แล้วได้ที่หน้ากำไรสุทธิ"
+      + (blindReturnTotal > 0
+        ? ` · ยังไม่หักเงินคืนลูกค้าแบบไม่มีใบเสร็จ ${blindReturnTotal.toFixed(2)} บาท เพราะไม่รู้ว่ามาจากบิลไหน`
+        : ""),
     from: r.from,
     to: r.to,
     revenue,
@@ -1163,11 +1185,12 @@ export async function getManagementReport(
     query(
       `WITH sold AS (
          SELECT oi.product_sku AS sku,
-                SUM(oi.qty)::int AS qty,
-                SUM(oi.line_amount) AS revenue,
-                SUM(oi.cost_amount_snapshot) FILTER (WHERE oi.cost_amount_snapshot IS NOT NULL) AS known_cost,
-                COUNT(*) FILTER (WHERE oi.cost_amount_snapshot IS NULL)::int AS missing_cost_lines
+                SUM(${KEPT_QTY})::int AS qty,
+                ROUND(SUM(${keptAmount("oi.line_amount")}), 2) AS revenue,
+                ROUND(SUM(${keptAmount("oi.cost_amount_snapshot")}) FILTER (WHERE oi.cost_amount_snapshot IS NOT NULL), 2) AS known_cost,
+                COUNT(*) FILTER (WHERE oi.cost_amount_snapshot IS NULL AND ${KEPT_QTY} > 0)::int AS missing_cost_lines
            FROM bms_order_items oi
+           ${KEPT_JOIN}
            JOIN bms_orders o ON o.tenant_id=oi.tenant_id AND o.id=oi.order_id
           WHERE oi.tenant_id=$1 AND o.status = ANY($5::text[])
             AND ($4::uuid IS NULL OR o.location_id=$4::uuid)

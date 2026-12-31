@@ -8,6 +8,7 @@ import { query } from "@/lib/db";
 import { getInventoryIntelligence } from "@/lib/bms/inventoryIntelligence";
 import { resolveStoreTimezone } from "@/lib/bms/storeLocale";
 import { getCompletedMerchandiseRefunds } from "@/lib/bms/reportRefunds";
+import { KEPT_JOIN, KEPT_QTY, keptAmount } from "@/lib/bms/keptSaleLines";
 import { pgDateText } from "./pgDate";
 
 const PAID = ["PAID", "PACKING", "SHIPPED", "COMPLETED"];
@@ -54,14 +55,16 @@ export async function getDashboard(tenantId: string, allowedLocationIds: readonl
         ))`, [tenantId, scope]),
       query(
         `SELECT oi.product_sku AS sku, p.name,
-                SUM(oi.qty)::int AS qty,
-                SUM(oi.line_amount) AS revenue
+                SUM(${KEPT_QTY})::int AS qty,
+                ROUND(SUM(${keptAmount("oi.line_amount")}), 2) AS revenue
            FROM bms_order_items oi
+           ${KEPT_JOIN}
            JOIN bms_orders o ON o.id = oi.order_id
            JOIN bms_products p ON p.tenant_id = oi.tenant_id AND p.sku = oi.product_sku
           WHERE oi.tenant_id = $2 AND o.status = ANY($1)
             AND ($3::uuid[] IS NULL OR o.location_id = ANY($3::uuid[]))
           GROUP BY oi.product_sku, p.name
+         HAVING SUM(${KEPT_QTY}) > 0
           ORDER BY qty DESC LIMIT 5`,
         [PAID, tenantId, scope]
       ),

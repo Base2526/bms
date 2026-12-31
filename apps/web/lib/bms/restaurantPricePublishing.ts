@@ -30,7 +30,8 @@ async function prepare(client:PoolClient,tenant:string,actor:string,input:Publis
   if (recipe.currency!=='THB') throw new Error('PRICE_PUBLISH_CURRENCY_REVIEW_REQUIRED');
   if (recipe.vat_registered && !recipe.price_includes_vat) throw new Error('PRICE_PUBLISH_EXCLUSIVE_CHECKOUT_UNSUPPORTED');
   const expectedMode=!recipe.vat_registered||recipe.vat_category==='N' ? 'NONE' : recipe.price_includes_vat ? 'INCLUSIVE' : 'EXCLUSIVE';
-  if (recipe.vat_category==='UNKNOWN' || (scenario.vatMode!==expectedMode && !(expectedMode==='INCLUSIVE' && scenario.vatMode==='EXCLUSIVE')) || scenario.vatPercent!==(expectedMode==='NONE'?0:Number(recipe.vat_rate))) throw new Error('PRICE_PUBLISH_VAT_MISMATCH');
+  // A shop without VAT never charges it, so an unlabelled menu changes nothing there.
+  if ((recipe.vat_registered && recipe.vat_category==='UNKNOWN') || (scenario.vatMode!==expectedMode && !(expectedMode==='INCLUSIVE' && scenario.vatMode==='EXCLUSIVE')) || scenario.vatPercent!==(expectedMode==='NONE'?0:Number(recipe.vat_rate))) throw new Error('PRICE_PUBLISH_VAT_MISMATCH');
   const locationId=input.locationId??null,salesSurface=input.salesSurface??null;
   const startsAt=input.startsAt ? new Date(input.startsAt) : null,endsAt=input.endsAt ? new Date(input.endsAt) : null;
   if ((salesSurface && !['RETAIL_POS','RESTAURANT_POS','ONLINE_ORDER'].includes(salesSurface))
@@ -65,6 +66,7 @@ async function prepare(client:PoolClient,tenant:string,actor:string,input:Publis
   const unitCents=BigInt(Math.round(scenario.price*100)), rateBps=BigInt(Math.round(scenario.vatPercent*100));
   const sellingCents=scenario.vatMode==='EXCLUSIVE' ? unitCents+(unitCents*rateBps+5000n)/10000n : unitCents;
   const price=Number(sellingCents*BigInt(input.quantity))/100;
+  if (!(price>0)) throw new Error('PRICE_PUBLISH_PRICE_REQUIRED');
   if (price>1_000_000_000) throw new Error('PRICE_PUBLISH_PRICE_LIMIT');
   const snapshot={plan,scenarioIndex:input.scenarioIndex,mode:input.mode,quantity:input.quantity,packCode,
     sku,size,price,scope:locationId?'SELECTED_BRANCH':input.mode==='PROMOTION'?'SELECTED_PROMOTION_SCOPE':'ALL_BRANCHES_ALL_CHANNELS',locationId,salesSurface,startsAt:startsAt?.toISOString()??null,endsAt:endsAt?.toISOString()??null,existingPackId:existing?.id??null,

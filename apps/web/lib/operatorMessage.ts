@@ -55,6 +55,7 @@ export function operatorMessage(error: unknown, t: Translate, action: "read" | "
       return t("operator_message.limit");
     case "COST_ALLOCATION_INVALID_AMOUNT": case "VALUATION_INVALID_AMOUNT": case "PRICE_PUBLISH_INVALID_BRANCH_PRICE":
     case "PRICE_PUBLISH_PRICE_LIMIT": return t("operator_message.amount");
+    case "PRICE_PUBLISH_PRICE_REQUIRED": return t("operator_message.price_above_zero");
     case "COST_ALLOCATION_SOURCE_REVIEW_REQUIRED": return t("operator_message.allocation_source");
     case "COST_ALLOCATION_TARGET_NOT_FOUND": return t("operator_message.allocation_target");
     case "VALUATION_FISH_BALANCE_REVIEW_REQUIRED": case "VALUATION_FISH_MOVEMENT_INVALID":
@@ -110,6 +111,7 @@ export function operatorMessage(error: unknown, t: Translate, action: "read" | "
     case "BRANCH_WIDE_COST_NOT_CHANNEL_ALLOCATED": return t("operator_message.expense_unknown");
     case "RETURN_COST_IS_QUANTITY_BASIS": case "RETURN_COST_REVERSAL_UNVERIFIED":
       return t("operator_message.return_cost_unknown");
+    case "OPEN_ITEMS_EXCLUDED": return t("operator_message.open_items_excluded");
     case "BUFFET_HEADS_EXCLUDED": return t("operator_message.buffet_heads_excluded");
     case "RETURN_VAT_IS_SALE_ALLOCATION": return t("operator_message.return_vat_basis");
     case "RESERVATION_RELEASE_NOT_RESTOCK": return t("operator_message.reservation_basis");

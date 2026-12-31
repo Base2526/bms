@@ -38,6 +38,8 @@ export async function getRestaurantMenuActual(tenant: string, actor: string, fil
       if (!amounts) { incomplete=true; issues.add('MENU_LINE_VAT_UNRECONCILED'); }
       p.lines.forEach((line:{sku:string;size:string;qty:string;actualCost:string|null;actualCostGap?:string|null},i:number)=> {
         if (selected && !selected.includes(line.sku)) return;
+        // An item typed at the register is no menu: it has neither a recipe nor a cost to compare.
+        if (line.sku.startsWith('OPEN:') && !line.size) { issues.add('OPEN_ITEMS_EXCLUDED'); return; }
         if (heads.has(line.sku)) { issues.add('BUFFET_HEADS_EXCLUDED'); return; }
         if (line.actualCost==null) {
           issues.add('ACTUAL_INVENTORY_COST_UNKNOWN');

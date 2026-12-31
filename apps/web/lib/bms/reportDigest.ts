@@ -12,6 +12,7 @@
 
 import { getClient, query } from "@/lib/db";
 import { beginTenantTx } from "./tenant";
+import { KEPT_JOIN, KEPT_QTY, keptAmount } from "./keptSaleLines";
 import { requirePackageFeature } from "./featureAccess";
 import { encryptSecret, decryptSecret } from "./crypto";
 import { sendEmail } from "@/lib/mailer";
@@ -134,12 +135,15 @@ export async function computeSalesSummary(tenantId: string, periodStart: Date, p
       [tenantId, PAID_STATUSES, startIso, endIso]
     ),
     query<any>(
-      `SELECT oi.product_sku AS sku, p.name, SUM(oi.qty)::int AS qty, SUM(oi.line_amount) AS revenue
+      `SELECT oi.product_sku AS sku, p.name, SUM(${KEPT_QTY})::int AS qty,
+              ROUND(SUM(${keptAmount("oi.line_amount")}), 2) AS revenue
          FROM bms_order_items oi
+         ${KEPT_JOIN}
          JOIN bms_orders o ON o.id = oi.order_id
          JOIN bms_products p ON p.tenant_id = oi.tenant_id AND p.sku = oi.product_sku
         WHERE oi.tenant_id = $1 AND o.status = ANY($2) AND o.created_at >= $3 AND o.created_at < $4
         GROUP BY oi.product_sku, p.name
+       HAVING SUM(${KEPT_QTY}) > 0
         ORDER BY revenue DESC LIMIT 5`,
       [tenantId, PAID_STATUSES, startIso, endIso]
     ),

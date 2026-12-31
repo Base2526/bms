@@ -25,7 +25,7 @@ export async function getCompletedMerchandiseRefunds(
               COALESCE(p.refunded_at,p.updated_at) AS occurred_at
          FROM bms_payments p
          JOIN bms_orders o ON o.tenant_id=p.tenant_id AND o.id=p.order_id
-        WHERE p.tenant_id=$1 AND p.status='REFUNDED'
+        WHERE p.tenant_id=$1 AND p.status='REFUNDED' AND o.status<>'CANCELLED'
           AND NOT EXISTS (
             SELECT 1 FROM bms_pos_refund_allocations a
              WHERE a.tenant_id=p.tenant_id AND a.payment_id=p.id
@@ -78,7 +78,7 @@ export async function getCompletedMerchandiseRefundsForOrdersInTx(
        SELECT p.order_id,'payment:' || p.id::text AS event_id,p.amount,o.total_amount,
          COALESCE(p.refunded_at,p.updated_at) AS occurred_at
        FROM bms_payments p JOIN bms_orders o ON o.tenant_id=p.tenant_id AND o.id=p.order_id
-       WHERE p.tenant_id=$1 AND p.status='REFUNDED'
+       WHERE p.tenant_id=$1 AND p.status='REFUNDED' AND o.status<>'CANCELLED'
          AND NOT EXISTS(SELECT 1 FROM bms_pos_refund_allocations a
            WHERE a.tenant_id=p.tenant_id AND a.payment_id=p.id)
      ), refund_events AS (
