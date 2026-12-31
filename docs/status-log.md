@@ -1905,7 +1905,7 @@ already at `FALSE` need their owner's decision. Rules: [pos.md § Blind close](b
 - The page now uses `components/admin/RoundedStatistic`. The other admin pages followed in the recheck below.
 - Test: `reports-rounded-statistic-contract`, which renders the card.
 
-**Recipe and food cost recheck, end to end (2026-12-31; branch `claude/recipe-cost-recheck`, no migration, not merged, not deployed).**
+**Recipe and food cost recheck, end to end (2026-12-31; branch `claude/recipe-cost-recheck`, no migration; the deploy history says which release production runs).**
 - Five reference dishes, 2,000 random ones and seven shop journeys agree with paper on the workbook, recipe screen, bill and reports.
 - Bills: an open table can still pay after its dish is switched off or its lot expires; kitchen rounds and cancellations that share
   ingredients wait instead of deadlocking; a second round never promises an expired lot; a batch that cannot be split is refused with the
