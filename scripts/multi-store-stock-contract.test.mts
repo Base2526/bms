@@ -45,9 +45,10 @@ test("all order inventory paths continue through the shared stock-lines view", (
   const movements = read("apps/web/lib/bms/movements.ts");
   assert.match(orders, /resolveStockConsumptionInTx/);
   assert.match(orders, /snapshotOrderItemConsumptionInTx/);
-  assert.ok((orders.match(/FROM bms_order_stock_lines/g) ?? []).length >= 3);
+  assert.ok((orders.match(/FROM (?:bms_order_stock_lines|\$\{LIVE_ORDER_STOCK\})/g) ?? []).length >= 3);
   assert.ok((pos.match(/FROM bms_order_stock_lines/g) ?? []).length >= 3);
-  assert.match(movements, /FROM bms_order_stock_lines/);
+  assert.match(movements, /FROM \$\{LIVE_ORDER_STOCK\}/);
+  assert.match(read("apps/web/lib/bms/keptSaleLines.ts"), /LIVE_ORDER_STOCK = `[\s\S]*FROM bms_order_stock_lines v/);
   assert.match(pos, /parseScaleBarcode/);
   assert.match(pos, /scaleHit = await resolvePosScan/);
   // A weighed line may only come from a prefix-22 label that maps to a configured variant. The

@@ -8,7 +8,7 @@ const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.ur
 test("management report stays tenant-scoped and supports a branch filter", () => {
   const reports = read("apps/web/lib/bms/reports.ts");
   assert.match(reports, /export async function getManagementReport/);
-  assert.match(reports, /WHERE l\.tenant_id = \$1 AND l\.active/);
+  assert.match(reports, /WHERE l\.tenant_id = \$1\s+AND \(\$5::uuid IS NULL OR l\.id = \$5::uuid\)/);
   assert.match(reports, /WHERE p\.tenant_id=\$1 AND p\.active/);
   assert.match(reports, /WHERE p\.tenant_id=\$1 AND p\.status IN \('CONFIRMED','REFUNDED'\)/);
   assert.match(reports, /WHERE po\.tenant_id=\$1/);
@@ -142,15 +142,20 @@ test("report pagination parameters are explicitly typed for postgres", () => {
 });
 
 test("report queries never skip a postgres parameter number", () => {
+  assert.doesNotMatch(read("apps/web/lib/bms/keptSaleLines.ts"), /\$\d/);
   const source = ts.createSourceFile("reports.ts", read("apps/web/lib/bms/reports.ts"), ts.ScriptTarget.Latest, true);
   let checked = 0;
   const visit = (node: ts.Node) => {
     if (ts.isCallExpression(node) && node.expression.getText(source) === "query") {
       const sql = node.arguments[0];
-      assert.ok(ts.isNoSubstitutionTemplateLiteral(sql), "inspect dynamic report SQL before extending this check");
-      const numbers = [...new Set([...sql.text.matchAll(/\$(\d+)\b/g)].map(match => Number(match[1])))].sort((a, b) => a - b);
+      // The only fragments a report query may embed are the shared kept-line ones, which take no parameter.
+      const embedded = ts.isTemplateExpression(sql) ? sql.templateSpans.map(span => span.expression.getText(source)) : [];
+      assert.ok(ts.isNoSubstitutionTemplateLiteral(sql) || ts.isTemplateExpression(sql), "inspect dynamic report SQL before extending this check");
+      for (const part of embedded) assert.match(part, /^(KEPT_JOIN|KEPT_QTY|keptAmount\("oi\.[a-z_]+"\))$/, "inspect dynamic report SQL before extending this check");
+      const text = sql.getText(source);
+      const numbers = [...new Set([...text.matchAll(/\$(\d+)\b/g)].map(match => Number(match[1])))].sort((a, b) => a - b);
       assert.deepEqual(numbers, Array.from({ length: numbers.at(-1) ?? 0 }, (_, index) => index + 1),
-        `unused parameter in ${sql.text.slice(0, 100)}`);
+        `unused parameter in ${text.slice(0, 100)}`);
       checked += 1;
     }
     ts.forEachChild(node, visit);
@@ -164,7 +169,7 @@ test("branch comparison binds the branch separately from its date range and paid
   const branchQuery = reports.slice(reports.indexOf("`SELECT l.id, l.code, l.name"), reports.indexOf("`WITH sold AS"));
   assert.match(branchQuery, /ANY\(\$4::text\[\]\)/);
   assert.match(branchQuery, /AND \(\$5::uuid IS NULL OR l\.id = \$5::uuid\)/);
-  assert.match(branchQuery, /\[tenantId, r\.from, r\.to, PAID, locationId \|\| null\]/);
+  assert.match(branchQuery, /\[tenantId, r\.from, r\.to, FINANCIAL_ORDER_STATUSES, locationId \|\| null\]/);
 });
 
 test("shipment aggregates use shipment status and timestamps after joining orders", () => {

@@ -111,6 +111,11 @@ function harness() {
       throw new Error("a kitchen round must not queue an order status email");
     } };
     if (name === "./buffetHeadSkus") return { buffetHeadSkus: async () => new Set() };
+    if (name === "./stockDeadlock") return { retryOnDeadlock: (work: () => Promise<unknown>) => work(),
+      lockKitchenStockInTx: async (c: any, tenant: string, location: string) => {
+        assert.equal(c, client); assert.equal(tenant, input.tenantId); assert.equal(location, input.locationId);
+        assert.ok(backup); assert.ok(!calls.slice(calls.lastIndexOf("BEGIN")).includes("CANCEL_ORDER"), "take the branch lock before giving stock back");
+      } };
     if (name === "./restaurantCheckLock") return { lockRestaurantCheckInTx: async (c: any, tenant: string, check: string) => {
       assert.equal(c, client); assert.equal(tenant, input.tenantId); assert.equal(check, input.checkId);
       assert.ok(backup); calls.push("LOCK_CHECK");

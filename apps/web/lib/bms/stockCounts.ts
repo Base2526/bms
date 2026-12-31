@@ -272,10 +272,24 @@ export async function createStockCount(input: {
 }
 
 export type CountItemResult =
-  | { status: "OK"; snapshotQty: number; variance: number }
+  /** `openTableQty`: still in the system figure although the kitchen already used it for unpaid tables. */
+  | { status: "OK"; snapshotQty: number; variance: number; openTableQty: number;
+      /** Number of the other count that moved this item, after which the comparison began again. */
+      restartedAfterCount: string | null }
   | { status: "NOT_FOUND" }
   | { status: "WRONG_STATE"; current: StockCountStatus }
   | { status: "INVALID"; reason: string };
+
+/** Another count that already adjusted this item after this sheet wrote its line. */
+const NEWER_COUNT_SQL = `SELECT other.count_no
+   FROM bms_stock_count_items mine
+   JOIN bms_stock_count_items counted ON counted.tenant_id = mine.tenant_id AND counted.count_id <> mine.count_id
+    AND counted.product_sku = mine.product_sku AND counted.size = mine.size
+    AND counted.counted_qty <> counted.snapshot_qty
+   JOIN bms_stock_counts other ON other.tenant_id = counted.tenant_id AND other.id = counted.count_id
+    AND other.location_id = $3 AND other.status = 'APPLIED' AND other.applied_at > mine.created_at
+  WHERE mine.tenant_id = $1 AND mine.count_id = $2 AND mine.product_sku = $4 AND mine.size = $5
+  LIMIT 1`;
 
 /**
  * บันทึกจำนวนที่นับได้ของ 1 รายการ
@@ -384,17 +398,24 @@ export async function recordCountItem(input: {
       { query: client.query.bind(client) }, input.tenantId, input.sku, input.size);
     const inv = await client.query<{ current_stock: number }>(
       `SELECT current_stock FROM bms_inventory
-        WHERE tenant_id = $1 AND location_id = $2 AND product_sku = $3 AND size = $4`,
+        WHERE tenant_id = $1 AND location_id = $2 AND product_sku = $3 AND size = $4 FOR SHARE`,
       [input.tenantId, head.rows[0].location_id, input.sku, size],
     );
     const snapshot = inv.rowCount ? inv.rows[0].current_stock : 0;
 
-    const res = await client.query<{ snapshot_qty: number }>(
-      `INSERT INTO bms_stock_count_items (tenant_id, count_id, product_sku, size, snapshot_qty, counted_qty, note)
-       VALUES ($1,$2,$3,$4,$5,$6,$7)
+    const line = [input.tenantId, input.countId, head.rows[0].location_id, input.sku, size];
+    // Correcting a typo keeps the figure the shelf was compared with. Once another count has moved the stock
+    // that figure is useless, so typing the item again starts a new comparison for this line only,
+    // and the person is told, because a figure copied from the old sheet no longer fits.
+    const newer = await client.query<{ count_no: string }>(NEWER_COUNT_SQL, line);
+    const res = await client.query<{ snapshot_qty: number; created_at: string }>(
+      `INSERT INTO bms_stock_count_items (tenant_id, count_id, product_sku, size, snapshot_qty, counted_qty, note, created_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,clock_timestamp())
        ON CONFLICT (count_id, product_sku, size)
-         DO UPDATE SET counted_qty = EXCLUDED.counted_qty, note = EXCLUDED.note
-       RETURNING snapshot_qty`,
+         DO UPDATE SET counted_qty = EXCLUDED.counted_qty, note = EXCLUDED.note,
+           snapshot_qty = CASE WHEN $8 THEN EXCLUDED.snapshot_qty ELSE bms_stock_count_items.snapshot_qty END,
+           created_at = CASE WHEN $8 THEN EXCLUDED.created_at ELSE bms_stock_count_items.created_at END
+       RETURNING snapshot_qty, created_at::text AS created_at`,
       [
         input.tenantId,
         input.countId,
@@ -403,13 +424,34 @@ export async function recordCountItem(input: {
         snapshot,
         counted,
         input.note ?? null,
+        !!newer.rowCount,
       ],
     );
     const kept = Number(res.rows[0].snapshot_qty);
+    // Food sent to the kitchen has left the shelf but stays in the system figure until the table pays. What
+    // matters is what was cooking when the system figure was read, not which tables are open during a correction.
+    // Only a shortage needs explaining: at or above the system figure the cooked food is already in the count.
+    const cooking = counted < kept ? await client.query<{ qty: string }>(
+      `SELECT COALESCE(SUM(stock.qty), 0)::text AS qty
+         FROM bms_restaurant_checks bill
+         JOIN bms_orders reserved ON reserved.tenant_id = bill.tenant_id AND reserved.id = bill.current_order_id
+          AND (reserved.status = 'PENDING' OR reserved.paid_at > $5::timestamptz)
+         JOIN bms_order_items sold ON sold.tenant_id = reserved.tenant_id AND sold.order_id = reserved.id
+         JOIN bms_restaurant_check_items dish ON dish.tenant_id = sold.tenant_id
+          AND dish.id = sold.restaurant_check_item_id AND dish.status = 'SENT' AND dish.sent_at <= $5::timestamptz
+         JOIN bms_order_stock_lines stock ON stock.tenant_id = sold.tenant_id AND stock.order_id = reserved.id
+          AND stock.order_item_id = sold.id AND stock.product_sku = $3 AND stock.size = $4
+        WHERE bill.tenant_id = $1 AND bill.location_id = $2
+          AND (bill.status IN ('OPEN','CLOSING') OR bill.updated_at > $5::timestamptz)`,
+      [input.tenantId, head.rows[0].location_id, input.sku, size, res.rows[0].created_at],
+    ) : null;
     const response = {
       status: "OK" as const,
       snapshotQty: kept,
       variance: counted - kept,
+      // Nothing here can tell whether the figure already includes that food, so the screens ask.
+      openTableQty: Number(cooking?.rows[0].qty ?? 0),
+      restartedAfterCount: newer.rows[0]?.count_no ?? null,
     };
     await storeInventoryResult(client, input.tenantId, idempotency, response);
     await client.query("COMMIT");
@@ -569,6 +611,17 @@ export async function applyStockCount(input: {
         [input.tenantId, c.location_id, item.product_sku, item.size],
       );
 
+      // The row is locked, so a count that finished first is visible here. Its adjustment is already in
+      // the stock; applying this older difference on top would take the same loss away twice.
+      const newer = await client.query<{ count_no: string }>(
+        NEWER_COUNT_SQL,
+        [input.tenantId, input.countId, c.location_id, item.product_sku, item.size],
+      );
+      if (newer.rowCount) {
+        await client.query("ROLLBACK");
+        return { status: "INVALID", reason: `${item.product_sku} ถูกปรับยอดแล้วด้วยใบนับ ${newer.rows[0].count_no} หลังจากที่จดใบนี้ กรุณานับสินค้านี้ใหม่แล้วกรอกในใบนี้อีกครั้ง / ${item.product_sku} was already adjusted by count ${newer.rows[0].count_no}. Count this item again and enter it on this sheet.` };
+      }
+
       const current = Number(inv.rows[0]?.current_stock ?? 0);
       const reserved = Number(inv.rows[0]?.reserved_stock ?? 0);
       const wouldBe = current + delta;
@@ -613,7 +666,7 @@ export async function applyStockCount(input: {
     }
 
     await client.query(
-      `UPDATE bms_stock_counts SET status = 'APPLIED', applied_by = $3, applied_at = now(), updated_at = now()
+      `UPDATE bms_stock_counts SET status = 'APPLIED', applied_by = $3, applied_at = clock_timestamp(), updated_at = now()
         WHERE tenant_id = $1 AND id = $2`,
       [input.tenantId, input.countId, input.actorUserId],
     );

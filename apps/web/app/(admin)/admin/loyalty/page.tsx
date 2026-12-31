@@ -7,8 +7,9 @@ import { useUiText } from "@/lib/useUiText";
 import { gql, useQuery, useMutation } from "@apollo/client";
 import {
   Table, Tag, Button, Space, Alert, message, Modal, Form, Input, InputNumber,
-  Select, Switch, Popconfirm, Typography, Card, Row, Col, Statistic, Divider, Empty, Drawer,
+  Select, Switch, Popconfirm, Typography, Card, Row, Col, Divider, Empty, Drawer,
 } from "antd";
+import Statistic from "@/components/admin/RoundedStatistic";
 import { PlusOutlined, EditOutlined, DeleteOutlined, HistoryOutlined, ReadOutlined, UserAddOutlined, ClockCircleOutlined } from "@ant-design/icons";
 import Link from "next/link";
 import { useRef, useState } from "react";

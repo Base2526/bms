@@ -71,7 +71,7 @@ test("the paths that move stock for an order actually name the view", () => {
   for (const name of expected) {
     const source = readFileSync(path.join(BMS, name), "utf8");
     assert.ok(
-      source.includes("bms_order_stock_lines"),
+      source.includes("bms_order_stock_lines") || source.includes("LIVE_ORDER_STOCK"),
       `${name} moves order stock but never reads bms_order_stock_lines`
     );
   }

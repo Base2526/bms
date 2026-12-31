@@ -61,7 +61,7 @@ test("NON_STOCK accepts instruction-only modifiers and rejects ingredient deltas
   const consumption = withoutComments(source("apps/web/lib/bms/stockConsumption.ts"));
   const branch = consumption.slice(consumption.indexOf('policy.stock_policy === "NON_STOCK"'));
   const body = branch.slice(0, branch.indexOf("}\n\n"));
-  assert.match(body, /if \(hasStockModifiers\)[\s\S]*MODIFIER_REQUIRES_RECIPE/);
+  assert.match(body, /if \(hasStockModifiers\)[\s\S]*throw modifierNeedsRecipe\(\)/);
   assert.match(consumption, /LEFT JOIN bms_product_modifier_items/,
     "a modifier without an ingredient row must still resolve as a valid instruction");
 });

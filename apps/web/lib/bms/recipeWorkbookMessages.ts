@@ -14,8 +14,9 @@ const MESSAGES: Record<RecipeWorkbookIssueCode, { th: Text; en: Text }> = {
   VERSION_UNSUPPORTED: { th: ["ไฟล์นี้เป็นคนละรุ่นกับที่ BMS อ่านได้ ({version})", "ดาวน์โหลดไฟล์ใหม่ แล้วคัดลอกข้อมูลช่องเหลืองไปใส่"], en: ["This file is not the version BMS reads ({version})", "Download a new copy and move your yellow cells across"] },
   HEADER_CHANGED: { th: ["หัวตารางถูกแก้หรือย้าย ต้องเป็น “{expected}”", "แก้กลับ หรือดาวน์โหลดไฟล์ใหม่"], en: ["A heading was changed or moved. It must be “{expected}”", "Put it back or download a new copy"] },
   NO_INGREDIENTS: { th: ["ยังไม่มีวัตถุดิบ", "กรอกวัตถุดิบอย่างน้อย 1 แถว"], en: ["There are no ingredients", "Fill in at least one row"] },
+  ROW_OUTSIDE_TABLE: { th: ["แถวนี้อยู่นอกตารางวัตถุดิบ จึงไม่ถูกนำไปคิดต้นทุน", "ใช้แถวว่างในตารางไม่เกินแถว {last} (สูงสุด {max} รายการ) ถ้ามีมากกว่านั้นให้เพิ่มที่หน้ารูปแบบสต็อกหลังนำเข้า"], en: ["This row is outside the ingredient table, so its cost would be left out", "Use an empty row up to row {last} (at most {max} ingredients). Add any others in Stock models after the import"] },
   REQUIRED: { th: ["ยังไม่ได้กรอก {label}", "กรอกช่องนี้ หรือถ้าไม่ใช้แถวนี้ให้ลบทั้งแถว"], en: ["{label} is empty", "Fill it in, or clear the whole row if you do not use it"] },
-  NOT_A_NUMBER: { th: ["{label} ต้องเป็นตัวเลขอย่างเดียว", "ลบหน่วยหรือตัวอักษรออก"], en: ["{label} must be a number only", "Remove units and letters"] },
+  NOT_A_NUMBER: { th: ["{label} ต้องเป็นตัวเลขอย่างเดียว", "ลบหน่วยหรือตัวอักษรออก และพิมพ์เป็นเลขอารบิก เช่น 100"], en: ["{label} must be a number only", "Remove units and letters, and use digits such as 100"] },
   NUMBER_AS_TEXT: { th: ["{label} เป็นตัวเลขที่ Excel เก็บเป็นข้อความ", "ลบช่องนี้แล้วพิมพ์ตัวเลขใหม่ โดยไม่ใส่ลูกน้ำหรือ ' นำหน้า"], en: ["Excel stored {label} as text", "Clear the cell and type the number again without a comma or leading '"] },
   FORMULA_IN_INPUT: { th: ["{label} มีสูตร Excel อยู่", "พิมพ์ตัวเลขหรือข้อความแทนสูตร"], en: ["{label} holds an Excel formula", "Type the value instead"] },
   EXCEL_ERROR: { th: ["{label} เป็น error ของ Excel", "ลบช่องนี้แล้วกรอกใหม่"], en: ["{label} is an Excel error", "Clear the cell and fill it in again"] },
@@ -43,19 +44,30 @@ const MESSAGES: Record<RecipeWorkbookIssueCode, { th: Text; en: Text }> = {
   SIZE_UNCLEAR: { th: ["สินค้านี้มีหลายไซซ์หรือไม่มีไซซ์ ({sizes}) ไฟล์ระบุไซซ์ไม่ได้", "ใช้ SKU ที่มีไซซ์เดียว หรือใส่สูตรนี้เองที่หน้ารูปแบบสต็อก"], en: ["This product has several sizes or none ({sizes}) and the file cannot name one", "Use a SKU with one size, or enter this recipe in Stock models"] },
   MENU_HAS_SUBRECIPES: { th: ["เมนูนี้ใช้สูตรย่อย ไฟล์นี้เก็บสูตรย่อยไม่ได้", "แก้สูตรที่หน้ารูปแบบสต็อก"], en: ["This menu uses subrecipes, which the file cannot hold", "Edit the recipe in Stock models"] },
   YIELD_LOOKS_LIKE_FRACTION: { th: ["อ่านได้เป็น {read}% ซึ่งต่ำผิดปกติ", "ถ้าหมายถึง {meant}% ให้พิมพ์ {meant}"], en: ["This reads as {read}%, which is unusually low", "Type {meant} if you mean {meant}%"] },
+  SALE_STEP: { th: ["สูตรได้ {output} จาน แต่แบ่งต่อจานไม่ลงตัว ({items}) เมนูนี้จะขายได้ครั้งละ {step} จานเท่านั้น", "ใช้หน่วยที่เล็กลง เช่น กรัมแทนฟอง หรือปรับจำนวนให้หารด้วยจำนวนจานลงตัว"],
+    en: ["The batch makes {output} plates but does not divide evenly ({items}), so this menu can only be sold {step} at a time", "Use a smaller unit, such as grams instead of pieces, or an amount that divides by the number of plates"] },
   COST_ZERO: { th: ["ต้นทุนเป็น 0 บาท", "ตรวจว่าได้มาฟรีจริง"], en: ["The cost is 0", "Check that it really was free"] },
   COST_ROUNDED: { th: ["ต้นทุนจริง {exact} บาท BMS เก็บเป็น {stored} คลาด {percent}%", "ยอมรับได้ถ้าใช้น้อย ดูผลที่แถวสุดท้ายของผลลัพธ์ในไฟล์"], en: ["The true cost is {exact}. BMS stores {stored}, {percent}% off", "Fine for small amounts. The last result row in the file shows the effect"] },
   NAME_DIFFERS: { th: ["SKU นี้ในร้านชื่อ “{shop}”", "ถ้าเป็นคนละอย่าง ให้เปลี่ยน SKU ถ้าเป็นอย่างเดียวกัน ระบบจะใช้ชื่อของร้าน"], en: ["This SKU is called “{shop}” in the shop", "Change the SKU if it is a different item. Otherwise the shop's name stays"] },
   PRICE_DIFFERS: { th: ["ร้านตั้งราคาขายไว้ {shop} บาท", "ระบบไม่เปลี่ยนราคาขาย ถ้าต้องการเปลี่ยนให้แก้ที่หน้าสินค้า"], en: ["The shop sells it at {shop}", "The import never changes a selling price. Change it on the product page"] },
   SHOP_COST_MISSING: { th: ["ร้านยังไม่ได้ใส่ต้นทุนของวัตถุดิบนี้", "ติ๊กใช้ต้นทุนจากไฟล์ มิฉะนั้น Food cost จะยังไม่ทราบ"], en: ["The shop has no cost for this ingredient", "Tick “use the file's cost”, or food cost stays unknown"] },
-  VAT_DIFFERS: { th: ["ร้านตั้ง VAT ไว้เป็น {mode} {percent}%", "หน้าสูตรจะใช้ค่าของร้าน ดูตัวเลขในช่อง “ร้านจะเห็น”"], en: ["The shop's VAT setting is {mode}, {percent}%", "The recipe screen uses the shop's setting. See “In your shop”"] },
+  VAT_DIFFERS: { th: ["ร้านตั้ง VAT ไว้เป็น {mode} {percent}%", "หน้าสูตรจะใช้ค่าของร้าน ดูตัวเลขในช่อง “ร้านของคุณจะเห็น”"], en: ["The shop's VAT setting is {mode}, {percent}%", "The recipe screen uses the shop's setting. See “In your shop”"] },
   VAT_UNSET: { th: ["ร้านยังไม่ได้ตั้งค่า VAT ของร้านหรือของเมนูนี้", "ตั้งค่า VAT ก่อนเปิดขาย มิฉะนั้นหน้าสูตรจะยังไม่แสดง Food cost %"], en: ["VAT is not set for the shop or this menu", "Set it before selling, or the recipe screen cannot show food cost %"] },
 };
 
-export function recipeWorkbookIssueText(issue: Pick<RecipeWorkbookIssue, "code" | "params">, lang: string): { problem: string; fix: string } {
+export function recipeWorkbookIssueText(issue: Pick<RecipeWorkbookIssue, "code" | "params"> & { cell?: string | null }, lang: string): { problem: string; fix: string } {
   const th = lang !== "en", text = MESSAGES[issue.code]?.[th ? "th" : "en"];
   if (!text) return { problem: issue.code, fix: "" };
   const params: Record<string, string> = { ...issue.params };
+  // B19–B26 describe the menu itself: there is no row to clear, the value is needed.
+  if (issue.code === "REQUIRED" && /^B(?:19|2[0-6])$/.test(issue.cell ?? "")) {
+    return { problem: text[0].replace("{label}", params.label ?? ""), fix: th ? "กรอกช่องนี้ เมนูต้องมีข้อมูลนี้จึงจะนำเข้าได้" : "Fill it in: the menu cannot be imported without it" };
+  }
+  // Yield may be left empty, so a refused one holds a space nobody can see (Excel cannot calculate with it either).
+  if (issue.code === "REQUIRED" && /^E\d+$/.test(issue.cell ?? "")) {
+    return { problem: th ? "ช่อง Yield % มีแต่ช่องว่างที่มองไม่เห็น" : "The Yield % cell holds only an invisible space",
+      fix: th ? "กดปุ่ม Delete ที่ช่องนี้ให้ว่างจริง (เท่ากับ 100%) หรือพิมพ์เปอร์เซ็นต์" : "Press Delete on the cell to empty it (that means 100%), or type a percentage" };
+  }
   if (issue.code === "BASE_UNIT_MISMATCH") params.shop = (th ? UNIT_TH : UNIT_EN)[params.shop] ?? params.shop;
   if (issue.code === "VAT_DIFFERS") params.mode = (th ? VAT_TH : VAT_EN)[params.mode] ?? params.mode;
   const fill = (value: string) => value.replace(/\{(\w+)\}/g, (_, key) => params[key] ?? "");

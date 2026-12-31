@@ -10,8 +10,9 @@ import { useUiText } from "@/lib/useUiText";
 
 import { gql, useLazyQuery, useMutation, useQuery } from "@apollo/client";
 import {
-  Alert, Button, Card, Col, DatePicker, Empty, Form, Input, Modal, Radio, Row, Segmented, Select, Space, Statistic, Switch, Table, Tag, Typography, message,
+  Alert, Button, Card, Col, DatePicker, Empty, Form, Input, Modal, Radio, Row, Segmented, Select, Space, Switch, Table, Tag, Typography, message,
 } from "antd";
+import Statistic from "@/components/admin/RoundedStatistic";
 import { EyeOutlined, FileExcelOutlined, PrinterOutlined, ReloadOutlined } from "@ant-design/icons";
 import dayjs, { type Dayjs } from "dayjs";
 import { useMemo, useState } from "react";

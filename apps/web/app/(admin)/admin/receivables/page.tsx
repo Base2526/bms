@@ -15,8 +15,9 @@ import { useMemo, useState } from "react";
 import { gql, useMutation, useQuery } from "@apollo/client";
 import {
   Alert, Button, Card, Col, Empty, Form, Input, InputNumber, Modal, Row,
-  Select, Space, Statistic, Table, Tag, Tooltip, Typography, message,
+  Select, Space, Table, Tag, Tooltip, Typography, message,
 } from "antd";
+import Statistic from "@/components/admin/RoundedStatistic";
 import { useBmsPermissions } from "@/app/hooks/useBmsPermissions";
 import AdminPageHeader from "@/components/admin/AdminPageHeader";
 import { useI18n } from "@/lib/i18nContext";

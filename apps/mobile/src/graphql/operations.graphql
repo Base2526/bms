@@ -2071,6 +2071,8 @@ mutation MobilePosRecordStockCountItem($input: BmsPosStockCountItemInput!) {
     current
     snapshotQty
     variance
+    openTableQty
+    restartedAfterCount
   }
 }
 

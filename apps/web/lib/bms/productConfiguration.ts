@@ -1,3 +1,4 @@
+import { recipeSaleStep } from "./recipeDefinition";
 import type { PoolClient } from "pg";
 import { getClient, query } from "@/lib/db";
 import type { QueryResult, QueryResultRow } from "pg";
@@ -506,6 +507,26 @@ export async function getProductReadinessInTx(
         external: true,
         fixPath: "/admin/pharmacy-protocols",
       });
+    }
+  }
+
+  if (policy === "RECIPE") {
+    const active = await client.query<{ size: string; output_qty: number; items: Array<{ sku: string; size: string; qty: number }> }>(
+      `SELECT recipe.size, recipe.output_qty,
+              jsonb_agg(jsonb_build_object('sku', item.component_sku, 'size', item.component_size, 'qty', item.qty)
+                ORDER BY item.component_sku, item.component_size) AS items
+         FROM bms_product_recipes recipe
+         JOIN bms_product_recipe_items item ON item.tenant_id = recipe.tenant_id AND item.recipe_id = recipe.id
+        WHERE recipe.tenant_id = $1 AND recipe.product_sku = $2 AND recipe.active
+        GROUP BY recipe.id ORDER BY recipe.size`,
+      [tenantId, productSku]
+    );
+    for (const recipe of active.rows) {
+      const { step, uneven } = recipeSaleStep({ outputQty: Number(recipe.output_qty), items: recipe.items });
+      if (step > 1) {
+        warnings.push({ code: "RECIPE_UNEVEN_OUTPUT", field: "recipes",
+          message: `สูตรของ ${recipe.size} แบ่ง ${uneven.map((item) => item.sku).join(", ")} ต่อหน่วยไม่ลงตัว จึงขายได้ครั้งละ ${step} เท่านั้น` });
+      }
     }
   }
 

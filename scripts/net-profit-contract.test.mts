@@ -165,7 +165,8 @@ function harness() {
     if (sql.startsWith("SET LOCAL")) return { rows: [] };
     if (sql.includes("AS scoped")) { assert.deepEqual(params, ["tenant-a", "actor"]); return { rows: [{ scoped: state.scoped, currency: state.currency }] }; }
     if (sql.includes("BLIND_RETURN:")) {
-      assert.deepEqual(params, ["tenant-a", "2026-10-01", "2026-10-31"]);
+      // The fourth value says whether valued stock losses count as known; the catalog basis never does.
+      assert.deepEqual(params, ["tenant-a", "2026-10-01", "2026-10-31", false]);
       assert.match(sql, /tenant_id=\$1/g); assert.match(sql, /LIMIT 1001/); assert.match(sql, /Asia\/Bangkok/);
       if (state.fail === "gaps") throw new Error("database unavailable"); return { rows: state.gaps };
     }

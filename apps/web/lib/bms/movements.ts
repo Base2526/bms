@@ -5,6 +5,7 @@
 import type { PoolClient } from "pg";
 import { query } from "@/lib/db";
 import { valueMovementInTx } from "./inventoryValuation";
+import { LIVE_ORDER_STOCK } from "./keptSaleLines";
 import { resolveDefaultLocationIdInTx } from "./locations";
 
 export type MovementType =
@@ -119,7 +120,7 @@ export async function recordOrderMovements(
     tenant_id:string;location_id:string;product_sku:string;size:string;qty:number;order_id:string;order_item_id:string;initial_qty:string;
   }>(`SELECT l.*, (i.current_stock + CASE WHEN $2='SHIP' THEN 1 ELSE -1 END *
        SUM(l.qty) OVER(PARTITION BY l.tenant_id,l.location_id,l.product_sku,l.size))::text AS initial_qty
-     FROM bms_order_stock_lines l JOIN bms_inventory i USING(tenant_id,location_id,product_sku,size)
+     FROM ${LIVE_ORDER_STOCK} l JOIN bms_inventory i USING(tenant_id,location_id,product_sku,size)
      WHERE l.order_id=ANY($1::uuid[]) ORDER BY l.tenant_id,l.location_id,l.product_sku,l.size,l.order_item_id`,[orderIds,type])).rows;
   for (const line of lines) await recordMovement(client, {
     tenantId:line.tenant_id,locationId:line.location_id,sku:line.product_sku,size:line.size,

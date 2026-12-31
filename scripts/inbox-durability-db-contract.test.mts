@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import test, { after } from "node:test";
 import { loadWithStubs } from "./testing/webhookHarness.mts";
 import { beginTenantTx } from "../apps/web/lib/bms/tenant.ts";
+import * as keptSaleLines from "../apps/web/lib/bms/keptSaleLines.ts";
 import { evidenceForQuality } from "../apps/web/lib/bms/customerAnswerEvidence.ts";
 
 const require = createRequire(new URL("../apps/web/package.json", import.meta.url));
@@ -344,7 +345,7 @@ test("Sales reads customer notes, the customer timeline and follow-up history on
     VALUES($1,$2,'SENT','follow A'),($1,$3,'SENT','follow B')`, [tenantId, chats.a, chats.b]);
 
   const { inbox } = load();
-  const service = loadWithStubs("apps/web/lib/bms/customer360.ts", others({ "@/lib/db": db, "./inbox": inbox,
+  const service = loadWithStubs("apps/web/lib/bms/customer360.ts", others({ "@/lib/db": db, "./inbox": inbox, "./keptSaleLines": keptSaleLines,
     "./customers": { resolveActiveCustomerId: async (_tenant: string, id: string) => id || null },
     "./coupons": { listCustomerCouponWallet: async () => [] } }));
   const ctx = (id: string, role: string) => ({ admin: { id, role, tenant_id: tenantId } });

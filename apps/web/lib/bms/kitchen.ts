@@ -74,6 +74,9 @@ export async function enqueueKitchenTicketsInTx(
          ON st.tenant_id = sp.tenant_id AND st.id = sp.kitchen_station_id
       WHERE oi.tenant_id = $1 AND oi.order_id = $2
         AND sp.stock_policy IN ('RECIPE', 'NON_STOCK')
+        -- An online dish can be cancelled before the shop accepts the order; the kitchen must not cook it.
+        AND oi.qty > (SELECT COALESCE(SUM(ri.qty), 0) FROM bms_pos_return_items ri
+                       WHERE ri.tenant_id = oi.tenant_id AND ri.order_item_id = oi.id)
      ON CONFLICT (tenant_id, order_item_id) DO NOTHING`,
     [tenantId, orderId]
   );

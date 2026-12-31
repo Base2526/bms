@@ -214,6 +214,14 @@ export const bmsMobileOperationsTypeDefs = /* GraphQL */ `
     current: String
     snapshotQty: Int
     variance: Int
+    """
+    Stock the kitchen already used for tables that have not paid; still part of the system figure.
+    """
+    openTableQty: Int
+    """
+    Another count moved this item after it was first entered here, so it is now compared with today's stock.
+    """
+    restartedAfterCount: String
     adjustedItems: Int
     varianceUnits: Int
     sku: String

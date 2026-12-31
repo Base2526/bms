@@ -22,6 +22,24 @@ export function stockQtyForUsable(usableQty: number, yieldPercent: number): numb
   return positiveBaseQuantity(qty) ? qty : null;
 }
 
+/**
+ * Stock moves in whole base units, so a batch that does not divide evenly can only be sold in steps.
+ * 30 eggs for 20 bowls is 1.5 eggs a bowl: step 2, and the eggs are what makes it so.
+ */
+export function recipeSaleStep(input: { outputQty: number; items: Array<{ sku: string; size: string; qty: number }> }) {
+  const gcd = (a: number, b: number): number => b === 0 ? a : gcd(b, a % b);
+  let step = 1;
+  const uneven: Array<{ sku: string; size: string; qty: number; step: number }> = [];
+  if (!positiveBaseQuantity(input.outputQty)) return { step, uneven };
+  for (const { sku, size, qty } of input.items) {
+    if (!positiveBaseQuantity(qty)) continue;
+    const own = input.outputQty / gcd(input.outputQty, qty);
+    if (own > 1) uneven.push({ sku, size, qty, step: own });
+    step = step / gcd(step, own) * own;
+  }
+  return { step, uneven };
+}
+
 export function normalizeRecipeDefinition(input: RecipeDefinition): RecipeDefinition {
   if (!positiveBaseQuantity(input.outputQty)) throw new Error("จำนวนผลผลิตต้องเป็นจำนวนเต็มบวกของหน่วยฐาน");
   if (!Array.isArray(input.items) || input.items.length === 0) {

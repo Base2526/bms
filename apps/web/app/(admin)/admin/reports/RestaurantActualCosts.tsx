@@ -11,7 +11,7 @@ import { useBmsPermissions } from "@/app/hooks/useBmsPermissions";
 const LOCATIONS=gql`query CostingLocations { bmsLocations { id name } }`;
 const VALUES=gql`query InventoryValues($locationId:ID!,$search:String,$offset:Int,$limit:Int) { bmsInventoryValuation(locationId:$locationId,search:$search,offset:$offset,limit:$limit) {status errorCode total truncated rows {sku size qty value unitCost version}} }`;
 const OPENING=gql`mutation InventoryOpening($input:BmsInventoryOpeningInput!) {bmsConfirmInventoryValue(input:$input){status errorCode}}`;
-const MENU=gql`query MenuActual($input:BmsMenuActualInput!) {bmsRestaurantMenuActual(input:$input){status errorCode complete truncated observedAt totalUnits totalContribution basis costBasis issues rows{sku size units revenue cost contribution classification popularityPercent}}}`;
+const MENU=gql`query MenuActual($input:BmsMenuActualInput!) {bmsRestaurantMenuActual(input:$input){status errorCode complete truncated observedAt totalUnits totalContribution basis costBasis issues costGaps{sku name size reason orderCount firstDay firstOrderId} rows{sku name size units revenue cost contribution classification popularityPercent}}}`;
 type ValueRow={sku:string;size:string;qty:string;value:string|null;unitCost:string|null;version:string};
 function Values({locationId}:{locationId:string}) {
   const {t}=useI18n(),{can}=useBmsPermissions(),client=useApolloClient();
@@ -66,9 +66,10 @@ function Menu({month,locationId}:{month:string;locationId:string|null}) {
     <Alert closable style={{marginBlock:12}} type="info" message={t('restaurant_actual.menu_hint')}/>
     <Select mode="tags" aria-label={t('restaurant_actual.menu_selection')} placeholder={t('restaurant_actual.menu_selection')} value={menuSkus} onChange={setMenuSkus} style={{width:'100%',marginBottom:12}}/>
     {query.error||data?.status==='REJECTED'?<Alert closable type="error" message={operatorMessage(query.error??data?.errorCode,t)}/>:null}
-    {data?.status==='OK'&&<Alert closable type={data.complete?'success':'warning'} message={data.complete?t('restaurant_actual.complete'):t('restaurant_actual.incomplete')} description={data.issues?.length ? <>{t('restaurant_actual.review_issues')}<ul>{data.issues.map((issue:string)=><li key={issue} title={issue}>{operatorMessage(issue,t)}</li>)}</ul></> : undefined}/>}
+    {data?.status==='OK'&&<Alert closable type={data.complete?'success':'warning'} message={data.complete?t('restaurant_actual.complete'):t('restaurant_actual.incomplete')} description={data.issues?.length ? <>{t('restaurant_actual.review_issues')}<ul>{data.issues.map((issue:string)=><li key={issue} title={issue}>{operatorMessage(issue,t)}</li>)}</ul>{data.costGaps?.length?<>{t('restaurant_actual.cost_gaps')}<ul>{data.costGaps.map((gap:any)=><li key={`${gap.sku}:${gap.size}:${gap.reason}`}>
+      <strong>{gap.name??gap.sku}</strong> ({gap.sku}/{gap.size}) · {t(gap.reason==='NO_STOCK_MOVEMENT'?'restaurant_actual.gap_no_stock':'restaurant_actual.gap_no_value')} · {t('restaurant_actual.gap_orders',{count:gap.orderCount,day:gap.firstDay,order:gap.firstOrderId.slice(0,8)})}</li>)}</ul>{t('restaurant_actual.gap_hint')}</>:null}</> : undefined}/>}
     <Table<{sku:string;size:string;units:string;revenue:string|null;cost:string|null;contribution:string|null;classification:string}> loading={query.loading} rowKey={r=>JSON.stringify([r.sku,r.size])} dataSource={data?.rows??[]} scroll={{x:900}} pagination={{pageSize:10}} columns={[
-      {title:t('restaurant_actual.sku'),dataIndex:'sku'},{title:t('restaurant_actual.size'),dataIndex:'size'},
+      {title:t('restaurant_actual.sku'),dataIndex:'sku',render:(sku:string,r:any)=>r.name&&r.name!==sku?<>{r.name}<br/><Typography.Text type="secondary">{sku}</Typography.Text></>:sku},{title:t('restaurant_actual.size'),dataIndex:'size'},
       {title:t('restaurant_actual.qty'),dataIndex:'units'},{title:t('restaurant_actual.revenue'),dataIndex:'revenue',render:money},
       {title:t('restaurant_actual.cost'),dataIndex:'cost',render:money},{title:t('restaurant_actual.contribution'),dataIndex:'contribution',render:money},
       {title:t('restaurant_actual.classification'),dataIndex:'classification'},

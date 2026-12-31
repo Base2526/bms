@@ -9,6 +9,7 @@ import { RESERVATION_LOST, RestaurantCheckError } from "./restaurantPosErrors";
 import { lockRestaurantCheckInTx as lockCheckInTx } from "./restaurantCheckLock";
 import type { PoolClient } from "pg";
 import { getClient, query } from "@/lib/db";
+import { lockKitchenStockInTx, retryOnDeadlock } from "./stockDeadlock";
 import { beginTenantTx } from "./tenant";
 import { isCapabilityEnabledInTx } from "./storeCapabilities";
 import { listPrimaryProductImages } from "./products";
@@ -1561,6 +1562,7 @@ export async function dropKitchenCancelledLineInTx(
     [input.tenantId, input.checkId]
   );
 
+  await lockKitchenStockInTx(client, input.tenantId, check.location_id);
   if (check.current_order_id) {
     // ใบจองที่หายไปแล้วต้องไม่บล็อกครัว — รายการที่ครัวยกเลิกคืออาหารที่ทำไม่ได้จริง
     // การปฏิเสธที่นี่ทำให้จอครัวกดยกเลิกไม่ได้ทั้งที่บิลถูกคิดยอดใหม่ได้อยู่ดี
@@ -1670,6 +1672,7 @@ async function sendRestaurantKitchenRoundInTx(
   }
 
   await ensureRestaurantItemSnapshotsInTx(client, input.tenantId, input.checkId);
+  await lockKitchenStockInTx(client, input.tenantId, input.locationId);
   if (check.current_order_id
       && await releaseCheckReservationInTx(client, input.tenantId, check.current_order_id) === "BLOCKED") {
     throw new RestaurantCheckError(
@@ -1749,7 +1752,7 @@ export async function sendRestaurantKitchenRound(input: KitchenRoundInput): Prom
   check: Awaited<ReturnType<typeof getRestaurantCheck>>;
   kitchenTickets: number;
 } | CreateOrderResult> {
-  return withCheckLock(input.tenantId, input.checkId, async () => {
+  return withCheckLock(input.tenantId, input.checkId, () => retryOnDeadlock(async () => {
     const client = await getClient();
     try {
       await beginTenantTx(client, input.tenantId, { editorId: input.actorUserId });
@@ -1770,7 +1773,7 @@ export async function sendRestaurantKitchenRound(input: KitchenRoundInput): Prom
     } finally {
       client.release();
     }
-  });
+  }));
 }
 
 export async function acceptRestaurantQrSubmission(
@@ -2265,6 +2268,7 @@ async function repriceCheckAfterItemMoveInTx(
   // "คิดเงินทั้งที่ยังมีของไม่ได้ส่งครัว" (settleRestaurantCheck) · ปล่อยให้เท่ากันแปลว่า
   // เหลือแต่ปุ่มบนจอเป็นตัวกัน แล้วลูกค้าจ่ายค่าอาหารที่ครัวไม่เคยได้รับคำสั่งให้ทำ
   const holdsUnsentFood = items.rows.some((row) => row.status === "NEW");
+  await lockKitchenStockInTx(client, ctx.tenantId, ctx.locationId);
   if (hadReservation
       && await releaseCheckReservationInTx(client, ctx.tenantId, check.current_order_id) === "BLOCKED") {
     throw new RestaurantCheckError(
@@ -2651,6 +2655,7 @@ export async function cancelRestaurantCheck(input: {
       }
       const reservationId = current.rows[0].current_order_id;
       if (reservationId) {
+        await lockKitchenStockInTx(client, input.tenantId, input.locationId);
         const released = await releaseCheckReservationInTx(client, input.tenantId, reservationId);
         // ใบจองที่หายไปแล้วต้องไม่ทำให้ "ปิดโต๊ะ" เป็นไปไม่ได้ — โต๊ะที่ยกเลิกไม่ได้จะค้าง
         // อยู่บนผังตลอดไปและเปิดบิลใหม่ทับไม่ได้ (unique index กันโต๊ะละหนึ่งบิลที่เปิดอยู่)

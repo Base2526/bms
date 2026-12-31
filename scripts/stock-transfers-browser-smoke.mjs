@@ -207,8 +207,9 @@ try {
         }
       }
     };
+    // The spinner adds "loading" to the accessible name until its closing animation ends.
     const retry = () =>
-      page.getByRole("button", { name: "ตรวจผลคำขอเดิม", exact: true });
+      page.getByRole("button", { name: /ตรวจผลคำขอเดิม$/ });
     const open = () =>
       page.goto(`${base}/admin/stock-transfers`, {
         waitUntil: "domcontentloaded",

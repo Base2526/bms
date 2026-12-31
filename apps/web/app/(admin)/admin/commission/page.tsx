@@ -9,7 +9,8 @@ import { useUiText } from "@/lib/useUiText";
 // การทำให้หน้าจอดูเหมือนแก้ทับได้จะทำให้คนคาดว่ารายงานเดือนก่อนเปลี่ยนตาม ซึ่งไม่ใช่
 
 import { useCallback, useEffect, useState } from "react";
-import { Alert, Button, Card, DatePicker, Empty, InputNumber, Select, Space, Statistic, Table, Tag, Typography, message } from "antd";
+import { Alert, Button, Card, DatePicker, Empty, InputNumber, Select, Space, Table, Tag, Typography, message } from "antd";
+import Statistic from "@/components/admin/RoundedStatistic";
 import { ReadOutlined } from "@ant-design/icons";
 import dayjs, { type Dayjs } from "dayjs";
 import Link from "next/link";

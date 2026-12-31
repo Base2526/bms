@@ -83,7 +83,7 @@ try {
       await upload(asFile("edited.xlsx", editedFile()));
       await dialog.getByText(th ? "ใช้ได้จริง ต้องเป็นตัวเลขอย่างเดียว" : "ใช้ได้จริง must be a number only", { exact: true }).waitFor();
       for (const text of ["D5", "80 กรัม", "E8", "180"]) await dialog.getByText(text, { exact: true }).waitFor();
-      const fix = await dialog.getByText(th ? "ลบหน่วยหรือตัวอักษรออก" : "Remove units and letters", { exact: true }).boundingBox();
+      const fix = await dialog.getByText(th ? "ลบหน่วยหรือตัวอักษรออก และพิมพ์เป็นเลขอารบิก เช่น 100" : "Remove units and letters, and use digits such as 100", { exact: true }).boundingBox();
       assert.ok(fix && fix.x >= 0 && fix.x + fix.width <= width, `the fix must be readable without scrolling at ${width}px`);
       assert.equal(await confirm.count(), 0, "a wrong file cannot be confirmed");
       await page.screenshot({ path: `${output}/${lang}-${width}-errors.png`, animations: "disabled" });

@@ -475,7 +475,7 @@ export function buildOperationsReportDoc(data: ManagementReport): ReportDoc {
           { key: "code", label: "Branch code" },
           { key: "name", label: "Branch" },
           { key: "orders", label: "Orders" },
-          { key: "revenue", label: "Revenue" },
+          { key: "revenue", label: "Revenue after refunds" },
         ],
         rows: data.branches,
       },

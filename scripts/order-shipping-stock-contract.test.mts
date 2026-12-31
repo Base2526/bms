@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import * as keptSaleLines from "../apps/web/lib/bms/keptSaleLines.ts";
 
 const require = createRequire(new URL("../apps/web/package.json", import.meta.url));
 const ts = require("typescript");
@@ -13,6 +14,7 @@ function shippingStock(events: string[]) {
   }).outputText;
   const exports: any = {};
   new Function("require", "exports", compiled)((id: string) => {
+    if (id === "./keptSaleLines") return keptSaleLines;
     if (id === "./orderLots") return { consumeOrderLotsInTx: async () => { events.push("lots"); } };
     if (id === "./movements") return { recordOrderMovements: async (_: unknown, ids: string[], kind: string, actor: string) => {
       assert.deepEqual(ids, ["order"]);

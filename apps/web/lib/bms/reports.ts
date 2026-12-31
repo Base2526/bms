@@ -18,6 +18,7 @@ import { getLocation } from "./locations";
 import { normalizeShopArchetype, type ShopArchetype } from "./shopArchetypes";
 import { DEFAULT_STORE_TIMEZONE, resolveStoreTimezone } from "./storeLocale";
 import { getCompletedMerchandiseRefunds } from "./reportRefunds";
+import { KEPT_JOIN, KEPT_QTY, keptAmount } from "./keptSaleLines";
 import { pgDateText } from "./pgDate";
 
 const PAID = ["PAID", "PACKING", "SHIPPED", "COMPLETED"];
@@ -270,9 +271,10 @@ export async function getTopSellingProducts(
   const lim = Math.min(Math.max(limit, 1), 100);
   const res = await query(
     `SELECT oi.product_sku AS sku, p.name,
-            SUM(oi.qty)::int AS qty,
-            SUM(oi.line_amount) AS revenue
+            SUM(${KEPT_QTY})::int AS qty,
+            ROUND(SUM(${keptAmount("oi.line_amount")}), 2) AS revenue
        FROM bms_order_items oi
+       ${KEPT_JOIN}
        JOIN bms_orders o ON o.id = oi.order_id AND o.tenant_id = oi.tenant_id
        JOIN bms_products p ON p.tenant_id = oi.tenant_id AND p.sku = oi.product_sku
       WHERE oi.tenant_id = $1 AND o.status = ANY($2::text[])
@@ -280,6 +282,7 @@ export async function getTopSellingProducts(
         AND COALESCE(o.paid_at,o.created_at) >= ($3::date::timestamp AT TIME ZONE COALESCE((SELECT tz.name FROM bms_store_profile store_profile JOIN pg_timezone_names tz ON tz.name = COALESCE(NULLIF(btrim(to_jsonb(store_profile)->>'timezone_code'), ''), NULLIF(btrim(store_profile.timezone), '')) WHERE store_profile.tenant_id = $1), 'Asia/Bangkok'))
         AND COALESCE(o.paid_at,o.created_at) < (($4::date + 1)::timestamp AT TIME ZONE COALESCE((SELECT tz.name FROM bms_store_profile store_profile JOIN pg_timezone_names tz ON tz.name = COALESCE(NULLIF(btrim(to_jsonb(store_profile)->>'timezone_code'), ''), NULLIF(btrim(store_profile.timezone), '')) WHERE store_profile.tenant_id = $1), 'Asia/Bangkok'))
       GROUP BY oi.product_sku, p.name
+     HAVING SUM(${KEPT_QTY}) > 0
       ORDER BY qty DESC
       LIMIT $5::int`,
     [tenantId, PAID, r.from, r.to, lim, locationId || null]
@@ -292,13 +295,15 @@ export async function getLifetimeTopSellingProducts(tenantId: string, limit = 10
   const lim = Math.min(Math.max(limit, 1), 100);
   const res = await query(
     `SELECT oi.product_sku AS sku, p.name,
-            SUM(oi.qty)::int AS qty,
-            SUM(oi.line_amount) AS revenue
+            SUM(${KEPT_QTY})::int AS qty,
+            ROUND(SUM(${keptAmount("oi.line_amount")}), 2) AS revenue
        FROM bms_order_items oi
+       ${KEPT_JOIN}
        JOIN bms_orders o ON o.id = oi.order_id AND o.tenant_id = oi.tenant_id
        JOIN bms_products p ON p.tenant_id = oi.tenant_id AND p.sku = oi.product_sku
       WHERE oi.tenant_id = $1 AND o.status = ANY($2::text[])
       GROUP BY oi.product_sku, p.name
+     HAVING SUM(${KEPT_QTY}) > 0
       ORDER BY qty DESC
       LIMIT $3::int`,
     [tenantId, PAID, lim]
@@ -317,7 +322,13 @@ export async function getProfitSummary(
 ) {
   const timeZone = await resolveStoreTimezone(tenantId);
   const r = range(from, to, timeZone);
-  const [totals, salesByDay, refundsByDay, returnedCostsByDay] = await Promise.all([
+  const [blindReturns, totals, salesByDay, refundsByDay, returnedCostsByDay] = await Promise.all([
+    query<{ amount: string }>(
+      `SELECT COALESCE(SUM(refund_amount), 0)::text AS amount FROM bms_pos_blind_returns
+        WHERE tenant_id=$1 AND ($4::uuid IS NULL OR location_id=$4::uuid)
+          AND (created_at AT TIME ZONE $5)::date BETWEEN $2::date AND $3::date`,
+      [tenantId, r.from, r.to, locationId || null, timeZone]
+    ),
     query(
       `WITH eligible_orders AS (
          SELECT id, total_amount
@@ -381,14 +392,14 @@ export async function getProfitSummary(
            FROM bms_pos_refund_allocations a
            JOIN bms_pos_returns pr ON pr.tenant_id=a.tenant_id AND pr.id=a.pos_return_id
            JOIN bms_orders o ON o.tenant_id=pr.tenant_id AND o.id=pr.order_id
-          WHERE a.tenant_id=$1 AND a.status='COMPLETED'
+          WHERE a.tenant_id=$1 AND a.status='COMPLETED' AND o.status<>'CANCELLED'
          UNION ALL
          SELECT p.order_id, 'payment:' || p.id::text AS event_id, p.amount,
                 o.total_amount, o.location_id,
                 COALESCE(p.refunded_at,p.updated_at) AS occurred_at
            FROM bms_payments p
            JOIN bms_orders o ON o.tenant_id=p.tenant_id AND o.id=p.order_id
-          WHERE p.tenant_id=$1 AND p.status='REFUNDED'
+          WHERE p.tenant_id=$1 AND p.status='REFUNDED' AND o.status<>'CANCELLED'
             AND NOT EXISTS (
               SELECT 1 FROM bms_pos_refund_allocations a
                WHERE a.tenant_id=p.tenant_id AND a.payment_id=p.id
@@ -415,6 +426,7 @@ export async function getProfitSummary(
          SELECT pr.id, pr.tenant_id, pr.return_location_id,
                 COALESCE(MAX(a.completed_at), pr.updated_at) AS occurred_at
            FROM bms_pos_returns pr
+           JOIN bms_orders o ON o.tenant_id=pr.tenant_id AND o.id=pr.order_id AND o.status<>'CANCELLED'
            LEFT JOIN bms_pos_refund_allocations a
              ON a.tenant_id=pr.tenant_id AND a.pos_return_id=pr.id
           WHERE pr.tenant_id=$1 AND pr.settlement_status='COMPLETED'
@@ -443,13 +455,19 @@ export async function getProfitSummary(
          -- The web/back-office flow returns a whole order and creates no
          -- bms_pos_returns row. Exclude POS-linked orders to avoid reversing a
          -- full POS return through both paths.
-         SELECT COALESCE(o.returned_at,o.updated_at) AS occurred_at,
+         -- Revenue only drops when the money goes back, so the cost waits for the same moment.
+         SELECT refunded.occurred_at,
                 o.location_id, oi.product_sku, oi.cost_amount_snapshot,
                 oi.cost_amount_snapshot AS returned_cost,
                 oi.line_amount AS missing_cost_revenue
            FROM bms_orders o
            JOIN bms_order_items oi
              ON oi.tenant_id=o.tenant_id AND oi.order_id=o.id
+           JOIN LATERAL (
+             SELECT MAX(COALESCE(p.refunded_at,p.updated_at)) AS occurred_at FROM bms_payments p
+              WHERE p.tenant_id=o.tenant_id AND p.order_id=o.id AND p.status IN ('CONFIRMED','REFUNDED')
+             HAVING BOOL_AND(p.status='REFUNDED')
+           ) refunded ON TRUE
           WHERE o.tenant_id=$1 AND o.status='RETURNED'
             AND NOT EXISTS (
               SELECT 1 FROM bms_pos_returns pr
@@ -503,14 +521,20 @@ export async function getProfitSummary(
   const authoritative = complete && legacyCostLineCount === 0;
   const profit = complete ? revenue - knownCost : null;
   const toISO = pgDateText;
+  const blindReturnTotal = Number(blindReturns.rows[0].amount);
 
   return {
     method: authoritative ? "sale_time_snapshot" as const : "mixed_evidence" as const,
-    disclaimer: complete
+    disclaimer: (complete
       ? legacyCostLineCount > 0
         ? `รายได้หัก refund ที่ชำระแล้ว (ไม่รวมค่าส่ง); ต้นทุนหักสินค้าคืน POS ที่ settlement ครบและออเดอร์เว็บ/หลังบ้านที่คืนแล้ว แต่มี ${legacyCostLineCount} บรรทัดย้อนหลังที่ reconstruct จากต้นทุนปัจจุบันตอน migration`
         : "รายได้หัก refund ที่ชำระแล้ว (ไม่รวมค่าส่ง) และต้นทุนหักสินค้าคืน POS ที่ settlement ครบ/ออเดอร์เว็บหรือหลังบ้านที่คืนแล้ว จาก snapshot ณ เวลาขาย"
-      : `รายได้ใช้ออเดอร์สุทธิหลังส่วนลด แต่ยังคำนวณกำไรรวมไม่ได้ เพราะมี ${missingCostSkuCount} SKU ที่ไม่มีต้นทุน (${missingCostLineCount} บรรทัดขาย) — ห้ามตีต้นทุนที่หายเป็นศูนย์`,
+      : `รายได้ใช้ออเดอร์สุทธิหลังส่วนลด แต่ยังคำนวณกำไรรวมไม่ได้ เพราะมี ${missingCostSkuCount} SKU ที่ไม่มีต้นทุน (${missingCostLineCount} บรรทัดขาย) — ห้ามตีต้นทุนที่หายเป็นศูนย์`)
+      + " · ต้นทุนตรงนี้คือต้นทุนราคากลางของสินค้าตอนขาย จึงอาจต่างจากผลขายจริงรายเมนูและกำไรสุทธิที่ใช้ต้นทุนเฉลี่ยซื้อจริง"
+      + " · ร้านที่จด VAT: รายได้และกำไรนี้ยังรวม VAT ที่เก็บจากลูกค้า ดูกำไรที่หัก VAT แล้วได้ที่หน้ากำไรสุทธิ"
+      + (blindReturnTotal > 0
+        ? ` · ยังไม่หักเงินคืนลูกค้าแบบไม่มีใบเสร็จ ${blindReturnTotal.toFixed(2)} บาท เพราะไม่รู้ว่ามาจากบิลไหน`
+        : ""),
     from: r.from,
     to: r.to,
     revenue,
@@ -1121,6 +1145,7 @@ export async function getManagementReport(
   const [
     profit,
     branches,
+    branchRefunds,
     products,
     paymentTotals,
     paymentMethods,
@@ -1146,7 +1171,7 @@ export async function getManagementReport(
   ] = await Promise.all([
     getProfitSummary(tenantId, r.from, r.to, locationId),
     query(
-      `SELECT l.id, l.code, l.name,
+      `SELECT l.id, l.code, l.name, l.active,
               COUNT(o.id) FILTER (WHERE o.status = ANY($4::text[]))::int AS orders,
               COALESCE(SUM(o.total_amount) FILTER (WHERE o.status = ANY($4::text[])), 0) AS revenue
          FROM bms_locations l
@@ -1154,20 +1179,22 @@ export async function getManagementReport(
            ON o.tenant_id = l.tenant_id AND o.location_id = l.id
           AND COALESCE(o.paid_at, o.created_at) >= ($2::date::timestamp AT TIME ZONE COALESCE((SELECT tz.name FROM bms_store_profile store_profile JOIN pg_timezone_names tz ON tz.name = COALESCE(NULLIF(btrim(to_jsonb(store_profile)->>'timezone_code'), ''), NULLIF(btrim(store_profile.timezone), '')) WHERE store_profile.tenant_id = $1), 'Asia/Bangkok'))
           AND COALESCE(o.paid_at, o.created_at) < (($3::date + 1)::timestamp AT TIME ZONE COALESCE((SELECT tz.name FROM bms_store_profile store_profile JOIN pg_timezone_names tz ON tz.name = COALESCE(NULLIF(btrim(to_jsonb(store_profile)->>'timezone_code'), ''), NULLIF(btrim(store_profile.timezone), '')) WHERE store_profile.tenant_id = $1), 'Asia/Bangkok'))
-        WHERE l.tenant_id = $1 AND l.active
+        WHERE l.tenant_id = $1
           AND ($5::uuid IS NULL OR l.id = $5::uuid)
-        GROUP BY l.id, l.code, l.name
+        GROUP BY l.id, l.code, l.name, l.active
         ORDER BY revenue DESC, l.code`,
-      [tenantId, r.from, r.to, PAID, locationId || null]
+      [tenantId, r.from, r.to, FINANCIAL_ORDER_STATUSES, locationId || null]
     ),
+    getCompletedMerchandiseRefunds(tenantId, timeZone, locationId ? [locationId] : null, r.from, r.to),
     query(
       `WITH sold AS (
          SELECT oi.product_sku AS sku,
-                SUM(oi.qty)::int AS qty,
-                SUM(oi.line_amount) AS revenue,
-                SUM(oi.cost_amount_snapshot) FILTER (WHERE oi.cost_amount_snapshot IS NOT NULL) AS known_cost,
-                COUNT(*) FILTER (WHERE oi.cost_amount_snapshot IS NULL)::int AS missing_cost_lines
+                SUM(${KEPT_QTY})::int AS qty,
+                ROUND(SUM(${keptAmount("oi.line_amount")}), 2) AS revenue,
+                ROUND(SUM(${keptAmount("oi.cost_amount_snapshot")}) FILTER (WHERE oi.cost_amount_snapshot IS NOT NULL), 2) AS known_cost,
+                COUNT(*) FILTER (WHERE oi.cost_amount_snapshot IS NULL AND ${KEPT_QTY} > 0)::int AS missing_cost_lines
            FROM bms_order_items oi
+           ${KEPT_JOIN}
            JOIN bms_orders o ON o.tenant_id=oi.tenant_id AND o.id=oi.order_id
           WHERE oi.tenant_id=$1 AND o.status = ANY($5::text[])
             AND ($4::uuid IS NULL OR o.location_id=$4::uuid)
@@ -1404,7 +1431,14 @@ export async function getManagementReport(
                     WHERE o.tenant_id=$1 AND o.status=ANY($5::text[])
                       AND ($4::uuid IS NULL OR o.location_id=$4::uuid)
                       AND COALESCE(o.paid_at,o.created_at) >= ($2::date::timestamp AT TIME ZONE COALESCE((SELECT tz.name FROM bms_store_profile store_profile JOIN pg_timezone_names tz ON tz.name = COALESCE(NULLIF(btrim(to_jsonb(store_profile)->>'timezone_code'), ''), NULLIF(btrim(store_profile.timezone), '')) WHERE store_profile.tenant_id = $1), 'Asia/Bangkok'))
-                      AND COALESCE(o.paid_at,o.created_at) < (($3::date + 1)::timestamp AT TIME ZONE COALESCE((SELECT tz.name FROM bms_store_profile store_profile JOIN pg_timezone_names tz ON tz.name = COALESCE(NULLIF(btrim(to_jsonb(store_profile)->>'timezone_code'), ''), NULLIF(btrim(store_profile.timezone), '')) WHERE store_profile.tenant_id = $1), 'Asia/Bangkok'))),0) AS paid_order_amount,
+                      AND COALESCE(o.paid_at,o.created_at) < (($3::date + 1)::timestamp AT TIME ZONE COALESCE((SELECT tz.name FROM bms_store_profile store_profile JOIN pg_timezone_names tz ON tz.name = COALESCE(NULLIF(btrim(to_jsonb(store_profile)->>'timezone_code'), ''), NULLIF(btrim(store_profile.timezone), '')) WHERE store_profile.tenant_id = $1), 'Asia/Bangkok'))),0)
+         -- Paid, then cancelled and paid back: the refund is subtracted below, so the receipt belongs here too.
+         + COALESCE((SELECT SUM(p.amount) FROM bms_payments p
+                       JOIN bms_orders o ON o.tenant_id=p.tenant_id AND o.id=p.order_id AND o.status='CANCELLED'
+                      WHERE p.tenant_id=$1 AND p.status='REFUNDED' AND p.source_payment_id IS NULL
+                        AND ($4::uuid IS NULL OR o.location_id=$4::uuid)
+                        AND COALESCE(p.confirmed_at,p.created_at) >= ($2::date::timestamp AT TIME ZONE COALESCE((SELECT tz.name FROM bms_store_profile store_profile JOIN pg_timezone_names tz ON tz.name = COALESCE(NULLIF(btrim(to_jsonb(store_profile)->>'timezone_code'), ''), NULLIF(btrim(store_profile.timezone), '')) WHERE store_profile.tenant_id = $1), 'Asia/Bangkok'))
+                     AND COALESCE(p.confirmed_at,p.created_at) < (($3::date + 1)::timestamp AT TIME ZONE COALESCE((SELECT tz.name FROM bms_store_profile store_profile JOIN pg_timezone_names tz ON tz.name = COALESCE(NULLIF(btrim(to_jsonb(store_profile)->>'timezone_code'), ''), NULLIF(btrim(store_profile.timezone), '')) WHERE store_profile.tenant_id = $1), 'Asia/Bangkok'))),0) AS paid_order_amount,
          (SELECT COUNT(*)::int FROM bms_orders o
            WHERE o.tenant_id=$1 AND o.status=ANY($5::text[])
              AND ($4::uuid IS NULL OR o.location_id=$4::uuid)
@@ -1451,9 +1485,10 @@ export async function getManagementReport(
           WHERE i.tenant_id=$1 AND i.current_stock > 0
             AND ($4::uuid IS NULL OR i.location_id=$4::uuid)
        ), sold AS (
-         SELECT COALESCE(SUM(oi.qty),0)::numeric AS qty
+         SELECT COALESCE(SUM(${KEPT_QTY}),0)::numeric AS qty
            FROM bms_order_items oi
            JOIN bms_orders o ON o.tenant_id=oi.tenant_id AND o.id=oi.order_id
+           ${KEPT_JOIN}
           WHERE oi.tenant_id=$1 AND o.status=ANY($5::text[])
             AND ($4::uuid IS NULL OR o.location_id=$4::uuid)
             AND COALESCE(o.paid_at,o.created_at) >= ($2::date::timestamp AT TIME ZONE COALESCE((SELECT tz.name FROM bms_store_profile store_profile JOIN pg_timezone_names tz ON tz.name = COALESCE(NULLIF(btrim(to_jsonb(store_profile)->>'timezone_code'), ''), NULLIF(btrim(store_profile.timezone), '')) WHERE store_profile.tenant_id = $1), 'Asia/Bangkok'))
@@ -1662,13 +1697,15 @@ export async function getManagementReport(
       promotionLineCount: Number(discountRow.promotion_line_count ?? 0),
     },
     customerSegments: reportBuckets(customerSegmentsRaw.rows),
-    branches: branches.rows.map((row: any) => ({
+    // A branch closed since then still sold in this period.
+    branches: branches.rows.filter((row: any) => row.active || row.orders > 0 || branchRefunds.byLocation.has(String(row.id))).map((row: any) => ({
       locationId: String(row.id),
       code: String(row.code),
       name: String(row.name),
       orders: Number(row.orders ?? 0),
-      revenue: Number(row.revenue ?? 0),
-    })),
+      // Net of completed refunds, so the branches add up to the net sales on the same page.
+      revenue: Math.round((Number(row.revenue ?? 0) - (branchRefunds.byLocation.get(String(row.id)) ?? 0)) * 100) / 100,
+    })).sort((a, b) => b.revenue - a.revenue || a.code.localeCompare(b.code)),
     products: {
       activeSkuCount: productRows.length,
       soldSkuCount: soldProducts.length,

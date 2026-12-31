@@ -1,5 +1,5 @@
 import { branchPrice } from "./branchPrices";
-import { qualityStock } from "./lotQuality";
+import { cookedFromExpiredLots, cookedOnOpenTables, qualityStock } from "./lotQuality";
 import { restoreOrderLotsInTx } from "./orderLots";
 import { consumeReservedOrderStockInTx } from "./orderShippingStock";
 import { promotionForVariant } from "./pricing";
@@ -91,9 +91,12 @@ import {
   snapshotOrderItemConsumptionInTx,
   type ResolvedStockConsumption,
 } from "./stockConsumption";
+import { StockRuleError, stockRuleRefusal } from "./stockRuleError";
+import type { StockRuleCode, StockRuleParams } from "@/lib/pos/stockRuleText";
 export { validateOrderItems } from "./orderValidation";
 import { crossSkuGiftPricing, type CrossSkuPromotion, type GiftSaleEvidence } from "@pos-core/crossSkuPromotion";
 import { promotionFromRow, validateCrossSkuProducts } from "./crossSkuPromotions";
+import { LIVE_ORDER_STOCK } from "./keptSaleLines";
 
 /**
  * qty คือ "หน่วยฐาน" เสมอ (สต็อกนับเป็นหน่วยฐาน) — ถ้าลูกค้าซื้อเป็นกล่อง
@@ -303,7 +306,8 @@ export type CreateOrderResult =
   | { status: "COUPON_INVALID"; reason: string }
   | { status: "POINTS_INVALID"; reason: string }
   | { status: "DISCOUNT_UNAPPROVED"; reason: string }
-  | { status: "INVALID_ITEM"; index: number; reason: string }
+  /** code/params ให้หน้าจอแปลเป็นภาษาของตัวเองได้ ส่วน reason อ่านรู้เรื่องได้เลย */
+  | { status: "INVALID_ITEM"; index: number; reason: string; code?: StockRuleCode; params?: StockRuleParams }
   /** สินค้าชุดที่ยังไม่ได้ใส่ส่วนประกอบ — ขายไปคือของไม่ออกจากคลัง (8.8) */
   | { status: "BUNDLE_INCOMPLETE"; sku: string }
   | {
@@ -385,22 +389,29 @@ async function revalidateOrderPacksInTx(
     }>(
       `SELECT k.pack_code, k.unit_name, k.base_qty, k.price, p.price AS base_price
          FROM bms_product_packs k
-         JOIN bms_products p ON p.tenant_id = k.tenant_id AND p.sku = k.product_sku AND p.active
+         JOIN bms_products p ON p.tenant_id = k.tenant_id AND p.sku = k.product_sku
         WHERE k.tenant_id = $1
           AND k.product_sku = $2
           AND upper(k.pack_code) = upper($3)
-          AND k.active
-          AND EXISTS (
-            SELECT 1 FROM bms_product_sales_surfaces surface
-             WHERE surface.tenant_id = p.tenant_id AND surface.product_sku = p.sku
-               AND surface.surface = $5 AND surface.enabled
-          )
+          AND ($6::boolean OR (p.active AND k.active
+            AND EXISTS (
+              SELECT 1 FROM bms_product_sales_surfaces surface
+               WHERE surface.tenant_id = p.tenant_id AND surface.product_sku = p.sku
+                 AND surface.surface = $5 AND surface.enabled
+            )))
           AND (k.size IS NULL OR k.size = $4)
-        ORDER BY k.size NULLS LAST
+        ORDER BY k.active DESC, k.size NULLS LAST
         LIMIT 1`,
-      [tenantId, item.sku, packCode, item.size, salesSurface]
+      // Food the kitchen already has was accepted while it was on sale; it must stay payable.
+      [tenantId, item.sku, packCode, item.size, salesSurface, !!item.restaurantStockSnapshot]
     );
     const pack = result.rows[0];
+    if (item.restaurantStockSnapshot && item.packUnitPrice != null
+      && (!pack || Number(pack.base_qty) * Number(item.packQty) !== item.qty)) {
+      // The pack was deleted or resized after the dish was sent: keep what the table ordered.
+      canonical.push({ ...item, modifierCodes: item.modifierCodes ?? [] });
+      continue;
+    }
     if (!pack) return { ok: false, sku: item.sku, size: item.size, packCode };
     const baseQty = Number(pack.base_qty);
     const packQty = item.packQty ?? (item.qty % baseQty === 0 ? item.qty / baseQty : null);
@@ -414,7 +425,7 @@ async function revalidateOrderPacksInTx(
       packUnitName: pack.unit_name,
       packQty: Number(packQty),
       packUnitPrice: (await branchPrice(client,tenantId,locationId,item.sku,item.size,pack.pack_code)) ?? (pack.price == null
-        ? (await getVariantBasePriceInTx(client, tenantId, item.sku, item.size, locationId) ?? Number(pack.base_price)) * baseQty
+        ? (await getVariantBasePriceInTx(client, tenantId, item.sku, item.size, locationId, !!item.restaurantStockSnapshot) ?? Number(pack.base_price)) * baseQty
         : Number(pack.price)),
       modifierCodes: item.modifierCodes ?? [],
     });
@@ -1061,11 +1072,10 @@ export async function createOrderInTx(
           modifierCodes: item.modifierCodes,
         }));
       } catch (error) {
-        const reason = error instanceof Error ? error.message : "คำนวณ Stock ไม่สำเร็จ";
-        if (reason.startsWith("BUNDLE_INCOMPLETE:")) {
+        if (error instanceof Error && error.message.startsWith("BUNDLE_INCOMPLETE:")) {
           return { status: "BUNDLE_INCOMPLETE", sku: item.sku };
         }
-        return { status: "INVALID_ITEM", index: resolvedConsumption.length, reason };
+        return { status: "INVALID_ITEM", index: resolvedConsumption.length, ...stockRuleRefusal(error) };
       }
     }
 
@@ -1093,20 +1103,24 @@ export async function createOrderInTx(
     const selectedModifierCodes = Array.from(new Set(items.flatMap((item) => item.modifierCodes ?? [])));
     const modifierPriceByKey = new Map<string, number>();
     const modifierRules = await client.query<{
-      product_sku: string; size: string; code: string; price_delta: string;
+      product_sku: string; product_name: string; size: string; code: string; price_delta: string;
       group_code: string; group_name: string; selection_type: "SINGLE" | "MULTIPLE";
-      min_select: number; max_select: number | null;
+      min_select: number; max_select: number | null; on_sale: boolean;
     }>(
-      `SELECT modifier.product_sku, modifier.size, upper(modifier.code) AS code,
-              modifier.price_delta, group_row.code AS group_code, group_row.name AS group_name,
+      `SELECT modifier.product_sku, product.name AS product_name, modifier.size, upper(modifier.code) AS code,
+              (modifier.active AND group_row.active) AS on_sale, modifier.price_delta, group_row.code AS group_code, group_row.name AS group_name,
               group_row.selection_type, group_row.min_select, group_row.max_select
          FROM bms_product_modifiers modifier
          JOIN bms_product_modifier_groups group_row
            ON group_row.tenant_id = modifier.tenant_id AND group_row.id = modifier.group_id
+         JOIN bms_products product
+           ON product.tenant_id = modifier.tenant_id AND product.sku = modifier.product_sku
         WHERE modifier.tenant_id = $1 AND modifier.product_sku = ANY($2::text[])
-          AND modifier.active AND group_row.active`,
-      [tenantId, productSkus]
+          AND ((modifier.active AND group_row.active) OR ($3::boolean AND upper(modifier.code) = ANY($4::text[])))
+        ORDER BY (modifier.active AND group_row.active)`,
+      [tenantId, productSkus, items.some((item) => item.restaurantStockSnapshot), selectedModifierCodes]
     );
+    const modifiersOnSale = new Set<string>();
     const rulesByVariant = new Map<string, typeof modifierRules.rows>();
     for (const modifier of modifierRules.rows) {
       if (selectedModifierCodes.includes(modifier.code)) {
@@ -1115,6 +1129,8 @@ export async function createOrderInTx(
           Number(modifier.price_delta ?? 0)
         );
       }
+      if (!modifier.on_sale) continue;
+      modifiersOnSale.add(`${modifier.product_sku}\u0000${modifier.size}\u0000${modifier.code}`);
       const key = `${modifier.product_sku}\u0000${modifier.size}`;
       const list = rulesByVariant.get(key) ?? [];
       list.push(modifier);
@@ -1122,13 +1138,16 @@ export async function createOrderInTx(
     }
     for (const [index, item] of items.entries()) {
       const selected = item.modifierCodes ?? [];
-      const missing = selected.find((code) => !modifierPriceByKey.has(
+      // A dish already sent keeps the options it was cooked with, whatever the menu offers now.
+      const known = item.restaurantStockSnapshot ? modifierPriceByKey : modifiersOnSale;
+      const missing = selected.find((code) => !known.has(
         `${item.sku}\u0000${item.size}\u0000${code}`
       ));
-      if (missing) {
-        return { status: "INVALID_ITEM", index, reason: `MODIFIER_NOT_FOUND:${missing}` };
-      }
       const rules = rulesByVariant.get(`${item.sku}\u0000${item.size}`) ?? [];
+      const refuse = (code: StockRuleCode, detail: string, limit?: number) => ({ status: "INVALID_ITEM" as const, index,
+        ...stockRuleRefusal(new StockRuleError(code, `${code}:${detail}`, { menu: rules[0]?.product_name ?? item.sku, detail, limit })) });
+      if (missing) return refuse("MODIFIER_NOT_FOUND", missing);
+      if (item.restaurantStockSnapshot) continue;
       const groups = new Map<string, typeof rules>();
       for (const rule of rules) {
         const group = groups.get(rule.group_code) ?? [];
@@ -1140,13 +1159,13 @@ export async function createOrderInTx(
         if (!first) continue;
         const selectedCount = group.filter((rule) => selected.includes(rule.code)).length;
         if (selectedCount < Number(first.min_select)) {
-          return { status: "INVALID_ITEM", index, reason: `MODIFIER_GROUP_MIN:${first.group_code}` };
+          return refuse("MODIFIER_GROUP_MIN", first.group_name, Number(first.min_select));
         }
         if (first.max_select != null && selectedCount > Number(first.max_select)) {
-          return { status: "INVALID_ITEM", index, reason: `MODIFIER_GROUP_MAX:${first.group_code}` };
+          return refuse("MODIFIER_GROUP_MAX", first.group_name, Number(first.max_select));
         }
         if (first.selection_type === "SINGLE" && selectedCount > 1) {
-          return { status: "INVALID_ITEM", index, reason: `MODIFIER_GROUP_SINGLE:${first.group_code}` };
+          return refuse("MODIFIER_GROUP_SINGLE", first.group_name, 1);
         }
       }
     }
@@ -1233,7 +1252,7 @@ export async function createOrderInTx(
       if (!promo || promo.kind === "BUY_A_GET_B") continue;
       const qty = promoQtyByVariant.get(key) ?? 0;
       const promotedCents = Math.round(applyPromotion(
-        await getVariantBasePriceInTx(client, tenantId, first.sku, first.size, locationId) ?? 0,
+        await getVariantBasePriceInTx(client, tenantId, first.sku, first.size, locationId, !!first.restaurantStockSnapshot) ?? 0,
         qty,
         promo
       ).amount * 100);
@@ -1266,13 +1285,20 @@ export async function createOrderInTx(
       );
     }
 
-    const stockNeeds = new Map<string, { sku: string; size: string; qty: number }>();
-    for (const consumption of resolvedConsumption) {
+    const cookedIds = items.filter((item) => item.restaurantStockSnapshot).map((item) => item.restaurantCheckItemId);
+    const cookedDay = new Map(cookedIds.length ? (await client.query<{ id: string; day: string }>(
+      `SELECT id, (sent_at AT TIME ZONE 'Asia/Bangkok')::date::text AS day FROM bms_restaurant_check_items
+        WHERE tenant_id = $1 AND id = ANY($2::uuid[]) AND sent_at IS NOT NULL`, [tenantId, cookedIds]
+    )).rows.map((row) => [row.id, row.day] as const) : []);
+    const stockNeeds = new Map<string, { sku: string; size: string; qty: number; cooked: Array<{ qty: number; day: string }> }>();
+    for (const [index, consumption] of resolvedConsumption.entries()) {
+      const day = items[index].restaurantStockSnapshot && cookedDay.get(items[index].restaurantCheckItemId ?? "");
       for (const stockLine of consumption.lines) {
         const key = `${stockLine.sku}\u0000${stockLine.size}`;
-        const current = stockNeeds.get(key);
-        if (current) current.qty += stockLine.qty;
-        else stockNeeds.set(key, { sku: stockLine.sku, size: stockLine.size, qty: stockLine.qty });
+        const current = stockNeeds.get(key) ?? { sku: stockLine.sku, size: stockLine.size, qty: 0, cooked: [] };
+        current.qty += stockLine.qty;
+        if (day) current.cooked.push({ qty: stockLine.qty, day });
+        stockNeeds.set(key, current);
       }
     }
     const availableAfterByStockKey = new Map<string, number>();
@@ -1281,7 +1307,13 @@ export async function createOrderInTx(
     );
     for (const need of orderedStockNeeds) {
       const quality = await qualityStock(client, tenantId, locationId, need.sku, need.size);
-      if (!quality.reconciled || quality.available < need.qty) return { status: "INSUFFICIENT", sku: need.sku, size: need.size, available: quality.reconciled ? quality.available : 0, requested: need.qty };
+      // What the kitchen already used may come from a lot that expired since; everything else needs a sellable one.
+      // Every open table's cooked food shares those old lots, so they are matched together.
+      const expired = quality.lots.some((lot) => lot.usable && lot.qty > 0 && lot.expiry_date && lot.expiry_date < quality.day);
+      const cooked = !expired ? [] : [...need.cooked, ...quality.reserved > 0
+        ? await cookedOnOpenTables(client, tenantId, locationId, need.sku, need.size) : []];
+      const free = quality.sellable - quality.reserved + cookedFromExpiredLots(quality.lots, cooked, quality.day);
+      if (!quality.reconciled || free < need.qty) return { status: "INSUFFICIENT", sku: need.sku, size: need.size, available: quality.reconciled ? quality.available : 0, requested: need.qty };
       const reserved = await client.query<{ available_after: number }>(
         `UPDATE bms_inventory
             SET reserved_stock = reserved_stock + $3, updated_at = now()
@@ -1335,19 +1367,19 @@ export async function createOrderInTx(
       const prod = await client.query<{ price: string; name: string; vat_category: string; cost_price: string | null }>(
         `SELECT p.price, p.name, p.vat_category, p.cost_price
            FROM bms_products p
-          WHERE p.tenant_id = $2 AND p.sku = $1 AND p.active
-            AND EXISTS (
+          WHERE p.tenant_id = $2 AND p.sku = $1
+            AND ($4::boolean OR (p.active AND EXISTS (
               SELECT 1 FROM bms_product_sales_surfaces surface
                WHERE surface.tenant_id = p.tenant_id AND surface.product_sku = p.sku
                  AND surface.surface = $3 AND surface.enabled
-            )`,
-        [it.sku, tenantId, salesSurface]
+            )))`,
+        [it.sku, tenantId, salesSurface, !!it.restaurantStockSnapshot]
       );
       if (prod.rowCount === 0) {
         return { status: "NOT_FOUND", sku: it.sku, size: it.size };
       }
 
-      const listPrice = await getVariantBasePriceInTx(client, tenantId, it.sku, it.size, locationId);
+      const listPrice = await getVariantBasePriceInTx(client, tenantId, it.sku, it.size, locationId, !!it.restaurantStockSnapshot);
       if (listPrice == null) {
         return { status: "NOT_FOUND", sku: it.sku, size: it.size };
       }
@@ -2312,7 +2344,7 @@ export async function markRetailPickupReady(tenantId: string, orderId: string, a
     if (order.rows[0].retail_pickup_ready_at) { await client.query("COMMIT"); return true; }
     const expected = await client.query<{ location_id: string; product_sku: string; size: string; qty: number }>(
       `SELECT location_id,product_sku,size,SUM(qty)::integer AS qty
-         FROM bms_order_stock_lines WHERE tenant_id=$1 AND order_id=$2
+         FROM ${LIVE_ORDER_STOCK} live WHERE tenant_id=$1 AND order_id=$2
         GROUP BY location_id,product_sku,size
         ORDER BY location_id,product_sku,size`, [tenantId, orderId]
     );
@@ -2492,7 +2524,7 @@ export async function cancelOrderInTx(
       `WITH expected AS (
            -- view ไม่ใช่ตารางตรง ๆ (8.8) — สินค้าชุดถูกแทนด้วยส่วนประกอบแล้ว
            SELECT tenant_id, location_id, product_sku, size, SUM(qty)::integer AS qty
-             FROM bms_order_stock_lines WHERE tenant_id = $2 AND order_id = $1
+             FROM ${LIVE_ORDER_STOCK} live WHERE tenant_id = $2 AND order_id = $1
             GROUP BY tenant_id, location_id, product_sku, size
          ), updated AS (
            UPDATE bms_inventory inv
@@ -2585,6 +2617,17 @@ export async function cancelOrder(tenantId: string, orderId: string, actor = "sy
       await client.query("ROLLBACK");
       throw new OrderCancelRefusedError(
         "บิลนี้รับเงินมัดจำไว้แล้ว — ปิดมัดจำที่เครื่องขาย (คืนหรือยึดมัดจำ พร้อมเหตุผล) ระบบจะยกเลิกออร์เดอร์ให้เอง"
+      );
+    }
+
+    // Some dishes were already cancelled and refunded. That payment can no longer be refunded in one piece,
+    // so cancelling the order here would leave the rest of the customer's money with no way back.
+    const partlyRefunded = await client.query(
+      `SELECT 1 FROM bms_pos_returns WHERE tenant_id = $1 AND order_id = $2 LIMIT 1`, [tenantId, orderId]);
+    if (partlyRefunded.rowCount) {
+      await client.query("ROLLBACK");
+      throw new OrderCancelRefusedError(
+        "ออร์เดอร์นี้ยกเลิกบางรายการและคืนเงินไปแล้ว — ยกเลิกรายการที่เหลือที่หน้าออร์เดอร์เข้าของเครื่องขาย ระบบจะคืนเงินส่วนที่เหลือและปิดออร์เดอร์ให้"
       );
     }
 

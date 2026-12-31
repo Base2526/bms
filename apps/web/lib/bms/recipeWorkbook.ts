@@ -1,5 +1,5 @@
 import { calculateRecipeCostEstimate } from "./recipeCosting";
-import { positiveBaseQuantity, stockQtyForUsable, validYieldPercent } from "./recipeDefinition";
+import { positiveBaseQuantity, stockQtyForUsable, validYieldPercent, recipeSaleStep } from "./recipeDefinition";
 import { calculatePricePlan } from "./restaurantPricePlanning";
 
 /**
@@ -27,12 +27,12 @@ const MAX_MONEY = 9_999_999.99;
 
 export type RecipeWorkbookCell = { ref: string; text?: string | null; number?: number | null; formula?: boolean | null; error?: boolean | null };
 export type RecipeWorkbookIssueCode =
-  | "FILE_UNREADABLE" | "FILE_TOO_LARGE" | "NOT_BMS_FILE" | "VERSION_UNSUPPORTED" | "HEADER_CHANGED" | "NO_INGREDIENTS"
+  | "FILE_UNREADABLE" | "FILE_TOO_LARGE" | "NOT_BMS_FILE" | "VERSION_UNSUPPORTED" | "HEADER_CHANGED" | "NO_INGREDIENTS" | "ROW_OUTSIDE_TABLE"
   | "REQUIRED" | "NOT_A_NUMBER" | "NUMBER_AS_TEXT" | "FORMULA_IN_INPUT" | "EXCEL_ERROR" | "TEXT_TOO_LONG" | "SKU_UNSAFE_NUMBER"
   | "SKU_DUPLICATE" | "SKU_IS_MENU" | "UNIT_UNKNOWN" | "VAT_MODE_UNKNOWN" | "NOT_POSITIVE" | "NEGATIVE" | "NOT_WHOLE" | "QTY_NEEDS_WHOLE"
   | "YIELD_RANGE" | "PERCENT_RANGE" | "TOO_MANY_DECIMALS" | "TOO_LARGE" | "RESULT_OVERWRITTEN" | "RESULT_STALE"
   | "RECIPE_DISABLED" | "QUOTA" | "INGREDIENT_POLICY" | "MENU_POLICY" | "BASE_UNIT_MISMATCH" | "SIZE_UNCLEAR" | "MENU_HAS_SUBRECIPES"
-  | "YIELD_LOOKS_LIKE_FRACTION" | "COST_ZERO" | "COST_ROUNDED" | "NAME_DIFFERS" | "PRICE_DIFFERS" | "SHOP_COST_MISSING" | "VAT_DIFFERS" | "VAT_UNSET";
+  | "YIELD_LOOKS_LIKE_FRACTION" | "SALE_STEP" | "COST_ZERO" | "COST_ROUNDED" | "NAME_DIFFERS" | "PRICE_DIFFERS" | "SHOP_COST_MISSING" | "VAT_DIFFERS" | "VAT_UNSET";
 export type RecipeWorkbookIssue = { level: "ERROR" | "WARNING"; code: RecipeWorkbookIssueCode; cell: string | null; found: string | null; params: Record<string, string> };
 export type RecipeWorkbookIngredient = { row: number; sku: string; name: string; baseUnit: string; usable: number; yieldPercent: number | null; qty: number; unitCost: number };
 export type RecipeWorkbookMenu = { sku: string; name: string; outputQty: number; qFactorPercent: number; price: number;
@@ -48,7 +48,7 @@ export class RecipeWorkbookFileError extends Error {
 
 function wantedCells(): string[] {
   const rows = Array.from({ length: LAST_ROW - FIRST_ROW + 1 }, (_, i) => FIRST_ROW + i);
-  return [VERSION_CELL, ...Object.keys(HEADERS), ...rows.flatMap((row) => [...INPUT_COLUMNS, "F"].map((column) => `${column}${row}`)),
+  return [VERSION_CELL, ...Object.keys(HEADERS), ...INPUT_COLUMNS.map((column) => `${column}${LAST_ROW + 1}`), ...rows.flatMap((row) => [...INPUT_COLUMNS, "F"].map((column) => `${column}${row}`)),
     ...[19, 20, 21, 22, 23, 24, 25, 26].map((row) => `B${row}`), ...Object.values(RESULTS)];
 }
 
@@ -60,6 +60,8 @@ export function readRecipeWorkbookCells(workbook: { Sheets: Record<string, any> 
     const cell = sheet[ref];
     if (!cell || (cell.f == null && (cell.v == null || cell.v === ""))) return [];
     const flags = { ...(cell.f != null ? { formula: true } : {}), ...(cell.t === "e" ? { error: true } : {}) };
+    // A SKU shown as 001 by a 000 format is stored as 1. The person sees, and means, 001.
+    if ((/^A/.test(ref) || ref === "B19") && cell.t === "n" && /^0\d+$/.test(cell.w ?? "") && Number(cell.w) === cell.v) return [{ ref, text: cell.w, ...flags }];
     if (cell.t === "n" && typeof cell.v === "number" && Number.isFinite(cell.v)) return [{ ref, number: cell.v, ...flags }];
     // A date or TRUE/FALSE is not a number the visitor typed; show what Excel shows.
     const text = String(cell.t === "e" || cell.t === "d" || cell.t === "b" ? cell.w ?? cell.v ?? "" : cell.v ?? "");
@@ -124,7 +126,8 @@ export function evaluateRecipeWorkbook(cells: readonly RecipeWorkbookCell[]): {
   const sku = (ref: string, label: string): string | null => {
     const number = map.get(ref)?.number;
     if (usableNumber(number) && (!Number.isSafeInteger(number) || number < 0 || number >= 1e15)) return add("ERROR", "SKU_UNSAFE_NUMBER", ref, { label }), null;
-    return text(ref, label, 64);
+    // Copied codes can carry invisible characters that would make a second, identical-looking product.
+    return text(ref, label, 64)?.replace(/[\u200b\u2060\ufeff]/g, "") || null;
   };
   type Rule = { places: number; min?: "POSITIVE" | "ZERO"; max?: number; range?: "PERCENT" | "YIELD" };
   const number = (ref: string, label: string, rule: Rule): number | null => {
@@ -146,6 +149,9 @@ export function evaluateRecipeWorkbook(cells: readonly RecipeWorkbookCell[]): {
     return value;
   };
 
+  /** Excel stores a cell typed as 60% as 0.6. */
+  const fraction = (ref: string, value: number) => add("WARNING", "YIELD_LOOKS_LIKE_FRACTION", ref, { read: show(value), meant: show(Number((value * 100).toFixed(2))) });
+
   const menuSku = sku("B19", HEADERS.A19), menuName = text("B20", HEADERS.A20, 200);
   const outputQty = number("B21", HEADERS.A21, { places: 0, min: "POSITIVE", max: 1_000_000 });
   const qFactorPercent = number("B22", HEADERS.A22, { places: 2, range: "PERCENT" });
@@ -158,6 +164,9 @@ export function evaluateRecipeWorkbook(cells: readonly RecipeWorkbookCell[]): {
   // The rate has no effect when the price holds no VAT, so an empty cell is fine then.
   const vatPercent = vatMode === "NONE" ? 0 : number("B25", HEADERS.A25, { places: 2, range: "PERCENT" });
   const targetFoodCostPercent = number("B26", HEADERS.A26, { places: 2, min: "POSITIVE", range: "PERCENT" });
+  for (const [ref, value] of [["B22", qFactorPercent], ["B25", vatPercent], ["B26", targetFoodCostPercent]] as const) {
+    if (value != null && value > 0 && value < 1) fraction(ref, value);
+  }
 
   const ingredients: RecipeWorkbookIngredient[] = [], seen = new Map<string, string>();
   let started = 0;
@@ -186,10 +195,7 @@ export function evaluateRecipeWorkbook(cells: readonly RecipeWorkbookCell[]): {
       if (noYield && !Number.isInteger(amount)) { add("ERROR", "QTY_NEEDS_WHOLE", `D${row}`); qty = null; }
       else if (!positiveBaseQuantity(qty)) { add("ERROR", "TOO_LARGE", `D${row}`, { label: HEADERS.D4, max: "2147483647" }); qty = null; }
     }
-    // Excel stores a cell typed as 60% as 0.6.
-    if (yieldPercent != null && yieldPercent <= 1) {
-      add("WARNING", "YIELD_LOOKS_LIKE_FRACTION", `E${row}`, { read: show(yieldPercent), meant: show(Number((yieldPercent * 100).toFixed(2))) });
-    }
+    if (yieldPercent != null && yieldPercent <= 1) fraction(`E${row}`, yieldPercent);
     if (paid == null || got == null) continue;
     const unitCost = unitCostOf(paid, got);
     if (unitCost > MAX_MONEY) { add("ERROR", "TOO_LARGE", `G${row}`, { label: HEADERS.G4, max: String(MAX_MONEY) }); continue; }
@@ -201,10 +207,19 @@ export function evaluateRecipeWorkbook(cells: readonly RecipeWorkbookCell[]): {
     if (code && name && baseUnit && amount != null && qty != null) ingredients.push({ row, sku: code, name, baseUnit, usable: amount, yieldPercent, qty, unitCost });
   }
   if (!started) add("ERROR", "NO_INGREDIENTS", `A${FIRST_ROW}`);
+  // The sheet's own totals stop at the last row too, so nothing else would show that this one is missing.
+  const outside = INPUT_COLUMNS.find((column) => map.has(`${column}${LAST_ROW + 1}`));
+  if (outside) add("ERROR", "ROW_OUTSIDE_TABLE", `${outside}${LAST_ROW + 1}`, { last: String(LAST_ROW), max: String(LAST_ROW - FIRST_ROW + 1) });
   if (issues.some((issue) => issue.level === "ERROR") || !menuSku || !menuName || outputQty == null || qFactorPercent == null || price == null
     || !vatMode || vatPercent == null || targetFoodCostPercent == null) return failed();
 
   const input: RecipeWorkbookInput = { menu: { sku: menuSku, name: menuName, outputQty, qFactorPercent, price, vatMode, vatPercent, targetFoodCostPercent }, ingredients };
+  // The cost per plate is still right, but the register refuses a quantity that would split a base unit.
+  const { step, uneven } = recipeSaleStep({ outputQty, items: ingredients.map((item) => ({ sku: item.sku, size: "STD", qty: item.qty })) });
+  if (step > 1) {
+    add("WARNING", "SALE_STEP", "B21", { step: String(step), output: String(outputQty),
+      items: uneven.map((part) => `${ingredients.find((item) => item.sku === part.sku)!.name} ${part.qty}`).join(", ") });
+  }
   const result = calculateRecipeWorkbook(input.menu, ingredients);
   const comparison: RecipeWorkbookComparison[] = [];
   const compare = (metric: RecipeWorkbookMetric, cell: string, bms: number | null, name: string | null = null) => {

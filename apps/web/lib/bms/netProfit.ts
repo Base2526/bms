@@ -22,6 +22,9 @@ const GAPS_SQL = `SELECT key,code FROM (
   SELECT 'STOCK_MOVEMENT:'||id,'INVENTORY_ADJUSTMENT_UNVALUED',created_at
     FROM bms_stock_movements WHERE tenant_id=$1 AND
       (type IN ('WASTAGE','TRANSFER_LOST','COUNT_ADJUST') OR (type='STOCK_OUT' AND ref_order_id IS NULL))
+      AND NOT ($4::boolean AND EXISTS (SELECT 1 FROM bms_inventory_value_entries known
+        WHERE known.tenant_id=$1 AND known.movement_id=bms_stock_movements.id AND known.amount IS NOT NULL
+          AND known.kind IN ('WASTAGE','TRANSFER_LOST','COUNT_IN','COUNT_OUT','STOCK_OUT')))
 ) gaps WHERE created_at >= ($2::date::timestamp AT TIME ZONE 'Asia/Bangkok')
   AND created_at < (($3::date + 1)::timestamp AT TIME ZONE 'Asia/Bangkok')
 ORDER BY key LIMIT 1001`;
@@ -44,7 +47,7 @@ export async function getNetProfitReport(tenantId: string, actorId: string, valu
     const profit = createNetProfitAccumulator(actualCosts), driver = createAllocationDriver();
     const scan = await scanSalesEvidenceInTx(client, tenantId, actorId, { from, to }, event => { profit.add(event); driver.add(event); }, actualCosts);
     const allocation = await getCostAllocationReportInTx(client, tenantId, actorId, month, driver.finish(scan.truncated));
-    let gaps = (await client.query<ProfitGap>(GAPS_SQL, [tenantId, from, to])).rows;
+    let gaps = (await client.query<ProfitGap>(GAPS_SQL, [tenantId, from, to, actualCosts])).rows;
     const gapsTruncated = gaps.length > 1000;
     if (actualCosts) {
       const valued = (await client.query<{id:string;location_id:string;kind:string;amount:string}>(`SELECT movement_id::text AS id,location_id,kind,round(amount,2)::text AS amount

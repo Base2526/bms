@@ -25,7 +25,9 @@ const movementWriter = { recordOrderMovements: async (client: any, ids: string[]
   await client.query(`INSERT INTO test_movements(tenant_id,order_id,type,actor)
     SELECT tenant_id,id,$2,$3 FROM bms_orders WHERE id=ANY($1::uuid[])`, [ids, type, actor]);
 } };
+const keptSaleLines = loadService("keptSaleLines", {});
 const shippingStock = loadService("orderShippingStock", {
+  "./keptSaleLines": keptSaleLines,
   "./orderLots": { consumeOrderLotsInTx: async () => {} },
   "./movements": movementWriter,
 });
@@ -39,6 +41,7 @@ const service = loadService("orders", {
     return { fee: 40, source: "flat" };
   } },
   "./movements": movementWriter,
+  "./keptSaleLines": keptSaleLines,
   "./orderShippingStock": shippingStock,
   "./orderNotify": { enqueueOrderStatusEmailInTx: async () => {}, deliverOrderStatusEmails: async () => {} },
 }, true);
@@ -63,7 +66,7 @@ before(async () => {
     CREATE TABLE bms_audit_log(tenant_id uuid,actor text,action text,target text,meta jsonb,event_key text);
     CREATE UNIQUE INDEX ON bms_audit_log(tenant_id,event_key) WHERE event_key IS NOT NULL;
     CREATE TABLE test_movements(tenant_id uuid,order_id uuid,type text,actor text);
-    CREATE VIEW bms_order_stock_lines AS SELECT tenant_id,order_id,location_id,product_sku,size,qty FROM bms_order_items;
+    CREATE TABLE bms_pos_return_items(tenant_id uuid,order_item_id bigint,qty int,cancellation_cause text); CREATE VIEW bms_order_stock_lines AS SELECT id AS order_item_id,tenant_id,order_id,location_id,product_sku,size,qty FROM bms_order_items;
     GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA ${schema} TO bms_app;
     GRANT USAGE ON ALL SEQUENCES IN SCHEMA ${schema} TO bms_app;`);
   for (const table of ["bms_orders", "bms_order_items", "bms_payments", "bms_customer_addresses", "bms_inventory", "bms_audit_log", "test_movements"]) {

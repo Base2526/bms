@@ -14,12 +14,12 @@ import {
   Row,
   Select,
   Space,
-  Statistic,
   Table,
   Tag,
   Typography,
   message,
 } from "antd";
+import Statistic from "@/components/admin/RoundedStatistic";
 import {
   ClockCircleOutlined,
   DownloadOutlined,

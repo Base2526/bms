@@ -1873,13 +1873,13 @@ already at `FALSE` need their owner's decision. Rules: [pos.md § Blind close](b
 - Clips 11 and 26 now say what a damaged return does: it goes back to sellable stock first, then a supervisor cuts it on the Wastage page.
 - Wording was compared with source, not with the signed-in live site.
 
-**Food cost Excel exercise (2026-12-30; branch `claude/food-cost-workbook`, no migration, not deployed).**
+**Food cost Excel exercise (2026-12-30; branch `claude/food-cost-workbook`, no migration, on production since 2026-12-31).**
 - `/learn/recipe-food-cost` and the Stock models page offer a Thai workbook: 25 questions to work out by hand, a place to type what BMS
   shows, live answers and an own-menu sheet. Rebuilt with `scripts/build-food-cost-workbook.py`.
 - Two contracts tie the committed file to the calculators and to a real import, purchase and sale on a throwaway database.
 - The manual and lesson said the purchase average avoids the 2-decimal cost limit. Purchase order prices have the same limit; both now say so.
 
-**Excel recipe import (2026-12-30; branch `claude/food-cost-workbook`, no migration, not deployed).**
+**Excel recipe import (2026-12-30; branch `claude/food-cost-workbook`, no migration, on production since 2026-12-31).**
 - Stock models → Import a recipe from Excel takes the own-menu sheet of that workbook. It lists every wrong cell with the value found and
   the fix, compares each result in the file with a fresh BMS calculation, and shows what this shop's own costs, price and VAT will give.
 - One transaction creates drafts, the recipe and the audit row. Shop costs change only when chosen; a menu with a recipe gets a waiting
@@ -1890,17 +1890,30 @@ already at `FALSE` need their owner's decision. Rules: [pos.md § Blind close](b
 - The pure test list had reached the Windows command-length limit, so `run-contract-tests.mjs` now runs long lists in batches and merges
   exit code, counts and TAP. A batch that dies leaves the merged result marked unfinished.
 - `/learn/recipe-food-cost` now leads with the Excel exercise: four steps under the hero, an import section, an eleventh lesson
-  (`recipe-excel-import`) and two import screens per language. The 12-step narrated Flow is unchanged. Not deployed.
+  (`recipe-excel-import`) and two import screens per language. The 12-step narrated Flow is unchanged. On production since 2026-12-31.
 
-**Retail register: a recipe menu can be picked from search (2026-12-31; branch `claude/pos-search-recipe-menu`, no migration, not deployed).**
+**Retail register: a recipe menu can be picked from search (2026-12-31; branch `claude/pos-search-recipe-menu`, no migration, on production since 2026-12-31).**
 - Since 2026-08-16 the search result only accepted a size with its own stock above 0. A recipe or non-stock product keeps 0 by design, so
   pressing it did nothing and said nothing; typing the code and Enter worked. "Check stock" called the same menu sold out.
 - `/api/pos/search` and `/api/pos/scan` now say `stockTracked`, as the mobile GraphQL scan already did. Restaurant and mobile screens were
   not affected. Counted stock keeps its rule, and a menu marked sold out today is shown but cannot be pressed.
 - Tests: `pos-search-choices-contract`, `pos-recipe-search-browser-smoke`, and one real sale on a throwaway shop.
 
-**Report totals are rounded, not cut (2026-12-31; branch `claude/reports-rounding`, no migration, not deployed).**
+**Report totals are rounded, not cut (2026-12-31; branch `claude/reports-rounding`, no migration, on production since 2026-12-31).**
 - antd `Statistic` cuts extra decimals off. Gross profit 278 − 97.04 is stored as 180.9599…, so `/admin/reports` showed 180.95 and a margin
   of 65.0%; a calculator says 180.96 and 65.1%. Stored figures and exports were right; only these cards were wrong.
-- The page now uses `components/admin/RoundedStatistic`. Other admin pages still use antd's own card and were not changed.
+- The page now uses `components/admin/RoundedStatistic`. The other admin pages followed in the recheck below.
 - Test: `reports-rounded-statistic-contract`, which renders the card.
+
+**Recipe and food cost recheck, end to end (2026-12-31; branch `claude/recipe-cost-recheck`, no migration; the deploy history says which release production runs).**
+- Five reference dishes, 2,000 random ones and seven shop journeys agree with paper on the workbook, recipe screen, bill and reports.
+- Bills: an open table can still pay after its dish is switched off or its lot expires; kitchen rounds and cancellations that share
+  ingredients wait instead of deadlocking; a second round never promises an expired lot; a batch that cannot be split is refused with the
+  quantity that works.
+- Orders: a web or chat order with one dish cancelled ships, or cancels, only what is left.
+- Stock counts: two sheets no longer take one loss twice, the screen asks whether the figure includes cooked but unpaid food, and one conflicting item is recounted alone.
+  `BmsMobileStockCountActionResult` gained `openTableQty` and `restartedAfterCount`.
+- Reports: cancelled and returned web orders leave nothing behind, best sellers and days of cover count what customers kept, and a month
+  that is incomplete names the items responsible. Workbook: `5%` is questioned and a 13th ingredient is refused.
+- Every finding, its test, what stays blocked and the owner's decisions:
+  [ledger](architecture/recipe-food-cost-recheck-2026-12-31.md).

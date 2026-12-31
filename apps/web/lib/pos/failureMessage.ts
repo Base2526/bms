@@ -1,5 +1,6 @@
 import { createPosTranslator, type PosTranslator } from "@/i18n/posClient";
 import { getLangCookie } from "@/lib/lang";
+import { stockRuleFrom } from "@/lib/pos/stockRuleText";
 
 /**
  * แปลสถานะที่ server ปฏิเสธให้เป็นภาษาที่คนหน้าเคาน์เตอร์ทำอะไรต่อได้
@@ -35,7 +36,7 @@ export function describePosFailure(data: any, posText: PosTranslator = createPos
     case "BUNDLE_INCOMPLETE":
       return posText("{v0}: เป็นสินค้าชุดที่ยังไม่ได้ใส่ส่วนประกอบ — ตั้งส่วนประกอบที่หน้าแอดมินก่อนถึงจะขายได้", { v0: data.sku });
     case "INVALID_ITEM":
-      return posText("รายการที่ {v0} ใช้ไม่ได้: {v1}", { v0: Number(data.index) + 1, v1: data.reason });
+      return stockRuleFrom(data, posText) ?? posText("รายการที่ {v0} ใช้ไม่ได้: {v1}", { v0: Number(data.index) + 1, v1: data.reason });
     case "EMPTY":
       return posText("ยังไม่มีรายการที่ส่งครัวได้ — เพิ่มเมนูก่อน");
     // เมนูที่ถูกตั้งว่า "หมดวันนี้" (9.55) — เดิมตกไปที่ default แล้วโชว์
@@ -76,7 +77,10 @@ export function describePosFailure(data: any, posText: PosTranslator = createPos
     case "SERIAL_ALREADY_SOLD":
       return posText("เลขเครื่อง {v0} เคยขายไปแล้ว — หยิบกล่องผิดใบหรือยิงซ้ำ", { v0: data.serial });
     case "PAYMENT_FAILED":
-      return posText("บันทึกการชำระเงินไม่สำเร็จ: {v0}", { v0: data.reason });
+      if (/^VALUATION_[A-Z_]+$/.test(String(data.reason ?? ""))) {
+        return posText("ยังไม่ได้ขายและไม่ได้ตัดสต็อก เพราะจำนวนกับมูลค่าสต็อกของวัตถุดิบไม่ตรงกัน — แจ้งผู้จัดการให้ตรวจที่หน้ามูลค่าสต็อก (รหัส {v0})", { v0: data.reason });
+      }
+      return stockRuleFrom(data, posText) ?? posText("บันทึกการชำระเงินไม่สำเร็จ: {v0}", { v0: data.reason });
     // เซิร์ฟเวอร์พังกลางคำขอ — บิลอาจถูกสร้างไปแล้ว ห้ามบอกให้ "ยิงใหม่" ลอย ๆ
     case "SERVER_ERROR":
       return posText("ยังยืนยันผลการขายไม่ได้ — ตรวจบิลล่าสุดก่อน หากไม่พบบิลจึงกดชำระเงินอีกครั้ง ระบบจะใช้คำขอเดิมและไม่สร้างบิลซ้ำ");

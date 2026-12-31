@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
 import * as policy from "../apps/web/lib/bms/operationChecklistPolicy.ts";
+import * as keptSaleLines from "../apps/web/lib/bms/keptSaleLines.ts";
 
 const require = createRequire(new URL("../apps/web/package.json", import.meta.url));
 const ts = require("typescript");
@@ -13,7 +14,7 @@ function load(name: string, deps: Record<string, any>) {
   } }).outputText;
   const module = { exports: {} as any };
   new Function("require", "module", "exports", compiled)(
-    (key: string) => key in deps ? deps[key] : require(key), module, module.exports,
+    (key: string) => key in deps ? deps[key] : key === "./keptSaleLines" ? keptSaleLines : require(key), module, module.exports,
   );
   return module.exports;
 }

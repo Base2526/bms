@@ -1,5 +1,7 @@
 import type { QueryResult, QueryResultRow } from "pg";
 import { isCapabilityEnabledInTx } from "./storeCapabilities";
+import { recipeSaleStep } from "./recipeDefinition";
+import { StockRuleError } from "./stockRuleError";
 
 export type StockConsumptionSource =
   | "DIRECT"
@@ -52,7 +54,7 @@ function assertBaseQuantity(qty: number): number {
   return value;
 }
 
-function aggregateLines(lines: StockConsumptionLine[]): StockConsumptionLine[] {
+function aggregateLines(lines: StockConsumptionLine[], menu: string): StockConsumptionLine[] {
   const grouped = new Map<string, StockConsumptionLine & { sources: Set<StockConsumptionSource> }>();
   for (const line of lines) {
     const key = `${line.sku}\u0000${line.size}`;
@@ -65,7 +67,10 @@ function aggregateLines(lines: StockConsumptionLine[]): StockConsumptionLine[] {
     grouped.set(key, { ...line, sources: new Set([line.source]) });
   }
   const invalid = [...grouped.values()].find((line) => line.qty < 0);
-  if (invalid) throw new Error(`MODIFIER_NEGATIVE_CONSUMPTION:${invalid.sku}:${invalid.size}`);
+  if (invalid) {
+    throw new StockRuleError("MODIFIER_NEGATIVE_CONSUMPTION",
+      `MODIFIER_NEGATIVE_CONSUMPTION:${invalid.sku}:${invalid.size}`, { menu, detail: invalid.sku });
+  }
   return [...grouped.values()]
     .filter((line) => line.qty !== 0)
     .map(({ sources, ...line }) => ({
@@ -87,12 +92,13 @@ export async function resolveStockConsumptionInTx(
   const qty = assertBaseQuantity(input.qty);
   const modifierCodes = normalizedCodes(input.modifierCodes);
   const product = await client.query<{
+    name: string;
     is_bundle: boolean;
     serial_tracked: boolean;
     stock_policy: string | null;
     base_unit: string | null;
   }>(
-    `SELECT p.is_bundle, p.serial_tracked, sp.stock_policy, sp.base_unit
+    `SELECT p.name, p.is_bundle, p.serial_tracked, sp.stock_policy, sp.base_unit
        FROM bms_products p
        LEFT JOIN bms_product_stock_policies sp
          ON sp.tenant_id = p.tenant_id AND sp.product_sku = p.sku
@@ -101,6 +107,8 @@ export async function resolveStockConsumptionInTx(
   );
   const policy = product.rows[0];
   if (!policy) throw new Error(`ไม่พบสินค้าที่ขายได้: ${input.sku}`);
+
+  const menu = policy.name || input.sku;
 
   // A modifier row is a valid preparation instruction/price option even when it has no
   // ingredient delta. LEFT JOIN preserves that distinction; only rows with component_sku alter
@@ -126,14 +134,18 @@ export async function resolveStockConsumptionInTx(
     }
     const found = new Set(selectedModifiers.map((row) => row.code));
     const missing = modifierCodes.filter((code) => !found.has(code));
-    if (missing.length > 0) throw new Error(`MODIFIER_NOT_FOUND:${missing.join(",")}`);
+    if (missing.length > 0) {
+      throw new StockRuleError("MODIFIER_NOT_FOUND", `MODIFIER_NOT_FOUND:${missing.join(",")}`, { menu, detail: missing.join(", ") });
+    }
   }
   const hasStockModifiers = selectedModifiers.some((row) => row.component_sku !== null);
+  const modifierNeedsRecipe = () => new StockRuleError("MODIFIER_REQUIRES_RECIPE",
+    `MODIFIER_REQUIRES_RECIPE:${input.sku}:${input.size}`, { menu, detail: modifierCodes.join(", ") });
 
   // Existing bundles remain authoritative regardless of a missing 9.40 policy
   // row, preserving all pre-migration products.
   if (policy.is_bundle || policy.stock_policy === "BUNDLE") {
-    if (hasStockModifiers) throw new Error(`MODIFIER_REQUIRES_RECIPE:${input.sku}:${input.size}`);
+    if (hasStockModifiers) throw modifierNeedsRecipe();
     const parts = await client.query<{
       component_sku: string;
       component_size: string;
@@ -167,7 +179,7 @@ export async function resolveStockConsumptionInTx(
   // bms_inventory(product_sku, size) has required since migration 3.3.
   if (policy.stock_policy === "NON_STOCK") {
     if (hasStockModifiers) {
-      throw new Error(`MODIFIER_REQUIRES_RECIPE:${input.sku}:${input.size}`);
+      throw modifierNeedsRecipe();
     }
     return { soldSku: input.sku, soldSize: input.size, derived: true, lines: [] };
   }
@@ -193,12 +205,17 @@ export async function resolveStockConsumptionInTx(
         ORDER BY ri.component_sku, ri.component_size`,
       [tenantId, input.sku, input.size]
     );
-    if (!recipe.rowCount) throw new Error(`RECIPE_INCOMPLETE:${input.sku}:${input.size}`);
+    if (!recipe.rowCount) {
+      throw new StockRuleError("RECIPE_INCOMPLETE", `RECIPE_INCOMPLETE:${input.sku}:${input.size}`, { menu, detail: input.size });
+    }
     const header = recipe.rows[0];
+    const { step, uneven } = recipeSaleStep({ outputQty: Number(header.output_qty),
+      items: recipe.rows.map((part) => ({ sku: part.component_sku, size: part.component_size, qty: Number(part.qty) })) });
     const recipeLines: StockConsumptionLine[] = recipe.rows.map((part) => {
       const numerator = Number(part.qty) * qty;
       if (numerator % Number(header.output_qty) !== 0) {
-        throw new Error(`RECIPE_BASE_UNIT_MISMATCH:${input.sku}:${input.size}`);
+        throw new StockRuleError("RECIPE_BASE_UNIT_MISMATCH", `RECIPE_BASE_UNIT_MISMATCH:${input.sku}:${input.size}`,
+          { menu, detail: uneven.map((item) => item.sku).join(", "), limit: step });
       }
       return {
         sku: part.component_sku,
@@ -224,16 +241,17 @@ export async function resolveStockConsumptionInTx(
       }
     }
 
-    const lines = aggregateLines(recipeLines);
+    const lines = aggregateLines(recipeLines, menu);
     if (lines.length === 0 || lines.some((line) => line.qty <= 0)) {
-      throw new Error(`RECIPE_INVALID_CONSUMPTION:${input.sku}:${input.size}`);
+      throw new StockRuleError("RECIPE_INVALID_CONSUMPTION",
+        `RECIPE_INVALID_CONSUMPTION:${input.sku}:${input.size}`, { menu, detail: modifierCodes.join(", ") });
     }
     return { soldSku: input.sku, soldSize: input.size, derived: true, lines };
   }
 
   // Instruction/price-only modifiers are safe on a countable product; ingredient deltas are not.
   if (hasStockModifiers) {
-    throw new Error(`MODIFIER_REQUIRES_RECIPE:${input.sku}:${input.size}`);
+    throw modifierNeedsRecipe();
   }
 
   const stockPolicy = policy.stock_policy ?? (policy.serial_tracked ? "SERIALIZED" : "DIRECT");

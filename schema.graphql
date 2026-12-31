@@ -3653,6 +3653,7 @@ type BmsMenuActualReport {
   basis: String
   complete: Boolean
   costBasis: String
+  costGaps: [BmsMenuCostGap!]
   errorCode: String
   issues: [String!]
   observedAt: String
@@ -3667,6 +3668,7 @@ type BmsMenuActualRow {
   classification: String!
   contribution: String
   cost: String
+  name: String
   popularityPercent: Float
   revenue: String
   size: String!
@@ -3681,6 +3683,19 @@ input BmsMenuBundlePublicationInput {
   sku: String!
   surfaces: [String!]!
   vatCategory: String!
+}
+
+"""
+A sold line without a known cost. reason: NO_STOCK_MOVEMENT (nothing was deducted) or VALUE_NOT_CONFIRMED.
+"""
+type BmsMenuCostGap {
+  firstDay: String!
+  firstOrderId: ID!
+  name: String
+  orderCount: Int!
+  reason: String!
+  size: String!
+  sku: String!
 }
 
 input BmsMenuProfitInput {
@@ -3832,8 +3847,18 @@ type BmsMobileStockCountActionResult {
   countId: ID
   countNo: String
   current: String
+
+  """
+  Stock the kitchen already used for tables that have not paid; still part of the system figure.
+  """
+  openTableQty: Int
   reason: String
   reserved: Float
+
+  """
+  Another count moved this item after it was first entered here, so it is now compared with today's stock.
+  """
+  restartedAfterCount: String
   size: String
   sku: String
   snapshotQty: Int
@@ -8665,6 +8690,7 @@ type BmsRecipeFoodCost {
 
 type BmsRecipeIngredientCost {
   batchCost: Float
+  name: String
   qty: Int!
   size: String!
   sku: String!

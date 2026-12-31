@@ -81,6 +81,136 @@ export const SYSTEM_FAQ: readonly SystemFaq[] = [
     ),
   },
   {
+    id: "faq.recipe-yield",
+    guideId: "inventory.recipe-food-cost",
+    question: both("Yield คืออะไร", "What is yield?"),
+    answer: both(
+      "Yield คือส่วนที่เหลือใช้ได้หลังตัดแต่ง คิดเป็น % ใส่แยกแต่ละวัตถุดิบ จำนวนในสูตรยังเป็นน้ำหนักก่อนตัดแต่ง ซึ่งเป็นจำนวนที่ตัดสต็อก",
+      "Yield is the % of an ingredient left after trimming, entered per ingredient. The recipe quantity stays the weight before trimming, which is what leaves stock."
+    ),
+    aliases: lists(
+      ["yield คือ", "ยีลด์", "ยิลด์", "ของเหลือหลังตัดแต่ง"],
+      ["what is yield", "yield meaning", "trimming loss"]
+    ),
+  },
+  {
+    id: "faq.recipe-q-factor",
+    guideId: "inventory.recipe-food-cost",
+    question: both("Q-Factor คืออะไร", "What is Q-Factor?"),
+    answer: both(
+      "Q-Factor คือเงินเผื่อของที่ใช้จริงแต่ไม่ได้ชั่ง เช่น น้ำมัน เกลือ คิดเป็น % ของต้นทุนวัตถุดิบ ใส่สูตรละหนึ่งค่า ไม่ตัดสต็อก ร้านต้องคำนวณ % จากบิลของร้านเอง",
+      "Q-Factor is an allowance for items you use but do not weigh, such as oil and salt. It is a % of ingredient cost, one value per recipe, and deducts no stock. Work the % out from your own bills."
+    ),
+    aliases: lists(
+      ["คิวแฟคเตอร์", "คิวแฟกเตอร์", "q factor คือ", "เผื่อเครื่องปรุง"],
+      ["what is q factor", "q factor meaning", "allowance for seasoning"]
+    ),
+  },
+  {
+    id: "faq.recipe-cost-unknown",
+    guideId: "inventory.recipe-food-cost",
+    question: both("ทำไมต้นทุนหรือกำไรขึ้นว่ายังไม่ทราบ", "Why does cost or profit show Unknown?"),
+    answer: both(
+      "ยังไม่ทราบ แปลว่าข้อมูลไม่ครบ ไม่ใช่ศูนย์ ดูว่าวัตถุดิบแถวไหนไม่มีต้นทุน เมนูมีราคาขายและประเภท VAT หรือยัง ส่วนกำไรและต้นทุนรวมต้องกรอกค่าแรง ไฟฟ้า และแก๊สให้ครบ ถ้าไม่ใช้ให้ใส่ 0 พร้อมที่มา ถ้าขึ้นเฉพาะตอนเลือกสาขา ให้ยืนยันมูลค่าสต็อกที่หน้ารายงาน",
+      "Unknown means data is missing, not zero. Find the ingredient row without a cost, and check that the item has a price and a VAT category. Profit and total cost also need labor, electricity and gas; enter 0 with a source for any you do not use. If it happens only for a branch, confirm the stock value in Reports."
+    ),
+    aliases: lists(
+      ["กำไรขึ้นว่ายังไม่ทราบ", "ต้นทุนขึ้นว่ายังไม่ทราบ", "กำไรยังไม่ทราบ", "ต้นทุนยังไม่ทราบ", "ไม่ขึ้น food cost"],
+      ["profit show unknown", "profit shows unknown", "cost shows unknown", "food cost unknown", "why is food cost unknown"]
+    ),
+  },
+  {
+    id: "faq.recipe-sale-step",
+    guideId: "inventory.recipe-food-cost",
+    question: both("ทำไมเมนูขายได้ทีละหลายจาน", "Why can a menu item be sold only in multiples?"),
+    answer: both(
+      "สูตรที่ทำครั้งละหลายหน่วยแบ่งวัตถุดิบต่อหน่วยไม่ลงตัว จึงขายได้เฉพาะจำนวนที่แบ่งลงตัว ดูป้าย ขายครั้งละ ที่แถวสูตร ถ้าต้องการขายทีละ 1 ให้ใช้หน่วยเล็กลง เช่น กรัมแทนฟอง หรือปรับจำนวนให้หารด้วยผลผลิตลงตัว",
+      "The batch does not divide evenly per unit, so only quantities that divide can be sold. The recipe row shows the step. To sell one at a time, use a smaller unit, such as grams instead of pieces, or an amount that divides by the output."
+    ),
+    aliases: lists(
+      ["ขายครั้งละ", "ขายได้ทีละ", "เมนูขายได้ทีละ", "ขายทีละจานไม่ได้"],
+      ["sold only in multiples", "only sell 2 at a time", "why can i only sell 2 at a time", "cannot sell one at a time"]
+    ),
+  },
+  {
+    id: "faq.recipe-import-limits",
+    guideId: "inventory.recipe-food-cost",
+    question: both("นำเข้าสูตรจาก Excel มีข้อจำกัดอะไร", "What are the limits when importing a recipe from Excel?"),
+    answer: both(
+      "1 ไฟล์ต่อ 1 เมนู วัตถุดิบไม่เกิน 12 รายการ (ถึงแถว 16) แถวที่ 17 ระบบไม่รับ ให้เพิ่มที่หน้าสูตรหลังนำเข้า ช่อง % ให้พิมพ์ 5 ไม่ใช่ 5% เพราะ Excel เก็บ 5% เป็น 0.05 ระบบจะถามก่อน ไฟล์ไม่มีค่าแรง ค่าแก๊ส และสูตรย่อย",
+      "One file per menu item and at most 12 ingredients (up to row 16). Row 17 is refused; add the rest on the recipe screen after importing. In % cells type 5, not 5%, because Excel stores 5% as 0.05 and BMS will question it. The file has no labor, gas or subrecipes."
+    ),
+    aliases: lists(
+      ["วัตถุดิบเกิน 12 รายการ", "excel วัตถุดิบเกิน 12", "ไฟล์สูตรพิมพ์ 5%", "เอาสูตรจากเอ็กเซลเข้าระบบ", "สูตรจากเอ็กเซล", "นำเข้าสูตรไม่ผ่าน"],
+      ["more than 12 ingredients", "recipe import refused", "typed 5% in the recipe file", "recipe file limits"]
+    ),
+  },
+  {
+    id: "faq.recipe-energy",
+    guideId: "inventory.recipe-food-cost",
+    question: both("ใส่ค่าแรงค่าแก๊สของเมนูตรงไหน", "Where do I enter labor and gas for a dish?"),
+    answer: both(
+      "ที่หน้าแก้ไขสูตร หัวข้อ ต้นทุนประมาณการสูตร ใส่เป็นปริมาณกับอัตรา: ค่าแรงเป็นนาทีกับบาทต่อชั่วโมง ไฟฟ้าเป็น kWh แก๊สเป็นกิโลกรัม ถ้าไม่ใช้ให้ใส่ 0 พร้อมที่มา ค่าเหล่านี้ไม่อยู่ใน Food cost % แต่ลดกำไรส่วนเกิน",
+      "Edit the recipe and use the Recipe cost estimate section. Enter a quantity and a rate: labor in minutes and THB per hour, electricity in kWh, gas in kilograms. Enter 0 with a source for any you do not use. These are not in food cost %, but they reduce contribution."
+    ),
+    aliases: lists(
+      ["ค่าแรงของเมนู", "ค่าแก๊สใส่ตรงไหน", "ค่าแรงค่าแก๊ส", "ค่าไฟของเมนู"],
+      ["labor cost of a dish", "enter gas cost", "electricity cost of a recipe"]
+    ),
+  },
+  {
+    id: "faq.recipe-old-bills",
+    guideId: "inventory.stock-models",
+    question: both("แก้สูตรแล้วบิลเก่าเปลี่ยนไหม", "Do old bills change when I edit a recipe?"),
+    answer: both(
+      "ไม่เปลี่ยน บิลเก่าเก็บวัตถุดิบที่ตัดจริงตอนขายไว้แล้ว สูตรใหม่มีผลกับบิลใหม่เท่านั้น",
+      "No. An old bill keeps the ingredients it really used. The new recipe applies only to new bills."
+    ),
+    aliases: lists(
+      ["แก้สูตรบิลเก่า", "แก้สูตรแล้วบิลเก่า", "เปลี่ยนสูตรกระทบบิลเก่า"],
+      ["edit a recipe old bills", "recipe change old bills"]
+    ),
+  },
+  {
+    id: "faq.ingredients-short",
+    guideId: "inventory.stock-sale-blockers",
+    question: both("ขายเมนูไม่ได้เพราะวัตถุดิบไม่พอ", "A menu item cannot be sold because ingredients are short"),
+    answer: both(
+      "เมนูที่ใช้สูตรตัดสต็อกจากวัตถุดิบ ให้ดูว่าวัตถุดิบตัวไหนไม่พอที่สาขาของเครื่องขาย แล้วรับของเข้าสาขานั้น ถ้าของมีอยู่จริงให้นับสต็อก และตรวจว่าจำนวนในสูตรใช้หน่วยถูกต้อง เช่น กรัม ไม่ใช่กิโลกรัม",
+      "A recipe item takes its ingredients from stock. Find which one is short at the register's branch and receive it there. If it is really on the shelf, count the stock, and check that the recipe uses the right unit, such as grams rather than kilograms."
+    ),
+    aliases: lists(
+      ["วัตถุดิบไม่พอ", "วัตถุดิบหมดขายเมนูไม่ได้", "ของในสูตรไม่พอ"],
+      ["not enough ingredients", "ingredients are short", "ingredient out of stock"]
+    ),
+  },
+  {
+    id: "faq.count-unpaid-tables",
+    guideId: "inventory.count",
+    question: both("นับสต็อกตอนมีโต๊ะยังไม่จ่ายเงินได้ไหม", "Can I count stock while tables are unpaid?"),
+    answer: both(
+      "ได้ แต่ระวัง ครัวใช้วัตถุดิบไปแล้วแต่ระบบตัดสต็อกตอนโต๊ะจ่ายเงิน ระบบจะบอกว่าครัวใช้ไปเท่าไร และถามว่าจำนวนที่กรอกรวมส่วนนั้นแล้วหรือยัง ถ้านับเฉพาะของบนชั้นให้เลือก ยังไม่รวม หรือรอโต๊ะจ่ายก่อนแล้วค่อยนับ",
+      "Yes, with care. The kitchen has used the food, but stock is deducted when the table pays. BMS shows how much was used and asks whether your figure includes it. If you counted only the shelf, choose Not included. You can also wait until the tables have paid."
+    ),
+    aliases: lists(
+      ["นับสต็อกตอนมีโต๊ะ", "โต๊ะยังไม่จ่ายนับสต็อก", "นับสต็อกตอนร้านเปิด"],
+      ["count stock while tables", "unpaid tables stock count", "count during service"]
+    ),
+  },
+  {
+    id: "faq.return-part-of-batch",
+    guideId: "pos.void-return",
+    question: both("คืนบางส่วนไม่ได้เพราะสูตรแบ่งไม่ลงตัว", "A partial return is refused because the recipe does not divide evenly"),
+    answer: both(
+      "เมนูที่วัตถุดิบต่อหน่วยแบ่งไม่ลงตัว คืนได้เฉพาะจำนวนที่แบ่งลงตัว ข้อความบนจอบอกว่าต้องคืนครั้งละกี่หน่วย ให้แก้จำนวนตามนั้นแล้วลองใหม่",
+      "An item whose ingredients do not divide evenly per unit can be returned only in quantities that do. The message says which multiple works; change the quantity to match and try again."
+    ),
+    aliases: lists(
+      ["คืนของบางส่วนไม่ได้", "คืนสินค้าได้ไม่ครบ", "คืนบางส่วนไม่ได้", "ต้องคืนครั้งละ"],
+      ["cannot return part", "return in multiples", "partial return refused"]
+    ),
+  },
+  {
     id: "faq.cannot-find-record",
     guideId: "orders.follow-lifecycle",
     question: both("ค้นหา order / payment / shipment ไม่เจอ", "I cannot find an order / payment / shipment"),

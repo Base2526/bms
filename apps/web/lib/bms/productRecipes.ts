@@ -220,7 +220,9 @@ export async function upsertProductRecipe(
         [tenantId, recipeId, active]
       );
     }
-    await client.query(
+    // Only a recipe in use decides how sales leave stock. Saving a draft recipe must not switch a
+    // product that is still counted directly, whose own stock would then stop moving.
+    if (active) await client.query(
       `INSERT INTO bms_product_stock_policies (tenant_id, product_sku, stock_policy)
        VALUES ($1,$2,'RECIPE')
        ON CONFLICT (tenant_id, product_sku) DO UPDATE SET

@@ -1,5 +1,6 @@
 import type { PoolClient } from "pg";
 import { consumeOrderLotsInTx } from "./orderLots";
+import { LIVE_ORDER_STOCK } from "./keptSaleLines";
 import { recordOrderMovements } from "./movements";
 
 /** Consume a reserved order once, including its lot evidence and stock ledger. Caller owns the tenant transaction. */
@@ -12,7 +13,7 @@ export async function consumeReservedOrderStockInTx(
   const result = await client.query<{ expected_count: string; updated_count: string }>(
     `WITH expected AS (
        SELECT tenant_id, location_id, product_sku, size, SUM(qty)::integer AS qty
-         FROM bms_order_stock_lines
+         FROM ${LIVE_ORDER_STOCK} live
         WHERE tenant_id = $1 AND order_id = $2
         GROUP BY tenant_id, location_id, product_sku, size
      ), updated AS (

@@ -33,12 +33,13 @@ export function operatorMessage(error: unknown, t: Translate, action: "read" | "
     case "RESTAURANT_LAUNCH_PLAN_NOT_FOUND": case "RESTAURANT_LAUNCH_SCENARIO_NOT_FOUND":
       return t("operator_message.refresh");
     case "RESTAURANT_LAUNCH_INVALID_INPUT": case "RESTAURANT_BASELINE_INVALID_RANGE": return t("operator_message.check_input");
-    case "FORBIDDEN": case "VALUATION_FORBIDDEN": case "COST_ALLOCATION_FORBIDDEN": case "NET_PROFIT_FORBIDDEN":
+    case "FORBIDDEN": case "SALES_EVIDENCE_FORBIDDEN": case "VALUATION_FORBIDDEN": case "COST_ALLOCATION_FORBIDDEN": case "NET_PROFIT_FORBIDDEN":
       return t("operator_message.permission");
     case "MENU_PROFIT_ALL_BRANCH_ACCESS_REQUIRED": case "BUNDLE_PUBLISH_ALL_BRANCH_ACCESS_REQUIRED":
     case "PRICE_PUBLISH_ALL_BRANCH_ACCESS_REQUIRED": case "COST_ALLOCATION_ALL_BRANCH_ACCESS_REQUIRED":
     case "COST_ALL_BRANCH_ACCESS_REQUIRED":
     case "NET_PROFIT_ALL_BRANCH_ACCESS_REQUIRED": return t("operator_message.all_branches");
+    case "SALES_EVIDENCE_CURRENCY_REVIEW_REQUIRED":
     case "STORE_CURRENCY_REQUIRED": case "VALUATION_CURRENCY_REVIEW_REQUIRED": case "COST_ALLOCATION_CURRENCY_REVIEW_REQUIRED":
     case "NET_PROFIT_CURRENCY_REVIEW_REQUIRED": case "PRICE_PUBLISH_CURRENCY_REVIEW_REQUIRED":
       return t("operator_message.currency");
@@ -54,6 +55,7 @@ export function operatorMessage(error: unknown, t: Translate, action: "read" | "
       return t("operator_message.limit");
     case "COST_ALLOCATION_INVALID_AMOUNT": case "VALUATION_INVALID_AMOUNT": case "PRICE_PUBLISH_INVALID_BRANCH_PRICE":
     case "PRICE_PUBLISH_PRICE_LIMIT": return t("operator_message.amount");
+    case "PRICE_PUBLISH_PRICE_REQUIRED": return t("operator_message.price_above_zero");
     case "COST_ALLOCATION_SOURCE_REVIEW_REQUIRED": return t("operator_message.allocation_source");
     case "COST_ALLOCATION_TARGET_NOT_FOUND": return t("operator_message.allocation_target");
     case "VALUATION_FISH_BALANCE_REVIEW_REQUIRED": case "VALUATION_FISH_MOVEMENT_INVALID":
@@ -99,7 +101,8 @@ export function operatorMessage(error: unknown, t: Translate, action: "read" | "
     case "BELOW_MOQ": return t("operator_message.purchase_minimum");
     case "REASON_REQUIRED": return t("operator_message.purchase_reason");
     case "VALUATION_INVALID_PAGE": return t("operator_message.refresh");
-    case "SALES_EVIDENCE_INVALID_INPUT": case "BUNDLE_PUBLISH_INVALID_INPUT": case "BUNDLE_PUBLISH_INVALID_SURFACES":
+    case "SALES_EVIDENCE_INVALID_DATE": case "SALES_EVIDENCE_INVALID_RANGE": case "SALES_EVIDENCE_INVALID_LOCATION":
+    case "SALES_EVIDENCE_INVALID_CHANNEL": case "SALES_EVIDENCE_INVALID_INPUT": case "BUNDLE_PUBLISH_INVALID_INPUT": case "BUNDLE_PUBLISH_INVALID_SURFACES":
     case "PRICE_PUBLISH_INVALID_INPUT": case "PRICE_PLAN_INVALID_INPUT": case "MENU_PLAN_INVALID_INPUT":
       return t("operator_message.check_input");
     case "MISSING_COST": case "INVALID_COST_SOURCE": case "LEGACY_RECONSTRUCTED_COST":
@@ -108,6 +111,7 @@ export function operatorMessage(error: unknown, t: Translate, action: "read" | "
     case "BRANCH_WIDE_COST_NOT_CHANNEL_ALLOCATED": return t("operator_message.expense_unknown");
     case "RETURN_COST_IS_QUANTITY_BASIS": case "RETURN_COST_REVERSAL_UNVERIFIED":
       return t("operator_message.return_cost_unknown");
+    case "OPEN_ITEMS_EXCLUDED": return t("operator_message.open_items_excluded");
     case "BUFFET_HEADS_EXCLUDED": return t("operator_message.buffet_heads_excluded");
     case "RETURN_VAT_IS_SALE_ALLOCATION": return t("operator_message.return_vat_basis");
     case "RESERVATION_RELEASE_NOT_RESTOCK": return t("operator_message.reservation_basis");

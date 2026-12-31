@@ -12,7 +12,7 @@ async function result<T>(work:()=>Promise<T>) {
   try { return await work(); } catch(e) {
     const code=e instanceof Error ? e.message : '';
     if (code.endsWith('FORBIDDEN') || code.endsWith('ALL_BRANCH_ACCESS_REQUIRED')) throw new GraphQLError('Forbidden',{extensions:{code:'FORBIDDEN'}});
-    if (['VALUATION_','PRICE_PUBLISH_','PRICE_PLAN_','SALES_EVIDENCE_','MENU_PROFIT_','BUNDLE_PUBLISH_','MENU_PLAN_','NET_PROFIT_','COST_'].some(p=>code.startsWith(p))) return {status:'REJECTED',errorCode:code};
+    if (['VALUATION_','PRICE_PUBLISH_','PRICE_PLAN_','SALES_EVIDENCE_','MENU_ACTUAL_','MENU_PROFIT_','BUNDLE_PUBLISH_','MENU_PLAN_','NET_PROFIT_','COST_'].some(p=>code.startsWith(p))) return {status:'REJECTED',errorCode:code};
     throw e;
   }
 }

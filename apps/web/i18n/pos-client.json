@@ -282,6 +282,12 @@
   "฿": "฿",
   "ค้นหาชื่อ เบอร์ หรือเลขสมาชิก": "Search name, phone or member number",
   "{v0} แต้ม": "{v0} points",
+  "ครัวใช้ไปแล้ว {v0} แต่ระบบจะตัดสต็อกตอนลูกค้าจ่ายเงิน จำนวน {v1} ที่กรอก รวมของที่ครัวใช้ไปแล้วหรือยัง ถ้านับเฉพาะของที่เหลือบนชั้น แปลว่ายังไม่รวม": "The kitchen has used {v0}, but stock is deducted when the table pays. Does the {v1} you entered include what the kitchen used? If you counted only the shelf, it does not.",
+  "ยังไม่รวม บันทึกเป็น {v0}": "Not included, save {v0}",
+  "รวมแล้ว ใช้ {v0}": "Included, keep {v0}",
+  "เริ่มเทียบยอดสินค้านี้ใหม่": "This item is now compared with today's stock",
+  "ใบนับ {v0} ปรับยอดสินค้านี้ไปแล้ว ถ้าตัวเลขที่กรอกเป็นของที่นับไว้ก่อนหน้านั้น ให้นับของบนชั้นใหม่แล้วกรอกอีกครั้ง": "Count {v0} has already adjusted this item. If you counted before that, count the shelf again and enter the new figure.",
+  "มีโต๊ะที่ยังไม่จ่ายเงินใช้สินค้านี้อยู่": "Unpaid tables are still using this item",
   "ขอ {v0} · หักได้จริง {v1} แต้ม": "Requested {v0} · Applied {v1} points",
   "ใช้ได้ {v0} แต้ม": "{v0} points available",
   "เลือกสมาชิกก่อนใช้แต้ม": "Select a member to use points",
@@ -3896,5 +3902,14 @@
   "ของที่รับคืนจะกลับเข้าสต็อกพร้อมขาย ถ้าขายต่อไม่ได้ ให้แยกไว้และแจ้งหัวหน้าให้ตัดออกที่หน้าของเสีย": "Returned goods go back into sellable stock. If they cannot be sold, set them aside and ask a supervisor to remove them on the Wastage page",
   "{v0} หมดอายุไปแล้ว ตรวจวันบนฉลากอีกครั้ง ต้องการรับเข้าสต็อกต่อไหม": "{v0} already expired. Check the date on the label. Receive into stock anyway?",
   "ยอด ฿{v0} · ยังมีช่องทางที่ต้องคืนเงินจริงให้ลูกค้า": "Amount ฿{v0} · Some of it still has to be returned to the customer",
-  "มีสินค้าที่หมดอายุแล้ว": "Some goods have already expired"
+  "มีสินค้าที่หมดอายุแล้ว": "Some goods have already expired",
+  "ยังไม่ได้ขายและไม่ได้ตัดสต็อก เพราะจำนวนกับมูลค่าสต็อกของวัตถุดิบไม่ตรงกัน — แจ้งผู้จัดการให้ตรวจที่หน้ามูลค่าสต็อก (รหัส {v0})": "Nothing was sold and no stock moved, because the quantity and value of an ingredient do not match. Ask a manager to check the stock value page (code {v0})",
+  "{v0}: ต้องขายครั้งละ {v2} หรือจำนวนที่หารด้วย {v2} ลงตัว เพราะสูตรแบ่ง {v1} ต่อหน่วยไม่ลงตัว — เปลี่ยนจำนวน หรือให้ผู้จัดการแก้สูตรที่หน้ารูปแบบสต็อก": "{v0}: sell {v2} at a time, or a multiple of {v2}, because the recipe does not split {v1} evenly per unit — change the quantity, or ask a manager to fix the recipe on the stock models page",
+  "{v0}: ยังไม่มีสูตรที่เปิดใช้ — ให้ผู้จัดการเปิดใช้สูตรที่หน้ารูปแบบสต็อกก่อนขาย": "{v0}: no recipe is switched on — ask a manager to activate one on the stock models page before selling",
+  "{v0}: ตัวเลือก {v1} เอาวัตถุดิบออกหมดทั้งเมนู — เอาตัวเลือกออก หรือให้ผู้จัดการแก้ตัวเลือก": "{v0}: option {v1} removes every ingredient — remove the option, or ask a manager to fix it",
+  "{v0}: ตัวเลือกที่เลือกลด {v1} มากกว่าที่สูตรใช้ — เอาตัวเลือกออก หรือให้ผู้จัดการแก้ตัวเลือก": "{v0}: the chosen option takes out more {v1} than the recipe uses — remove the option, or ask a manager to fix it",
+  "{v0}: ตัวเลือก {v1} ถูกปิดหรือลบแล้ว — ลบรายการแล้วเลือกเมนูใหม่": "{v0}: option {v1} was switched off or deleted — remove the line and choose the dish again",
+  "{v0}: ตัวเลือก {v1} เปลี่ยนวัตถุดิบ แต่เมนูนี้ไม่ได้ใช้สูตร — เอาตัวเลือกออก หรือให้ผู้จัดการแก้ที่หน้ารูปแบบสต็อก": "{v0}: option {v1} changes ingredients but this item has no recipe — remove the option, or ask a manager to fix it on the stock models page",
+  "{v0}: ต้องเลือก “{v1}” อย่างน้อย {v2} อย่าง": "{v0}: choose at least {v2} from “{v1}”",
+  "{v0}: เลือก “{v1}” ได้ไม่เกิน {v2} อย่าง": "{v0}: choose no more than {v2} from “{v1}”"
 }

@@ -36,7 +36,7 @@ test("inventory PostgreSQL SQL, RLS, partial receipts, migrations and exact fore
       CREATE TABLE bms_order_stock_lines(tenant_id uuid, order_id uuid, location_id uuid, product_sku text, size text, qty int, order_item_id bigint);
       CREATE TABLE bms_order_items(tenant_id uuid, id bigint, qty int);
       CREATE TABLE bms_pos_returns(tenant_id uuid, id uuid, order_id uuid, note text, is_void boolean NOT NULL DEFAULT false);
-      CREATE TABLE bms_pos_return_items(tenant_id uuid, pos_return_id uuid, order_item_id bigint, qty int);
+      CREATE TABLE bms_pos_return_items(tenant_id uuid, pos_return_id uuid, order_item_id bigint, qty int, cancellation_cause text);
       CREATE TABLE bms_stock_transfer_items(tenant_id uuid, transfer_id uuid, product_sku text, size text, qty int);
       CREATE TABLE bms_purchase_orders(tenant_id uuid, id uuid, supplier_id uuid, status text, created_at timestamptz, updated_at timestamptz, PRIMARY KEY(tenant_id,id));
       CREATE TABLE bms_purchase_order_items(tenant_id uuid, id bigint, po_id uuid, product_sku text, size text, qty_ordered int, qty_received int, unit_cost numeric);
@@ -98,7 +98,7 @@ test("inventory PostgreSQL SQL, RLS, partial receipts, migrations and exact fore
     const db = { getClient: async () => ({ query: client.query.bind(client), release() {} }) };
     const tenantModule = load("tenant", {});
     const evidence = load("inventoryEvidenceRead", { "@/lib/db": db, "./tenant": tenantModule });
-    const deps = { "@/lib/db": db, "./tenant": tenantModule, "./inventoryEvidenceRead": evidence,
+    const deps = { "@/lib/db": db, "./tenant": tenantModule, "./keptSaleLines": load("keptSaleLines", {}), "./inventoryEvidenceRead": evidence,
       "./tenantQuery": load("tenantQuery", { "@/lib/db": db, "./tenant": tenantModule }),
       "./forecastQuality": load("forecastQuality", {}), "./lotQuality": load("lotQuality", { "./operationQualityDispatch": {} }) };
     const service = load("inventoryIntelligence", deps);

@@ -25,6 +25,8 @@ import bcrypt from "bcryptjs";
 import type { PoolClient, QueryResult, QueryResultRow } from "pg";
 import { isPosPinValid } from "@pos-core/posPin";
 import { getClient, query } from "@/lib/db";
+import { divisibleReturnStep } from "./returnStep";
+import { DEADLOCK_ATTEMPTS, deadlockPause, isDeadlock } from "./stockDeadlock";
 import { beginTenantTx } from "./tenant";
 import { insertAuditInTx } from "./audit";
 import { assertManageablePosAccountInTx } from "./userAdmin";
@@ -36,6 +38,8 @@ import { refreshSessionFromGroupsInTx } from "./boardGameSessionStatus";
 import { createOrder, createOrderInTx, cancelOrder, type OrderItemInput } from "./orders";
 import { parsePosOpenItems, type PosOpenItem } from "./posOpenItems";
 import { resolveStockConsumptionInTx } from "./stockConsumption";
+import { stockRuleRefusal } from "./stockRuleError";
+import type { StockRuleCode, StockRuleParams } from "@/lib/pos/stockRuleText";
 import { cancelKitchenTicketsForOrderInTx, cancelKitchenTicketsForOrderItemsInTx, enqueueKitchenTicketsInTx } from "./kitchen";
 import { cancelPickupQueueForOrderInTx, formatPickupQueueNo } from "./pickupQueue";
 import { parseScaleBarcode } from "./barcode";
@@ -2816,7 +2820,7 @@ export type PosSaleResult =
   | { status: "EMPTY" }
   | { status: "LOT_EXPIRED_OR_SHORT"; sku: string; size: string; sellable: number; requested: number }
   | { status: "INVALID_PACK"; sku: string; packCode: string }
-  | { status: "PAYMENT_FAILED"; reason: string }
+  | { status: "PAYMENT_FAILED"; reason: string; code?: StockRuleCode; params?: StockRuleParams }
   | { status: "OFFLINE_NOT_ALLOWED"; reason: string }
   | {
       status: "PAYMENT_MISMATCH";
@@ -2967,7 +2971,9 @@ async function canonicalizePosSaleLines(
   // ตัวเดียวกับบิลค้าปลีก ถ้าตรึงเป็น RETAIL_POS เมนูที่ร้านเปิดขายแค่ที่โต๊ะ
   // (เทมเพลต PREPARED_MENU ตั้ง RESTAURANT_POS ตัวเดียว) จะสั่งได้ ครัวทำเสร็จ
   // แต่ **คิดเงินไม่ได้** โดยขึ้นเป็น INVALID_PACK ที่อ่านไม่รู้เรื่องหน้าลูกค้า
-  salesSurface: "RETAIL_POS" | "RESTAURANT_POS"
+  salesSurface: "RETAIL_POS" | "RESTAURANT_POS",
+  /** A table's bill: createOrder already checked what was on sale, and the food has been served. */
+  settlingTable = false
 ): Promise<
   | { ok: true; items: OrderItemInput[]; serialLines: CanonicalPosSerialLine[]; offlineRestrictedSku: string | null }
   | { ok: false; sku: string; packCode: string }
@@ -3039,9 +3045,9 @@ async function canonicalizePosSaleLines(
             WHERE tenant_id = p.tenant_id
               AND product_sku = p.sku
               AND upper(pack_code) = $4
-              AND active
+              AND (active OR $7::boolean)
               AND (size IS NULL OR upper(size) = upper($5))
-            ORDER BY (size IS NOT NULL) DESC
+            ORDER BY active DESC, (size IS NOT NULL) DESC
             LIMIT 1
          ) k ON TRUE
          LEFT JOIN bms_product_packs sized_base
@@ -3056,12 +3062,12 @@ async function canonicalizePosSaleLines(
           AND shared_base.is_base AND shared_base.active
         WHERE p.tenant_id = $1
           AND p.sku = $2
-          AND p.active
-          AND EXISTS (
-            SELECT 1 FROM bms_product_sales_surfaces surface
-             WHERE surface.tenant_id = p.tenant_id AND surface.product_sku = p.sku
-               AND surface.surface = $6 AND surface.enabled
-          )
+          AND ($7::boolean OR (p.active
+            AND EXISTS (
+              SELECT 1 FROM bms_product_sales_surfaces surface
+               WHERE surface.tenant_id = p.tenant_id AND surface.product_sku = p.sku
+                 AND surface.surface = $6 AND surface.enabled
+            )))
           AND (EXISTS (
             SELECT 1 FROM bms_inventory i
              WHERE i.tenant_id = p.tenant_id
@@ -3070,10 +3076,10 @@ async function canonicalizePosSaleLines(
                AND upper(i.size) = upper($5)
           ) OR p.is_bundle OR sp.stock_policy IN ('RECIPE', 'NON_STOCK'))
         LIMIT 1`,
-      [tenantId, sku, locationId, packCode, size, salesSurface]
+      [tenantId, sku, locationId, packCode, size, salesSurface, settlingTable]
     );
     const row = res.rows[0];
-    if (!row || (packCode !== "BASE" && !row.pack_code)) {
+    if (!row || (packCode !== "BASE" && !row.pack_code && !settlingTable)) {
       return { ok: false, sku, packCode };
     }
     if (row.is_bundle || row.serial_tracked
@@ -3707,9 +3713,17 @@ async function fulfilPosOrderInTx(
   // view ไม่ใช่ตารางตรง ๆ (8.8) — ส่วนประกอบของสินค้าชุดที่เป็นสินค้ามีล็อตต้องถูก
   // ตัดล็อตด้วย · ถ้าอ่านตารางตรง ๆ สต็อกจะลด (view ถูกใช้ข้างบนแล้ว) แต่ล็อตไม่ลด
   // แล้วยอดล็อตกับยอดสต็อกแยกกันเงียบ ๆ จนกว่าจะมีคนไปกระทบยอด
-  const items = await client.query<{ id: string; location_id: string; product_sku: string; size: string; qty: number }>(
-    `SELECT order_item_id AS id, location_id, product_sku, size, qty
-       FROM bms_order_stock_lines WHERE tenant_id = $1 AND order_id = $2`,
+  // บิลโต๊ะตัดสินวันหมดอายุจากวันที่ส่งครัว ไม่ใช่วันที่จ่ายเงิน — โต๊ะที่นั่งข้ามเที่ยงคืน
+  // ใช้วัตถุดิบไปแล้วตั้งแต่เมื่อวาน ถ้าใช้วันนี้ ล็อตที่เพิ่งหมดอายุจะทำให้คิดเงินไม่ได้
+  const items = await client.query<{ id: string; location_id: string; product_sku: string; size: string; qty: number; used_on: string }>(
+    `SELECT stock.order_item_id AS id, stock.location_id, stock.product_sku, stock.size, stock.qty,
+            (COALESCE(sent.sent_at, now()) AT TIME ZONE 'Asia/Bangkok')::date::text AS used_on
+       FROM bms_order_stock_lines stock
+       LEFT JOIN bms_order_items sold ON sold.tenant_id = stock.tenant_id AND sold.id = stock.order_item_id
+       LEFT JOIN bms_restaurant_check_items sent
+         ON sent.tenant_id = sold.tenant_id AND sent.id = sold.restaurant_check_item_id AND sent.status = 'SENT'
+      WHERE stock.tenant_id = $1 AND stock.order_id = $2
+      ORDER BY used_on, stock.order_item_id, stock.product_sku, stock.size`,
     [tenantId, orderId]
   );
   for (const it of items.rows) {
@@ -3723,11 +3737,11 @@ async function fulfilPosOrderInTx(
     const lots = await client.query<{ id: string; qty: number }>(
       `SELECT id, qty FROM bms_inventory_lots
         WHERE tenant_id = $1 AND location_id = $2 AND product_sku = $3 AND size = $4
-          AND qty > 0 AND (expiry_date IS NULL OR expiry_date >= (now() AT TIME ZONE 'Asia/Bangkok')::date)
+          AND qty > 0 AND (expiry_date IS NULL OR expiry_date >= $5::date)
           AND ${usableLotSql('bms_inventory_lots')}
         ORDER BY expiry_date NULLS LAST, received_at
         FOR UPDATE`,
-      [tenantId, it.location_id, it.product_sku, it.size]
+      [tenantId, it.location_id, it.product_sku, it.size, it.used_on]
     );
     for (const lot of lots.rows) {
       if (remaining <= 0) break;
@@ -4016,7 +4030,8 @@ export async function recordPosSale(input: PosSaleInput): Promise<PosSaleResult>
     tenantId,
     shift.location_id,
     input.lines,
-    input.restaurantCheckId ? "RESTAURANT_POS" : input.salesSurface ?? "RETAIL_POS"
+    input.restaurantCheckId ? "RESTAURANT_POS" : input.salesSurface ?? "RETAIL_POS",
+    !!input.restaurantCheckId
   );
   if (!canonical.ok) return { status: "INVALID_PACK", sku: canonical.sku, packCode: canonical.packCode };
   if (input.offlineTenderedAt && canonical.offlineRestrictedSku) {
@@ -4149,7 +4164,7 @@ export async function recordPosSale(input: PosSaleInput): Promise<PosSaleResult>
     }
     lotLines = [...grouped.values()];
   } catch (error) {
-    return { status: "PAYMENT_FAILED", reason: error instanceof Error ? error.message : "คำนวณ Stock ไม่สำเร็จ" };
+    return { status: "PAYMENT_FAILED", ...stockRuleRefusal(error) };
   }
   const lotCheck = await checkSellableLots(tenantId, shift.location_id, lotLines);
   if (!lotCheck.ok) {
@@ -6055,7 +6070,7 @@ export async function processPosReturn(input: {
     causes: Array<{ orderItemId: string | number; cause: RestaurantCancellationCause }>;
     merchantAbsorbApprovedByUserId?: string | null;
   };
-}): Promise<PosPartialReturnResult> {
+}, attempt = 1): Promise<PosPartialReturnResult> {
   // The shift is this server's state, not part of the request: a retry after the next shift opened is
   // still the same refund, so a replay is hashed with the shift the first attempt was saved in.
   const requestHashIn = (shiftId: string | null) => crypto.createHash("sha256").update(JSON.stringify({
@@ -6434,6 +6449,17 @@ export async function processPosReturn(input: {
       if (line.packQty > remaining) {
         await client.query("ROLLBACK");
         return { status: "RETURN_QTY_EXCEEDED", orderItemId: line.orderItemId, remaining, requested: line.packQty };
+      }
+      // A recipe that makes 2 bowls from 3 eggs cannot give back one bowl's eggs. Say which quantity works.
+      const consumed = await client.query<{ qty: number }>(
+        `SELECT qty FROM bms_order_stock_lines WHERE tenant_id = $1 AND order_id = $2 AND order_item_id = $3`,
+        [input.tenantId, input.orderId, item.id]
+      );
+      const step = divisibleReturnStep(originalPackQty, consumed.rows.map((row) => Number(row.qty)));
+      if (line.packQty % step !== 0) {
+        await client.query("ROLLBACK");
+        return { status: "STOCK_REVIEW_REQUIRED",
+          reason: `${item.product_sku} ต้องคืนครั้งละ ${step} หน่วย เพราะวัตถุดิบต่อหน่วยแบ่งไม่ลงตัว / Return ${item.product_sku} in multiples of ${step}; its ingredients do not divide evenly.` };
       }
     }
 
@@ -7302,6 +7328,13 @@ export async function processPosReturn(input: {
   } catch (err) {
     if (!clientReleased) {
       try { await client.query("ROLLBACK"); } catch {}
+      if (isDeadlock(err) && attempt < DEADLOCK_ATTEMPTS) {
+        // Nothing was saved. The same key makes the repeat the same return.
+        client.release();
+        clientReleased = true;
+        await deadlockPause(attempt);
+        return processPosReturn(input, attempt + 1);
+      }
     }
     throw err;
   } finally {

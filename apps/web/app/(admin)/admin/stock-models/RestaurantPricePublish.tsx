@@ -4,6 +4,7 @@ import { operatorMessage } from "@/lib/operatorMessage";
 import { gql, useApolloClient, useQuery } from "@apollo/client";
 import { Alert, Button, Form, Input, InputNumber, Modal, Select, Typography } from "antd";
 import { useState } from "react";
+import { shopDateTime } from "@/lib/date";
 import { useI18n } from "@/lib/i18nContext";
 import { useBmsPermissions } from "@/app/hooks/useBmsPermissions";
 import type { PricePlanInput } from "@/lib/bms/restaurantPricePlanning";
@@ -14,7 +15,7 @@ const CANCEL_WINDOW=gql`mutation CancelBranchPriceWindow($id:ID!){bmsCancelBranc
 type InputValues={mode:string;quantity:number;packCode?:string;locationId?:string;salesSurface?:string;startsAt?:string;endsAt?:string};
 type Snapshot={sku:string;size:string;price:number;quantity:number;mode:string;packs:unknown[];promotions:unknown[];tiers:unknown[];locationId:string|null;salesSurface:string|null;startsAt:string|null;endsAt:string|null;branchPriceWindows:Array<{id:string;price:string;starts_at:string;ends_at:string|null}>};
 export default function RestaurantPricePublish({plan,scenarioIndex}:{plan:PricePlanInput;scenarioIndex:number}) {
-  const {t}=useI18n(),{can}=useBmsPermissions(),client=useApolloClient();
+  const {t,lang}=useI18n(),{can}=useBmsPermissions(),client=useApolloClient();
   const [form]=Form.useForm();
   const locations=useQuery(LOCATIONS);
   const mode=Form.useWatch('mode',form)??'BASE';
@@ -74,10 +75,10 @@ export default function RestaurantPricePublish({plan,scenarioIndex}:{plan:PriceP
       {review&&<section style={{marginTop:16}}>
         <Typography.Paragraph><strong>{review.snapshot.sku} / {review.snapshot.size}</strong><br/>
           {t('restaurant_actual.qty')}: {review.snapshot.quantity}<br/>{t('restaurant_actual.sale_price')}: ฿{review.snapshot.price}</Typography.Paragraph>
-        <Typography.Paragraph>{<>{t('restaurant_actual.branch')}: {locations.data?.bmsLocations?.find((l:{id:string})=>l.id===review.snapshot.locationId)?.name??t('restaurant_actual.all_branches')} · {review.snapshot.salesSurface??t('restaurant_actual.all_surfaces')}<br/>{review.snapshot.startsAt??t('restaurant_actual.immediately')} → {review.snapshot.endsAt??t('restaurant_actual.no_end')}<br/></>}
+        <Typography.Paragraph>{<>{t('restaurant_actual.branch')}: {locations.data?.bmsLocations?.find((l:{id:string})=>l.id===review.snapshot.locationId)?.name??t('restaurant_actual.all_branches')} · {review.snapshot.salesSurface??t('restaurant_actual.all_surfaces')}<br/>{review.snapshot.startsAt?shopDateTime(review.snapshot.startsAt,lang):t('restaurant_actual.immediately')} → {review.snapshot.endsAt?shopDateTime(review.snapshot.endsAt,lang):t('restaurant_actual.no_end')}<br/></>}
           {t('restaurant_actual.current_rules')}: {review.snapshot.packs.length} / {review.snapshot.tiers.length} / {review.snapshot.promotions.length}</Typography.Paragraph>
         {review.snapshot.branchPriceWindows?.map(window=><Typography.Paragraph key={window.id}>
-          {t('restaurant_actual.sale_price')}: ฿{window.price} · {window.starts_at} → {window.ends_at??t('restaurant_actual.no_end')}
+          {t('restaurant_actual.sale_price')}: ฿{window.price} · {shopDateTime(window.starts_at,lang)} → {window.ends_at?shopDateTime(window.ends_at,lang):t('restaurant_actual.no_end')}
           <Button danger size="small" disabled={busy} onClick={()=>void cancelWindow(window.id)}>{t('restaurant_actual.cancel_window')}</Button>
         </Typography.Paragraph>)}
         <Button type="primary" loading={busy} onClick={()=>void publish()}>{t('restaurant_actual.publish_confirm')}</Button>

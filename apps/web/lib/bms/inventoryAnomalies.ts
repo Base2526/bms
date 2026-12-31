@@ -1,4 +1,5 @@
 import { readInventoryEvidence } from "./inventoryEvidenceRead";
+import { LIVE_ORDER_STOCK } from "./keptSaleLines";
 
 export type InventoryAnomalyCode =
   | "RESERVATION_UNATTRIBUTED"
@@ -44,7 +45,7 @@ export async function getInventoryAnomalies(input: {
     client.query<any>(
       `WITH attributed AS (
          SELECT sl.location_id,sl.product_sku,sl.size,SUM(sl.qty)::int qty
-           FROM bms_order_stock_lines sl JOIN bms_orders o ON o.tenant_id=sl.tenant_id AND o.id=sl.order_id
+           FROM ${LIVE_ORDER_STOCK} sl JOIN bms_orders o ON o.tenant_id=sl.tenant_id AND o.id=sl.order_id
           WHERE sl.tenant_id=$1 AND o.status IN ('PENDING','PAID','PACKING')
           GROUP BY sl.location_id,sl.product_sku,sl.size
        )

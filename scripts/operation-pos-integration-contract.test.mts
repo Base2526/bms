@@ -100,6 +100,7 @@ for (const action of ["sendStockTransfer", "receiveStockTransfer", "applyStockCo
         assert.equal(params?.[0], "tenant");
         if (sql.includes("FROM bms_stock_transfers")) return rows([{ status: action === "sendStockTransfer" ? "DRAFT" : "IN_TRANSIT", from_location: "source", to_location: "destination", transfer_no: "T" }]);
         if (sql.includes("FROM bms_stock_counts")) return rows([{ status: "DRAFT", location_id: "source", count_no: "C" }]);
+        if (sql.includes("FROM bms_stock_count_items mine")) return rows([]);
         if (sql.includes("FROM bms_stock_transfer_items") || sql.includes("FROM bms_stock_count_items")) return rows(["healthy", "held"].map((product_sku, id) => ({ id, product_sku, size: "BASE", qty: 1, snapshot_qty: 10, counted_qty: 9 })));
         if (sql.includes("FROM bms_products p") && sql.includes("policy.stock_policy IN")) {
           assert.deepEqual(params, ["tenant", ["healthy", "held"]]);

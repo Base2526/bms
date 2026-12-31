@@ -223,6 +223,28 @@ export default function StockCountsPage() {
         ? uiText("admin_ui.matches_the_system_843da", { v0: values.sku })
         : uiText("admin_ui.system_counted_difference_5a82c", { v0: values.sku, v1: body.snapshotQty, v2: values.countedQty, v3: body.variance > 0 ? "+" : "", v4: body.variance })
     );
+    if (body.restartedAfterCount) {
+      Modal.warning({
+        title: uiText("admin_ui.count_restarted_title", { v0: values.sku }),
+        content: uiText("admin_ui.count_restarted_body", { v0: body.restartedAfterCount, v1: body.snapshotQty }),
+      });
+    }
+    if (body.openTableQty > 0) {
+      // Only the person who counted knows whether the figure includes food the kitchen already took.
+      const total = values.countedQty + body.openTableQty;
+      Modal.confirm({
+        title: uiText("admin_ui.count_open_tables_title", { v0: values.sku }),
+        content: uiText("admin_ui.count_open_tables_body", { v0: body.openTableQty, v1: values.countedQty }),
+        okText: uiText("admin_ui.count_open_tables_add", { v0: total }),
+        cancelText: uiText("admin_ui.count_open_tables_keep", { v0: values.countedQty }),
+        onOk: async () => {
+          if (await post({
+            action: "item", countId: openId, sku: values.sku.trim(), size: values.size.trim(),
+            countedQty: total, note: values.note?.trim() || null,
+          })) await load();
+        },
+      });
+    }
     itemForm.resetFields();
     itemForm.setFieldsValue({ countedQty: null });
     await load();

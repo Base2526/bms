@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { buildSchema, graphql } from "../apps/web/node_modules/graphql/index.js";
 import { bmsStockCapabilityResolvers } from "../apps/web/graphql/bmsStockCapabilities.ts";
-import { query } from "../apps/web/lib/db.ts";
+import { getClient, query } from "../apps/web/lib/db.ts";
+import { resolveStockConsumptionInTx } from "../apps/web/lib/bms/stockConsumption.ts";
 import { getVariantBasePrice } from "../apps/web/lib/bms/productPacks.ts";
 import { upsertProduct } from "../apps/web/lib/bms/products.ts";
 import { upsertProductRecipe } from "../apps/web/lib/bms/productRecipes.ts";
@@ -214,5 +215,46 @@ test("the GraphQL door needs product.edit and stays inside the caller's shop", a
     });
     const saved = await call(f.ctx(), { commit: true, token: preview.data.bmsImportRecipeWorkbook.previewToken });
     assert.deepEqual([saved.data.bmsImportRecipeWorkbook.status, saved.data.bmsImportRecipeWorkbook.shop.percent], ["IMPORTED", 39.22]);
+  });
+});
+
+test("what differs from the shop is named, and doing what the message says clears it", async () => {
+  await withShop(async (f) => {
+    await ingredient(f, SHRIMP, 0.28, { name: "กุ้งแช่แข็ง" });
+    await query("UPDATE bms_products SET cost_price=NULL WHERE tenant_id=$1 AND sku=$2", [f.tenant, SHRIMP]);
+    const noVat = (code: string) => !code.startsWith("VAT_");
+    const first = await run(f, {}, false);
+    assert.deepEqual(codes(first).filter(noVat), ["NAME_DIFFERS B5", `SHOP_COST_MISSING A5`]);
+    assert.equal(first.shop!.foodCost, null, "an unknown cost is never shown as a figure");
+    const fixed = await run(f, { B5: "กุ้งแช่แข็ง" }, false, { updateCostSkus: [SHRIMP] });
+    assert.deepEqual(codes(fixed).filter(noVat), []); assert.equal(fixed.shop!.foodCost, 50.95);
+  });
+  await withShop(async (f) => {
+    await f.product("SAUCE-ING", 2, 0); await f.product("SAUCE", null, 20);
+    await upsertProductRecipe(f.tenant, { productSku: "SAUCE", size: "BASE", outputQty: 1, active: true, items: [{ sku: "SAUCE-ING", size: "BASE", qty: 1 }] } as any, f.actor);
+    const saved = await confirm(f, {}); assert.equal(saved.status, "IMPORTED");
+    const current = (await query("SELECT id FROM bms_product_recipes WHERE tenant_id=$1 AND product_sku=$2", [f.tenant, MENU])).rows[0];
+    const sauce = (await query("SELECT id FROM bms_product_recipes WHERE tenant_id=$1 AND product_sku='SAUCE'", [f.tenant])).rows[0];
+    await upsertProductRecipe(f.tenant, { id: undefined, productSku: MENU, size: "STD", outputQty: 1, active: true,
+      directItems: [{ sku: SHRIMP, size: "STD", qty: 1 }], subrecipes: [{ recipeId: sauce.id, qty: 1 }] } as any, f.actor);
+    assert.ok(current);
+    const before = await snapshot(f), refused = await run(f, { B21: 3 }, true, { acknowledgeWarnings: true });
+    assert.ok(codes(refused).includes("MENU_HAS_SUBRECIPES B19"), JSON.stringify(codes(refused))); assert.deepEqual(await snapshot(f), before);
+    assert.equal((await run(f, { B19: "NEW-MENU", B21: 4 }, false)).status, "READY", "another menu code is accepted");
+  });
+});
+
+test("an ingredient the shop has switched off still costs and still leaves stock when the menu sells", async () => {
+  await withShop(async (f) => {
+    await ingredient(f, SHRIMP, 0.28);
+    await query("UPDATE bms_products SET active=FALSE WHERE tenant_id=$1 AND sku=$2", [f.tenant, SHRIMP]);
+    const saved = await confirm(f, {}); assert.equal(saved.status, "IMPORTED"); assert.equal(saved.shop!.foodCost, 50.95);
+    assert.equal((await query("SELECT active FROM bms_products WHERE tenant_id=$1 AND sku=$2", [f.tenant, SHRIMP])).rows[0].active, false, "the import does not switch it back on");
+    await query("UPDATE bms_products SET active=TRUE WHERE tenant_id=$1 AND sku=$2", [f.tenant, MENU]); // The person opens the menu for sale.
+    const client = await getClient();
+    try {
+      const { lines } = await resolveStockConsumptionInTx(client, f.tenant, { sku: MENU, size: "STD", qty: 3 } as any);
+      assert.equal(lines.find((line) => line.sku === SHRIMP)!.qty, 402);
+    } finally { client.release(); }
   });
 });

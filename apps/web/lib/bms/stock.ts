@@ -19,6 +19,7 @@ import {
   resolveDefaultLocationIdInTx,
 } from "./locations";
 import { recordMovement } from "./movements";
+import { LIVE_ORDER_STOCK } from "./keptSaleLines";
 import {
   findAlternativeProducts,
   listSellableProducts,
@@ -915,7 +916,7 @@ export async function listVariantReservations(
             l.branch_code,
             d.status AS deposit_status,
             MIN(o.created_at) AS created_at
-       FROM bms_order_stock_lines v
+       FROM ${LIVE_ORDER_STOCK} v
        JOIN bms_orders o
          ON o.tenant_id = v.tenant_id AND o.id = v.order_id
        JOIN bms_order_items oi
@@ -979,7 +980,7 @@ export async function listVariantReservations(
        FROM (
          -- จัดกลุ่มแบบเดียวกับรายการด้านบน: หนึ่งแถวต่อ (บิล x ไซซ์)
          SELECT v.order_id, v.size, SUM(v.qty) AS qty
-           FROM bms_order_stock_lines v
+           FROM ${LIVE_ORDER_STOCK} v
            JOIN bms_orders o
              ON o.tenant_id = v.tenant_id AND o.id = v.order_id
           WHERE v.tenant_id = $1

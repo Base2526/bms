@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
 import { roundToDecimals } from "../apps/web/lib/roundToDecimals.ts";
@@ -51,9 +51,33 @@ test("rounding agrees with integer satang for every amount up to 1,000 baht", ()
   }
 });
 
+test("a comparison with nothing to compare against shows a dash, never 0%", () => {
+  const markup = renderToStaticMarkup(createElement(RoundedStatistic, { title: "", value: "—", precision: 1, suffix: undefined }));
+  assert.match(markup, />—</); assert.doesNotMatch(markup, /0|%/);
+  const page = readFileSync(new URL("../apps/web/app/(admin)/admin/reports/page.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(page, /value=\{\(value as number \| null \| undefined\) \?\? 0\}/);
+  assert.match(page, /suffix=\{value == null \? undefined : "%"\}/);
+});
+
 test("the reports page uses the rounding card, not antd's own", () => {
   const page = readFileSync(new URL("../apps/web/app/(admin)/admin/reports/page.tsx", import.meta.url), "utf8");
   assert.match(page, /import Statistic from "@\/components\/admin\/RoundedStatistic"/);
   const antd = page.match(/import \{([^}]*)\} from "antd"/)![1];
   assert.doesNotMatch(antd, /\bStatistic\b/);
+});
+
+test("no admin screen gives antd's own card a precision, because it cuts instead of rounding", () => {
+  const web = new URL("../apps/web/", import.meta.url), offenders: string[] = [];
+  let checked = 0;
+  for (const folder of ["app/(admin)/", "components/"]) for (const file of readdirSync(new URL(folder, web), { recursive: true, encoding: "utf8" })) {
+    if (!file.endsWith(".tsx") || file.endsWith("RoundedStatistic.tsx")) continue;
+    const source = readFileSync(new URL(folder + file.replaceAll("\\", "/"), web), "utf8");
+    if (!/<Statistic\b/.test(source) || !/\bprecision=/.test(source)) continue;
+    checked++;
+    const antd = [...source.matchAll(/import \{([^}]*)\}\s*from "antd"/g)].map((match) => match[1]).join();
+    // A Statistic from antd is fine for whole numbers; one element with both is not.
+    if (/\bStatistic\b/.test(antd) && [...source.matchAll(/<Statistic\b/g)].some((match) => /\bprecision=/.test(source.slice(match.index).split("/>")[0]))) offenders.push(file);
+  }
+  assert.ok(checked >= 10, `only ${checked} screens were read`);
+  assert.deepEqual(offenders, []);
 });

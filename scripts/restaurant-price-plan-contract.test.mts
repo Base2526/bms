@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
 import ts from "../apps/web/node_modules/typescript/lib/typescript.js";
+import { createRequire } from "node:module";
+import { buildRestaurantLaunchWorkbook } from "../apps/web/lib/bms/restaurantLaunchWorkbook.ts";
 import { normalizePricePlan, calculatePricePlan, type PricePlanInput } from "../apps/web/lib/bms/restaurantPricePlanning.ts";
+const XLSX = createRequire(new URL("../apps/web/package.json", import.meta.url))("xlsx");
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 const id = "00000000-0000-4000-8000-000000000001";
 const scenario = (patch: any = {}) => ({ label: "Retail", price: 100, vatMode: "NONE", vatPercent: 0, gpPercent: 0,
@@ -132,4 +135,27 @@ test("target food cost price is the lowest satang that reaches the target", () =
   const unknown = calculatePricePlan(plan(vat), 40, null)[0]; assert.equal(unknown.targetFoodCostStatus, "INCOMPLETE_COST"); assert.equal(unknown.targetFoodCostPrice, null);
   for (const targetFoodCostPercent of [0, -1, 100.01, 1.001, "35"]) assert.throws(() => normalizePricePlan(plan({ targetFoodCostPercent })), /INVALID_INPUT/);
   assert.ok(!("targetFoodCostPercent" in normalizePricePlan(plan()).scenarios[0]), "existing plans keep their fingerprint");
+});
+
+test("twelve scenarios fit, the thirteenth is refused, and a 100 % platform fee has no price that works", () => {
+  const row = (label: string, gpPercent: number) => ({ label, price: 107, vatMode: "INCLUSIVE", vatPercent: 7, gpPercent, gpBasis: "NET_REVENUE", extraUnitCost: 0, expectedDailyUnits: 10, targetMarginPercent: 20, targetFoodCostPercent: 35 });
+  const plan = (rows: object[]) => ({ recipeId: "11111111-1111-4111-8111-111111111111", assumptionSource: "FAKE", dailyFixedCost: 0, dailyTargetProfit: 0, scenarios: rows }) as any;
+  const many = (count: number) => Array.from({ length: count }, (_, i) => row(`S${i}`, 0));
+  assert.equal(calculatePricePlan(plan(many(12)), 30, 30).length, 12); assert.throws(() => calculatePricePlan(plan(many(13)), 30, 30), /PRICE_PLAN_INVALID_INPUT/);
+  const [none, thirty, all] = calculatePricePlan(plan([row("0", 0), row("30", 30), row("100", 100)]), 30, 30);
+  assert.deepEqual([none.contribution, thirty.contribution, all.contribution], [70, 40, -30]); assert.deepEqual([none.gpAmount, thirty.gpAmount, all.gpAmount], [0, 30, 100]);
+  assert.deepEqual([all.targetPrice, all.targetPriceStatus, all.breakEvenUnits], [null, "UNREACHABLE", null]);
+  assert.deepEqual([none, thirty, all].map((one) => [one.foodCostPercent, one.targetFoodCostPrice]), Array(3).fill([30, 91.72]), "food cost ignores the platform fee");
+  // The suggested price really reaches the target, and one satang less does not.
+  const at = (price: number) => calculatePricePlan(plan([{ ...row("x", 30), price }]), 30, 30)[0];
+  assert.ok(at(91.72).foodCostPercent! <= 35); assert.ok(30 / (91.71 / 1.07) > 0.35);
+});
+
+test("names typed by a person never run as formulas in the price file", () => {
+  const input = { recipeId: "11111111-1111-4111-8111-111111111111", assumptionSource: '=HYPERLINK("http://example.invalid")', dailyFixedCost: 0, dailyTargetProfit: 0,
+    scenarios: ["=1+1", "+cmd", "@SUM(A1)", "-2+3"].map((label) => ({ label, price: 100, vatMode: "NONE", vatPercent: 0, gpPercent: 0, gpBasis: "NET_REVENUE", extraUnitCost: 0 })) } as any;
+  const file = buildRestaurantLaunchWorkbook({ currency: "THB", input: { startMonth: "2026-12", horizonMonths: 12, initialInvestment: null, workingCapitalTarget: null, averageTicket: null, transactionsPerDay: null, openDaysPerMonth: null, monthlyGrowthPercent: null,
+    variableCostPercent: null, oneTimeCostsReviewed: false, monthlyCostsReviewed: false, costs: [], otherFlows: [], assumptionSource: "FAKE" }, menuResult: { input, result: { estimate: {}, scenarios: calculatePricePlan(input, 30, 30) } } });
+  const book = XLSX.read(file, { type: "buffer" }), cells = Object.entries(book.Sheets["ผลเมนูจาก BMS"]).filter(([name]) => !name.startsWith("!")).map(([, cell]) => cell as any);
+  assert.deepEqual(cells.filter((cell) => cell.f || /^[=+@]|^-[^\d]/.test(String(cell.v))), []); assert.equal(cells.filter((cell) => /^'[=+@-]/.test(String(cell.v))).length, 5);
 });
