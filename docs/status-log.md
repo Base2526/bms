@@ -1910,7 +1910,8 @@ already at `FALSE` need their owner's decision. Rules: [pos.md § Blind close](b
 - Bills: an open table can still pay after its dish is switched off or its lot expires; kitchen rounds and cancellations that share
   ingredients wait instead of deadlocking; a second round never promises an expired lot; a batch that cannot be split is refused with the
   quantity that works.
-- Stock counts: two sheets no longer take one loss twice, cooked but unpaid food is explained, and one conflicting item is recounted alone.
+- Orders: a web or chat order with one dish cancelled ships, or cancels, only what is left.
+- Stock counts: two sheets no longer take one loss twice, the screen asks whether the figure includes cooked but unpaid food, and one conflicting item is recounted alone.
   `BmsMobileStockCountActionResult` gained `openTableQty` and `restartedAfterCount`.
 - Reports: cancelled and returned web orders leave nothing behind, best sellers and days of cover count what customers kept, and a month
   that is incomplete names the items responsible. Workbook: `5%` is questioned and a 13th ingredient is refused.
