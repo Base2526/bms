@@ -1934,4 +1934,5 @@ already at `FALSE` need their owner's decision. Rules: [pos.md § Blind close](b
 - Clips 40–42 complete the food cost group: where the 139 baht goes, preparing ingredient prices, units and VAT, and reading the actual cost of
   one sold plate. Viewers watch 40, 41, 20–23, 39, 42; they are filmed after clip 39. Clip 42 sells `FRIEDRICE-02` once on camera, so it must
   not be sold before. Labels were compared with the code. Clip 42 was rehearsed with one real sale in a demo shop without VAT: stock fell by
-  the recipe and the actual cost was 48.52. Opening a table, the 129.91 and 81.39 of a VAT shop, and clips 40 and 41 were not rehearsed.
+  the recipe and the actual cost was 48.52. Clips 40 and 41 were walked through there read-only. Not
+  rehearsed: opening a table, the purchase order scene, and the 39.22%, 129.91 and 81.39 of a VAT shop.
