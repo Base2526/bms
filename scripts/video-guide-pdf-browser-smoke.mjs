@@ -148,6 +148,27 @@ try {
     await page.keyboard.press('Escape');
     assert.equal(await guide.locator('#pdf').isVisible(), false);
     assert.equal(await frame.evaluate(() => localStorage.length), 0);
+
+    // The set-up list opens one job at a time: the first one not done, then the next after a tick.
+    const jobsOpen = () => guide.locator('.prep > .task').evaluateAll(rows => rows.flatMap((row, i) => row.querySelector('details').open ? [i] : []));
+    assert.deepEqual(await jobsOpen(), [0], `${name}: the first job is open`);
+    await guide.locator('.prep > .task input').first().check();
+    assert.deepEqual(await jobsOpen(), [1], `${name}: a tick closes it and opens the next`);
+    assert.equal(await frame.evaluate(() => Object.keys(JSON.parse(localStorage.getItem('bms-demo-prep'))).length), 1, 'the tick is saved');
+    await frame.evaluate(() => { location.hash = '#clip-8-prep'; });
+    await frame.evaluate(() => { location.hash = '#clip-7-prep'; });
+    assert.deepEqual(await jobsOpen(), [1], `${name}: coming back continues from there`);
+    const wide = await frame.evaluate(async all => {
+      const found = [];
+      for (let n = 1; n <= all; n += 1) for (const tab of ['', '-prep']) {
+        location.hash = `#clip-${n}${tab}`;
+        await new Promise(resolve => { setTimeout(resolve, 20); });
+        document.querySelectorAll('#board details').forEach(x => { x.open = true; });
+        if (document.documentElement.scrollWidth > innerWidth) found.push(n + tab);
+      }
+      return found;
+    }, ALL);
+    assert.deepEqual(wide, [], `${name}: no clip runs off the side`);
     assert.deepEqual(errors, [], `${name}: no script or policy error`);
     await context.close();
   }
