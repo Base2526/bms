@@ -46,6 +46,8 @@ test("the page and its content both require a verified platform admin", () => {
   assert.ok(guard > 0 && guard < refuse && refuse < send);
 });
 
+type FlowBox = [scene: number, label: string, value: string, key?: 1];
+
 /** The clips and set-up tasks as the page's own script builds them. */
 function guideData() {
   const source = read("content/video-guide.html").replace(/\r\n/g, "\n");
@@ -54,8 +56,11 @@ function guideData() {
     assert.ok(start > 0 && end > start, `${from} is in the page`);
     return source.slice(start, end);
   };
-  const script = part("const C=[", "\nconst I=") + "\nconst FIRST=[];\n" + part("const PA=[", "/* ---------- จับคู่งานเตรียมกับคลิป");
-  return new Function(`${script}\nreturn { clips: C, rounds: PH };`)() as {
+  const script = part("const C=[", "\nconst I=") + "\nconst FIRST=[];\n" + part("const PA=[", "/* ---------- จับคู่งานเตรียมกับคลิป")
+    + part("const SERIES=", "const fbox=");
+  return new Function(`${script}\nreturn { clips: C, rounds: PH, series: SERIES, flows: FLOW };`)() as {
+    series: [number, string, string][];
+    flows: Record<string, { lanes: FlowBox[][]; end?: FlowBox[]; iff?: [string, FlowBox[], 1?] }>;
     clips: { t: string; f: [string, string, string, [string, string, { k?: string[]; v?: string }?][], Record<string, string>][] }[];
     rounds: { i: { t: string; a: any[] }[] }[];
   };
@@ -106,4 +111,29 @@ test("the two Excel files of clip 39 still give what its script says", () => {
   assert.deepEqual(["INGREDIENTS", "Q_FACTOR", "FOOD_COST", "FOOD_COST_PERCENT", "TARGET_PRICE"].map(shown), [48.52, 2.43, 50.95, 39.22, 155.77]);
   const clip = JSON.stringify(guideData().clips[38]);
   for (const value of ["พบ 4 จุดที่ต้องแก้", "ตรงกันครบ 10 บรรทัด", "50.95", "39.22", "155.77"]) assert.ok(clip.includes(value), value);
+});
+
+test("the food cost diagrams show the figures of their own script", () => {
+  const { clips, flows, series } = guideData();
+  assert.deepEqual(Object.keys(flows).map(Number), [20, 21, 22, 23, 39]);
+  assert.deepEqual(series.map((item) => item[0]), [20, 21, 22, 23, 39]);
+  const numbers = (text: string) => text.replace(/,/g, "").match(/\d+(?:\.\d+)?/g)?.map(Number) ?? [];
+  // Steps the presenter does not say aloud; each is worked out again here.
+  const cents = (value: number) => Math.round(value * 100) / 100;
+  const worked: Record<string, number[]> = { 23: [cents(139 / 1.07), cents(179 / 1.07), cents(56.79 + 53.7 + 5)] };
+  assert.deepEqual(worked[23], [129.91, 167.29, 115.49]);
+  assert.equal(cents(139 / 1.07 - 56.79), 73.12);
+  assert.equal(cents(179 / 1.07 - 115.49), 51.8);
+  for (const [clip, flow] of Object.entries(flows)) {
+    const script = clips[Number(clip) - 1];
+    const known = new Set([...numbers(JSON.stringify(script)), ...(worked[clip] ?? [])]);
+    const boxes = [...flow.lanes.flat(), ...(flow.end ?? []), ...(flow.iff?.[1] ?? [])];
+    assert.ok(boxes.some((box) => box[3]), `clip ${clip} marks its result`);
+    for (const [scene, label, value] of boxes) {
+      assert.ok(script.f[scene - 1], `clip ${clip} has scene ${scene}`);
+      for (const figure of numbers(`${label} ${value}`)) assert.ok(known.has(figure), `clip ${clip} scene ${scene}: ${figure} is in the script`);
+    }
+    const result = series.find((item) => item[0] === Number(clip))![2];
+    for (const figure of numbers(result)) assert.ok(known.has(figure), `clip ${clip} result ${figure}`);
+  }
 });

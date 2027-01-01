@@ -27,7 +27,7 @@ h1 a{color:inherit;text-decoration:none}
 main{display:grid;grid-template-columns:minmax(0,1fr);gap:24px;padding:32px max(4vw,16px) 64px}
 main.home nav,main.home #pickbox{display:none}
 #board,#foot{max-width:820px}
-#board a:not(.go,.shot,.tabs a){color:var(--leaf)}
+#board a:not(.go,.shot,.tabs a,.series a){color:var(--leaf)}
 /* เมนูซ้าย: เปิดเฉพาะรอบที่ดูอยู่ */
 nav{display:none;font-size:15px}
 nav details{border-bottom:1px solid var(--line)}
@@ -126,6 +126,37 @@ h2{font-size:clamp(23px,2.6vw,30px);line-height:1.3}
 table{border-collapse:collapse;width:100%;min-width:600px}
 th,td{text-align:left;vertical-align:top;padding:9px 14px 9px 0;border-bottom:1px solid var(--line)}
 th{font-weight:600;border-bottom:1px solid var(--soft);white-space:nowrap}
+/* ผังของคลิป */
+.flow{margin:0 0 28px}
+.flow>summary{font-size:19px;font-weight:600;cursor:pointer;min-height:40px}
+.series{list-style:none;margin:8px 0 22px;padding:0;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));border-bottom:1px solid var(--line)}
+.series a{display:block;height:100%;padding:8px 10px 10px 0;text-decoration:none;font-size:15px;line-height:1.45;margin-bottom:-1px}
+#board .series a{color:var(--soft)}
+.series b{display:block;font-weight:600;font-size:17px;color:var(--ink);font-variant-numeric:tabular-nums}
+.series a[aria-current]{border-bottom:2px solid var(--leaf)}
+#board .series a[aria-current],.series a[aria-current] b{color:var(--leaf)}
+.fx{display:flex;align-items:stretch}
+.fx .lanes{display:grid;gap:12px;flex:var(--n) 1 0}
+.lane{display:flex;align-items:stretch;flex:var(--n) 1 0}
+.fb{flex:1 1 0;display:block;position:relative;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);text-align:left;font-size:15px;line-height:1.45;font-weight:400;color:var(--ink)}
+.fb+.fb,.lanes+.lane{margin-left:30px}
+.fb small{display:block;font-size:14px;color:var(--soft)}
+.fb b{display:block;font-size:18px;line-height:1.4;font-weight:600;font-variant-numeric:tabular-nums}
+.fb.key{border-color:var(--leaf);background:var(--tint)}
+.fb.key b{color:var(--leaf)}
+:is(.fb+.fb,.lanes+.lane>.fb:first-child)::before{content:"→";position:absolute;right:100%;top:50%;width:30px;margin-top:-.75em;text-align:center;font-size:18px;line-height:1.5;color:var(--soft)}
+.lanes:has(.lane+.lane):not(:last-child){padding-right:12px;border-right:1px solid var(--soft)}
+.iff{margin-top:16px;padding-top:14px;border-top:1px dashed var(--line)}
+.iff>p{margin-bottom:8px;color:var(--redtext);font-size:15px}
+.iff .fb b{font-size:16px}
+.alt .fb::before{content:none!important}
+.alt .fb+.fb{margin-left:12px}
+@media screen and (max-width:699px){.series{grid-template-columns:minmax(0,1fr);border:0}.series a{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;margin:0;padding:7px 8px;border-bottom:1px solid var(--line)}.series a[aria-current]{background:var(--tint);border-bottom:1px solid var(--line)}.series b{font-size:16px;order:2}.fx,.lane{flex-direction:column}.fx .lanes,.lane,.fb{flex:none}.fb+.fb,.lanes+.lane{margin:30px 0 0}:is(.fb+.fb,.lanes+.lane>.fb:first-child)::before{content:"↓";right:auto;left:0;top:auto;bottom:100%;width:100%;margin:0;line-height:30px}.alt .fb+.fb{margin:10px 0 0}.lanes{gap:16px}.lane+.lane{border-top:1px dashed var(--soft);padding-top:16px}.lanes:has(.lane+.lane):not(:last-child){padding:0 0 12px;border:0;border-bottom:1px solid var(--soft)}}
+#paper .flow{margin-bottom:12pt;break-inside:avoid}
+#paper .fb{font-size:10.5pt;padding:6pt 8pt}
+#paper .fb small{font-size:9.5pt}
+#paper .fb b{font-size:12pt}
+#paper .iff>p{color:#b92b1b;font-size:11pt}
 /* แท็บถ่ายและบทพูด */
 .note{display:grid;gap:16px 32px;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));margin-bottom:28px}
 .note h3{font-size:15px;font-weight:500;color:var(--soft)}
@@ -270,7 +301,7 @@ th{font-weight:600;border-bottom:1px solid var(--soft);white-space:nowrap}
 #paper .mind{background:#fff0a6;padding:5pt 9pt;margin-top:5pt;break-inside:avoid}
 #paper .sign{display:grid;grid-template-columns:1.4fr 1fr;gap:20pt;margin-top:22pt;break-inside:avoid;break-before:avoid}
 #paper .sign span{border-bottom:1.2pt solid #1c1615;padding-bottom:3pt}
-@media print{html.exporting{color-scheme:light}html.exporting body>:not(#paper){display:none!important}html.exporting #paper{display:block}}
+@media print{:root:root.exporting{color-scheme:light}html.exporting body>:not(#paper){display:none!important}html.exporting #paper{display:block}}
 </style>
 </head>
 <body>
@@ -294,6 +325,7 @@ th{font-weight:600;border-bottom:1px solid var(--soft);white-space:nowrap}
 <dl>
 <div><dt>เตรียมร้าน</dt><dd>งานที่ต้องทำก่อนถ่ายคลิปนั้น กดชื่องานเพื่อดูขั้นตอน ติ๊กครั้งเดียวขึ้นครบทุกคลิปที่ใช้งานเดียวกัน</dd></div>
 <div><dt>ถ่ายและบทพูด</dt><dd>แต่ละฉากบอกว่าเปิดหน้าไหน ทำอะไร และพูดอะไร กล่องสีเขียวคือคำพูด</dd></div>
+<div><dt>ผังของคลิปนี้</dt><dd>อยู่บนสุดของบทในคลิปต้นทุนอาหาร 20–23 และ 39 บอกที่มาของตัวเลข กดกล่องเพื่อไปที่ฉากนั้น</dd></div>
 <div><dt>งานเตรียมทั้งรอบ</dt><dd>ใช้เมื่อถ่ายหลายคลิปต่อกัน งานเรียงสลับกับคิวถ่าย</dd></div>
 <div><dt>วิธีกด ภาพร่าง และการจัดภาพ</dt><dd>กดเปิดใต้แต่ละฉาก มีลำดับการกดทีละจุด ชื่อปุ่มในเครื่องหมายคำพูดคือคำที่ขึ้นบนจอจริง</dd></div>
 <div><dt>ใส่ค่า</dt><dd>ค่าที่มีกรอบกดเพื่อคัดลอกได้</dd></div>
@@ -2377,10 +2409,28 @@ const prep=c=>{const n=c.n,t=need(n),b=base(n),a=card(n),i=ORDER.indexOf(n),befo
  <details class="tb"><summary>กติกาที่ใช้กับทุกคลิป (${always.length} ข้อ)</summary>${always.map(k=>task(k)).join('')}</details></div>`};
 
 /* ---------- แท็บถ่ายและบทพูด ---------- */
+/* ---------- ผังของคลิป: กล่อง = [ฉาก, คำอธิบาย, ตัวเลขหรือผล, 1 = ผลของคลิป] ---------- */
+const SERIES=[[20,'ต้นทุนวัตถุดิบ','48.52 บาท'],[21,'บวกเงินเผื่อ','50.95 บาท'],[22,'เทียบราคาขาย','39.22%'],[23,'เทียบช่องทาง','73.12 กับ 51.80'],[39,'ตรวจด้วย Excel','ตรงกัน 10 บรรทัด']];
+const FLOW={
+20:{lanes:[[[2,'ชั่งของที่เบิกจริง','กุ้ง 134 กรัม'],[3,'ใส่ในสูตร','ครบ 4 อย่าง'],[4,'ปริมาณ × ราคาต่อหน่วย','กุ้ง 37.52 บาท']]],end:[[5,'กุ้ง 37.52 + ข้าว 4.00 + ไข่ 4.50 + ผัก 2.50','48.52 บาท',1]],
+ iff:['ถ้าบางตัวยังไม่ใส่ต้นทุน',[[6,'ปล่อยว่างไว้','ขึ้นว่าข้อมูลไม่ครบ'],[6,'ใส่ 0 แทน (อย่าทำ)','กำไรดูดีเกินจริง']],1]},
+21:{lanes:[[[2,'กุ้งใช้ได้ 600 จาก 1,000 กรัม','Yield 60%'],[3,'80 ÷ 60% ปัดขึ้น','เบิก 134 กรัม'],[6,'วัตถุดิบทั้งจาน จากคลิป 20','48.52 บาท']],[[4,'เครื่องปรุง 4,000 ÷ 80,000','Q-Factor 5%'],[5,'ใส่ในสูตรพร้อมที่มา','5%'],[6,'48.52 × 5%','เผื่อ 2.43 บาท']]],end:[[6,'48.52 + 2.43','50.95 บาท',1]]},
+22:{lanes:[[[1,'ราคาขายรวม VAT','139 บาท'],[2,'ถอด VAT 7%','129.91 บาท'],[3,'50.95 ÷ 129.91','39.22%',1]]],end:[[6,'อยากได้ Food cost 35% ต้องขายอย่างน้อย','155.77 บาท',1]],
+ iff:['ถ้าลืมถอด VAT',[[4,'ใช้ 139 ทั้งก้อน','50.95 ÷ 139'],[4,'ดูดีกว่าความจริง','36.65%']]]},
+23:{lanes:[[[2,'หน้าร้าน ราคารวม VAT','139 บาท'],[2,'ถอด VAT 7%','129.91'],[2,'หักอาหาร 50.95 ค่าแรงกับแก๊ส 5.84','− 56.79'],[4,'เหลือต่อจาน','73.12 บาท',1]],[[3,'เดลิเวอรี ราคารวม VAT','179 บาท'],[3,'ถอด VAT 7%','167.29'],[3,'หัก 56.79 เท่ากัน GP 53.70 กล่อง 5.00','− 115.49'],[4,'เหลือต่อจาน','51.80 บาท',1]]]},
+39:{lanes:[[[4,'คิดเองในไฟล์ Excel','50.95 · 39.22%']],[[7,'ระบบคิดใหม่จากไฟล์เดียวกัน','50.95 · 39.22%']]],end:[[7,'เทียบทีละบรรทัด','ตรงกัน 10 บรรทัด',1],[9,'กดยืนยันนำเข้า','ฉบับร่าง ยังไม่ขึ้นขาย']],
+ iff:['ถ้าไฟล์กรอกผิด',[[5,'เลือกไฟล์ที่กรอกผิด','ระบบตรวจก่อน'],[6,'บอกช่องและวิธีแก้','พบ 4 จุด ยังไม่บันทึก'],[7,'กดเลือกไฟล์อื่น','ใช้ไฟล์ที่ถูก']]]}};
+const fbox=b=>`<button type="button" class="fb${b[3]?' key':''}" data-scene="${b[0]}"><small>ฉาก ${b[0]}</small>${b[1]}<b>${b[2]}</b></button>`;
+const lane=a=>`<div class="lane" style="--n:${a.length}">${a.map(fbox).join('')}</div>`;
+const chart=f=>`<div class="fx"><div class="lanes" style="--n:${f.lanes[0].length}">${f.lanes.map(lane).join('')}</div>${f.end?lane(f.end):''}</div>${f.iff?`<div class="iff${f.iff[2]?' alt':''}"><p>${f.iff[0]}</p>${lane(f.iff[1])}</div>`:''}`;
+const pflow=c=>FLOW[c.n]?`<div class="flow">${chart(FLOW[c.n]).replace(/<button type="button"/g,'<div').replace(/<\/button>/g,'</div>')}</div>`:'';
+const flow=c=>{const f=FLOW[c.n];if(!f)return '';return `<details class="flow" open><summary>ผังของคลิปนี้</summary>
+ <ol class="series" aria-label="เรื่องต้นทุนอาหาร 5 คลิป">${SERIES.map(x=>`<li><a href="#clip-${x[0]}"${x[0]===c.n?' aria-current="true"':''}><span>คลิป ${x[0]} ${x[1]}</span><b>${x[2]}</b></a></li>`).join('')}</ol>
+ ${chart(f)}</details>`};
 const shot=f=>SHOT[f[4].g||G[f[0]]||'จอ'];
 const shoot=c=>{const at=c.sec.map((_,i)=>sum(c.sec.slice(0,i))),box=(t,b,red)=>b?`<div><h3${red?' class="red"':''}>${t}</h3>${b}</div>`:'';
  return `${on['c'+c.n]||done.includes(c.n)?'':`<p class="warn">ยังไม่ได้ทำเครื่องหมายว่าพร้อมถ่าย <a href="#clip-${c.n}-prep">ดูสิ่งที่ต้องเตรียม</a></p>`}
- <div class="btns" style="margin-bottom:20px"><button type="button" id="done" aria-pressed="${done.includes(c.n)}">ถ่ายแล้ว</button><button type="button" id="copy">คัดลอกบทพูด</button><button type="button" id="all">คัดลอกทุกขั้น</button><button type="button" id="more" aria-pressed="${more}">เปิดวิธีกดทุกฉาก</button></div>
+ ${flow(c)}<div class="btns" style="margin-bottom:20px"><button type="button" id="done" aria-pressed="${done.includes(c.n)}">ถ่ายแล้ว</button><button type="button" id="copy">คัดลอกบทพูด</button><button type="button" id="all">คัดลอกทุกขั้น</button><button type="button" id="more" aria-pressed="${more}">เปิดวิธีกดทุกฉาก</button></div>
  <div class="note">${box('หน้าจอที่ใช้',list(c.u.split(', ')))}${box('ตัวเลขที่ต้องเห็น',c.num&&list(c.num))}
  ${box(c.hold?'ข้อความบนจอ ค้างตลอดคลิป':'ข้อความบนจอที่ต้องมี',list(c.cap))}${box('ระวังทั้งคลิป',c.care&&list(c.care),1)}${box('อย่าพูดว่า',list(c.x),1)}</div>
  <ol class="scenes" id="scenes">${c.f.map((f,i)=>{const o=f[4],hint=(t,s,red)=>s?`<p class="hint${red?' red':''}">${t}: ${s}</p>`:'';
@@ -2429,6 +2479,7 @@ $('board').onchange=e=>{const d=e.target.dataset;if(d.k){if(e.target.checked)on[
 $('board').onclick=async e=>{const b=e.target.closest('button');if(!b)return;
  if(b.id==='rdy'){const k='c'+view().c.n;if(on[k])delete on[k];else on[k]=1;saveOn();b.setAttribute('aria-pressed',!!on[k]);b.textContent=on[k]?'พร้อมถ่ายแล้ว':'ทำเครื่องหมายว่าพร้อมถ่าย';stat();return}
  if(b.dataset.pdf){openPdf(b.dataset.pdf);return}
+ if(b.dataset.scene){$('scenes').children[b.dataset.scene-1].scrollIntoView({block:'start'});return}
  const v=b.dataset.copy;if(v===undefined)return;try{await navigator.clipboard.writeText(v);b.textContent='คัดลอกแล้ว'}catch{b.textContent='คัดลอกไม่ได้'}setTimeout(()=>{b.textContent=v},1500)};
 /* ---------- Export PDF: พิมพ์จากเบราว์เซอร์ จึงได้ภาพร่างและตัวหนังสือชุดเดียวกับบนจอ ---------- */
 const PDF={full:'บทถ่ายเต็ม',talk:'บทพูด',prep:'เตรียมร้าน'};
@@ -2440,7 +2491,7 @@ const pvals=s=>`<table><tbody>${s.split('|').map(x=>{const i=x.lastIndexOf('=');
 const phead=(tag,title,kind)=>`<div class="hd1"><p><span>ถ่ายวิดีโอ BMS POS+ · ${tag}</span><b>${kind}</b></p><h1>${title}</h1></div>`;
 const starts=c=>c.sec.map((_,i)=>sum(c.sec.slice(0,i)));
 const pfull=(c,sketch)=>{const at=starts(c),box=(t,a,red)=>a?`<div><h4${red?' class="red"':''}>${t}</h4>${list(a)}</div>`:'';
- return `<p style="margin-bottom:8pt">ดูจบแล้ว: ${c.goal}</p><div class="nb">${box('หน้าจอที่ใช้',c.u.split(', '))}${box('ตัวเลขที่ต้องเห็น',c.num)}${box(c.hold?'ข้อความบนจอ ค้างตลอดคลิป':'ข้อความบนจอที่ต้องมี',c.cap)}${box('ระวังทั้งคลิป',c.care,1)}${box('อย่าพูดว่า',c.x,1)}</div>`+c.f.map((f,i)=>{const o=f[4],w=/จอ$|จอมือถือ$/.test(shot(f))?'กด':'อย่างไร',info=pdl([['เปิดที่',o.at],['เริ่มจาก',o.from],['จัดภาพ',o.cam]]);
+ return `<p style="margin-bottom:8pt">ดูจบแล้ว: ${c.goal}</p><div class="nb">${box('หน้าจอที่ใช้',c.u.split(', '))}${box('ตัวเลขที่ต้องเห็น',c.num)}${box(c.hold?'ข้อความบนจอ ค้างตลอดคลิป':'ข้อความบนจอที่ต้องมี',c.cap)}${box('ระวังทั้งคลิป',c.care,1)}${box('อย่าพูดว่า',c.x,1)}</div>${pflow(c)}`+c.f.map((f,i)=>{const o=f[4],w=/จอ$|จอมือถือ$/.test(shot(f))?'กด':'อย่างไร',info=pdl([['เปิดที่',o.at],['เริ่มจาก',o.from],['จัดภาพ',o.cam]]);
   return `<div class="sc"><div class="line"><h2><b>${i+1}</b>${f[2]}</h2><small>${shot(f)} · ${mm(at[i])}–${mm(at[i]+c.sec[i])}</small></div>${sketch||info?`<div class="in${sketch?'':' no'}">${sketch?`<div class="f">${draw(f[0],f[1])}</div>`:''}${info}</div>`:''}
   ${f[3].map(s=>`<div class="st1"><div><h4>ทำ: ${s[0]}</h4>${s[2]?.k?`<p style="color:#5f5451">${w}</p><ol>${s[2].k.map(x=>`<li>${x}</li>`).join('')}</ol>`:''}${s[2]?.v?`<p style="color:#5f5451">ใส่ค่า</p>${pvals(s[2].v)}`:''}</div><div class="say1"><h4>พูด</h4>${s[1]}</div></div>`).join('')}
   ${pdl([['ต้องเห็น',o.see],['ถ้าติด',o.stuck],['ระวัง',o.care],['ขึ้นจอ',o.c]])}</div>`}).join('')};

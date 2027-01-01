@@ -1927,3 +1927,5 @@ already at `FALSE` need their owner's decision. Rules: [pos.md § Blind close](b
   under the scene, or for all scenes at once; this replaces "ดูแบบย่อ". The full PDF uses the same colours and still prints every step.
 - The page is plain: white, one green, red only for warnings. The side menu opens the current round only, and the set-up tab is a list to tick
   that opens the first job not done. Words, clip numbers and saved ticks did not change.
+- The food cost clips (20–23 and 39) start with a diagram of where each figure comes from. A box goes to its scene, and the full PDF prints the
+  diagram. The contract test fails when a figure in it is not in the script. PDFs saved from the dark theme no longer get a black sheet.
