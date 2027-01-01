@@ -131,10 +131,11 @@ try {
       const seen = await frame.evaluate(() => ({
         others: [...document.body.children].filter(x => x.id !== 'paper' && x.getClientRects().length).length,
         ink: getComputedStyle(document.getElementById('paper')).color,
+        sheet: getComputedStyle(document.body).backgroundColor,
         cut: [...document.querySelectorAll('#paper *')].filter(x => !x.closest('.f') && x.clientWidth && getComputedStyle(x).display !== 'inline'
           && x.scrollWidth > x.clientWidth + 1).map(x => x.textContent.slice(0, 60)),
       }));
-      assert.deepEqual(seen, { others: 0, ink: 'rgb(28, 22, 21)', cut: [] }, `${name} ${kind}`);
+      assert.deepEqual(seen, { others: 0, ink: 'rgb(28, 22, 21)', sheet: 'rgb(255, 255, 255)', cut: [] }, `${name} ${kind}`);
       await page.emulateMedia({ media: null });
       await page.setViewportSize({ width, height });
       await frame.evaluate(() => window.dispatchEvent(new Event('afterprint')));
@@ -148,6 +149,30 @@ try {
     await page.keyboard.press('Escape');
     assert.equal(await guide.locator('#pdf').isVisible(), false);
     assert.equal(await frame.evaluate(() => localStorage.length), 0);
+
+    // The food cost clips start with a diagram; a box goes to its scene, and the full script prints it.
+    for (const clip of [20, 21, 22, 23, 39]) {
+      await frame.evaluate(n => { location.hash = `#clip-${n}`; }, clip);
+      assert.equal(await guide.locator('.series [aria-current]').getAttribute('href'), `#clip-${clip}`);
+      const boxes = guide.locator('#board [data-scene]');
+      const shown = await boxes.evaluateAll(all => all.map(x => x.textContent));
+      const scene = Number(await boxes.last().getAttribute('data-scene'));
+      await boxes.last().click();
+      const top = await guide.locator('#scenes > li').nth(scene - 1).evaluate(x => x.getBoundingClientRect().top);
+      assert.ok(top >= 0 && top < 40, `${name}: clip ${clip} box goes to scene ${scene}`);
+      await open();
+      await choose('full', 'one');
+      const { html } = await save();
+      const printed = await frame.evaluate(value => {
+        const d = document.createElement('div');
+        d.innerHTML = value;
+        return [[...d.querySelectorAll('.flow .fb')].map(x => x.textContent), d.querySelectorAll('.flow button').length];
+      }, html);
+      assert.deepEqual(printed, [shown, 0], `${name}: clip ${clip} prints its diagram`);
+    }
+    await frame.evaluate(() => { location.hash = '#clip-19'; });
+    assert.equal(await guide.locator('#board .flow').count(), 0, `${name}: other clips have no diagram`);
+    await frame.evaluate(() => { location.hash = '#clip-7-prep'; });
 
     // The set-up list opens one job at a time: the first one not done, then the next after a tick.
     const jobsOpen = () => guide.locator('.prep > .task').evaluateAll(rows => rows.flatMap((row, i) => row.querySelector('details').open ? [i] : []));
