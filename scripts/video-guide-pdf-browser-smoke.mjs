@@ -89,6 +89,17 @@ try {
       }
     }
 
+    // A scene shows what to do and say; how to press and frame it stays one press away, for one scene or all of them.
+    const details = guide.locator('#scenes details');
+    const opened = () => guide.locator('#scenes details[open]').count();
+    assert.equal(await details.count(), await guide.locator('#scenes > li').count());
+    assert.equal(await opened(), 0, `${name}: details start closed`);
+    await guide.getByRole('button', { name: 'เปิดวิธีกดทุกฉาก' }).click();
+    assert.equal(await opened(), await details.count());
+    await guide.getByRole('button', { name: 'เปิดวิธีกดทุกฉาก' }).click();
+    assert.equal(await opened(), 0);
+    await frame.evaluate(() => localStorage.clear());
+
     // Everything said on screen is on paper, and a job shared by several clips is printed once.
     const said = await frame.evaluate(() => [...document.querySelectorAll('#scenes .say')].map(x => x.textContent));
     assert.ok(said.length > 8);

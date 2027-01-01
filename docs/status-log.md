@@ -1923,3 +1923,5 @@ already at `FALSE` need their owner's decision. Rules: [pos.md § Blind close](b
   mistakes, import the right one, compare ten results, confirm, and read the same cost in the recipe. It is filmed and shown after clip 23.
 - `docs/business/demo-shop/4-recipe-with-errors.xlsx` is the file with mistakes, because Excel itself stops most of them while typing.
 - The contract test reads both files and fails if they stop giving the figures in the script. The clip was not rehearsed in the demo kitchen shop.
+- Every scene now reads like a talk script: number and time, what to do, and the spoken line in a green box. Clicks, sketch and framing open
+  under the scene, or for all scenes at once; this replaces "ดูแบบย่อ". The full PDF uses the same colours and still prints every step.
