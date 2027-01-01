@@ -124,6 +124,7 @@ h2{font-size:clamp(23px,2.6vw,30px);line-height:1.3}
 .tb summary{cursor:pointer;font-weight:500}
 .wrap{overflow-x:auto;margin:10px 0 16px}
 table{border-collapse:collapse;width:100%;min-width:600px}
+.fit table{min-width:0}
 th,td{text-align:left;vertical-align:top;padding:9px 14px 9px 0;border-bottom:1px solid var(--line)}
 th{font-weight:600;border-bottom:1px solid var(--soft);white-space:nowrap}
 /* ผังของคลิป */
@@ -1445,6 +1446,8 @@ C.forEach((c,i)=>{const fi=FIRST.indexOf(c.n),nx=C[(fi>=0&&fi<7?FIRST[fi+1]:NEXT
 const PA=[['WATER-600','น้ำดื่ม 600 มล.','10','6','50','พิมพ์เองหน้ากล้องในคลิป 3'],['COFFEE-01','กาแฟกระป๋อง','20','12','60','ไฟล์ 1'],['BREAD-01','ขนมปัง','25','15','20','ไฟล์ 1'],['MILK-01','นมกล่อง','15','10','0','ไฟล์ 2'],['KETTLE-01','กาต้มน้ำไฟฟ้า','1,000','700','3','ไฟล์ 2'],['COOKER-01','หม้อหุงข้าว','1,200','850','3','ไฟล์ 2'],['TISSUE-01','กระดาษทิชชู่','35','เว้นว่าง','20','ไฟล์ 2']];
 const PB=[['FRIEDRICE-01','ข้าวผัดกุ้ง','139','จากสูตร','ตามวัตถุดิบ','ครัวร้อน'],['TOMYUM-01','ต้มยำกุ้ง','159','–','ไม่ตัดสต็อก','ครัวร้อน'],['THAITEA-01','ชาเย็น','40','–','ไม่ตัดสต็อก','เครื่องดื่ม'],['ORANGE-01','น้ำส้ม','45','–','ไม่ตัดสต็อก','เครื่องดื่ม'],['SHRIMP-01','กุ้งสด','–','0.28 / กรัม','5,000 กรัม','วัตถุดิบ'],['RICE-01','ข้าวสาร','–','0.04 / กรัม','10,000 กรัม','วัตถุดิบ'],['EGG-01','ไข่ไก่','–','4.50 / ฟอง','60 ฟอง','วัตถุดิบ'],['VEG-01','ผักรวม','–','0.05 / กรัม','3,000 กรัม','วัตถุดิบ'],['ONION-01','ต้นหอม','–','เว้นว่าง','0','คลิป 20 ใช้สาธิตข้อมูลไม่ครบ'],['BUFFETSET-01','ชุดวัตถุดิบบุฟเฟต์','–','100 / ชุด','60 ชุด','คลิป 24']];
 const RC=[['กุ้งสด',134,'กรัม',.28],['ข้าวสาร',100,'กรัม',.04],['ไข่ไก่',1,'ฟอง',4.5],['ผักรวม',50,'กรัม',.05]];
+/* ตัวอย่างไว้ดูเทียบเท่านั้น: เมนูต้มยำกุ้งในร้านสาธิตไม่ตัดสต็อก จึงไม่มีสูตร */
+const RC2=[['กุ้งสด',150,'กรัม',.28],['เห็ดฟาง',60,'กรัม',.09],['ข่า ตะไคร้ ใบมะกรูด',30,'กรัม',.06],['มะนาว',1,'ลูก',4],['น้ำพริกเผา',15,'กรัม',.12],['นมข้นจืด',30,'กรัม',.06]];
 const SHOPS=[['A ร้านน้ำใส','มินิมาร์ท','Free ตอนถ่ายคลิป 2–3 แล้วเปลี่ยนเป็น Growth','1–8, 10–15, 25–31, 33, 38'],['B ครัวตัวอย่าง','ร้านอาหาร','Pro','16–24, 37, 39'],['C บอร์ดเกมตัวอย่าง','บอร์ดเกม','Free','34'],['D ร้านยาตัวอย่าง','ร้านยา','Free','35 (รุ่นทดลอง)'],['E วัสดุตัวอย่าง','วัสดุก่อสร้าง','Free ใช้ได้ 2 บัญชีพอดี','36 (รุ่นทดลอง)'],['เครื่องทดสอบ','ร้านข้อมูลตัวอย่าง','Business','9, 32']];
 const PEOPLE=[['เจ้าของร้าน','Administrator','ทุกร้าน','สมัครร้าน ตั้งค่า ปิดใบนับ อนุมัติใบเสนอราคา'],['พนักงาน เอ','Cashier','A, B','ขาย เปิดกะ และขายแทรกระหว่างนับสต็อก'],['ผู้จัดการ บี','Manager','A, B, E','ใส่ PIN อนุมัติคืน ยกเลิก และขายเชื่อ นับสต็อก ส่งของข้ามสาขา ดูจอครัว ทำใบเสนอราคา'],['เภสัชกรตัวอย่าง','Pharmacist','D','เภสัชกรจริงที่มาช่วยถ่าย อนุมัตินโยบายสินค้าและใส่ PIN'],['ลูกค้า ก','ลูกค้า LINE และสมาชิก','A','คลิป 6, 7, 14, 29'],['ลูกค้า ข','ลูกค้าเครดิต','A','คลิป 15 วงเงิน 5,000 บาท'],['ผู้ซื้อตัวอย่าง','บุคคลธรรมดา','A','คลิป 30 ใบกำกับภาษี'],['ผู้ขายตัวอย่าง','ผู้ขาย','A, B','คลิป 25, 26, 31 และส่งวัตถุดิบเข้าครัว']];
 // T = งานเตรียม [รหัสช่องติ๊ก, ชื่องาน, ใช้กับคลิป, ขั้น, ต้องเห็น, ระวัง, {at เปิดที่, who ใครทำ, min นาที, why ทำไม, stuck ถ้าติด}]  ขั้น = 'ทำอะไร' หรือ ['ทำอะไร','ช่อง=ค่า|ช่อง=~ค่าที่ไม่ต้องคัดลอก']
@@ -1989,6 +1992,7 @@ T("bprod2","ใส่สูตรข้าวผัดกุ้ง แล้ว�
  "คลิก “ตกลง” รอข้อความ “บันทึกสูตรแล้ว”",
  "เปิดเมนู สินค้า หาแถว FRIEDRICE-01 แล้วเปิดสวิตช์ในคอลัมน์ “เปิดใช้”"],
  "ขึ้น “อัปเดตสถานะแล้ว” และสวิตช์ “เปิดใช้” ของข้าวผัดกุ้งค้างอยู่ที่เปิด","ทำสำเนา FRIEDRICE-02 ก่อนข้อนี้จะดีที่สุด เพราะสำเนาจะได้ไม่มีสูตรติดไป",{"at":"เมนู สินค้าและสต็อก → รูปแบบสต็อก · /admin/stock-models แล้ว เมนู สินค้า · /admin/products","who":"เจ้าของร้านครัวตัวอย่าง","min":6,"why":"ไม่มีสูตร ระบบไม่ให้เปิดขาย คลิป 16–19 จะไม่มีข้าวผัดกุ้งบนหน้าขาย","stuck":"ถ้าขึ้นว่า “สินค้ายังไม่พร้อมเปิดขาย” ให้อ่านเหตุผลต่อท้าย ถ้าบอกว่ายังไม่มีสูตรที่เปิดใช้ ให้กลับไปดูว่าแถวสูตรขึ้น “ใช้งาน” และไซซ์เป็น STD"}),
+B('rc2','สูตรต้มยำกุ้ง 1 ชาม (ตัวอย่างเพิ่ม)','ตัวเลขสมมติไว้ดูเทียบและซ้อมคิดต้นทุน ไม่ต้องใส่ในร้าน เพราะเมนูต้มยำกุ้งของร้านนี้ตั้งเป็นไม่ตัดสต็อก ถ้าใส่ จำนวนกุ้งในคลิปอื่นจะเปลี่ยน'),
 H('โต๊ะ เครื่องขาย และจอครัว'),
 T("bset2","สร้างโต๊ะ T01–T06","16–19",[
  "เปิดเมนู จัดผังร้าน แล้วเลื่อนลงผ่านกล่องจอสั่งอาหารจนถึงส่วนโซน",
@@ -2346,7 +2350,7 @@ const shop=n=>SHOPS.find(s=>nums(s[3].replace(/\(.*\)/,'')).includes(n));
 /* ร้านที่ต้องตั้งพื้นฐานในรอบอื่นก่อน */
 const base=n=>{const s=shop(n)[0][0],r=s==='A'?'r1':s==='B'?'r6':'';return r&&ROUND[n].id!==r?PH.find(p=>p.id===r):null};
 /* ตารางที่งานข้อนั้นอ้างถึง */
-const TABLE={shops1:'shops',n14:'shops',people0:'people',aprod1:'pa',aprod2:'pa',bprod0:'pb',bprod2:'rc'};
+const TABLE={shops1:'shops',n14:'shops',people0:'people',aprod1:'pa',aprod2:'pa',bprod0:'pb',bprod2:['rc','rc2']};
 
 /* ---------- สถานะที่จำไว้ในเครื่อง ---------- */
 const $=i=>document.getElementById(i),load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))||d}catch{return d}},store=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
@@ -2371,9 +2375,10 @@ const step=s=>{const [d,v]=Array.isArray(s)?s:[s];return `<li><p>${d}</p>${v?val
 const tips=a=>{a=a.filter(x=>x[1]);return a.length?`<dl class="tip">${a.map(x=>`<dt${x[0]==='ระวัง'?' class="red"':''}>${x[0]}</dt><dd>${x[1]}</dd>`).join('')}</dl>`:''};
 const facts=a=>{a=a.filter(x=>x[1]);return a.length?`<dl class="set">${a.map(x=>`<dt>${x[0]}</dt><dd>${x[1]}</dd>`).join('')}</dl>`:''};
 const table=(h,r)=>`<div class="wrap" tabindex="0"><table><thead><tr>${h.map(x=>`<th>${x}</th>`).join('')}</tr></thead><tbody>${r.map(c=>`<tr>${c.map((x,i)=>`<td>${i?x:`<b>${x}</b>`}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+const recipe=r=>table(['วัตถุดิบ','ใช้ × ราคาต่อหน่วย','ต้นทุน'],[...r.map(x=>[x[0],`${x[1]} ${x[2]} × ${x[3].toFixed(2)}`,`${(x[1]*x[3]).toFixed(2)} บาท`]),['รวม','',`${(r.reduce((s,x)=>s+Math.round(x[1]*x[3]*100),0)/100).toFixed(2)} บาท`]]).replace('class="wrap"','class="wrap fit"');
 const TB={shops:()=>table(['ร้าน','ประเภทร้าน','แพ็กเกจ','ใช้กับคลิป'],SHOPS),people:()=>table(['ชื่อ','บทบาท','ร้าน','ทำอะไร'],PEOPLE),
  pa:()=>table(['รหัส (SKU)','สินค้า','ราคาขาย','ต้นทุน','สต็อก','มาจาก'],PA),pb:()=>table(['รหัส (SKU)','รายการ','ราคาขาย','ต้นทุน','สต็อก','ใช้เป็น'],PB),
- rc:()=>table(['วัตถุดิบ','ใช้ต่อจาน','ต้นทุน'],[...RC.map(r=>[r[0],`${r[1]} ${r[2]}`,`${(r[1]*r[3]).toFixed(2)} บาท`]),['รวม','',`${RC.reduce((s,r)=>s+Math.round(r[1]*r[3]*100),0)/100} บาท`]])};
+ rc:()=>recipe(RC),rc2:()=>recipe(RC2)};
 const TABLES=Object.fromEntries(PH.flatMap(p=>p.i).filter(x=>x.t==='B').map(x=>[x.a[0],x.a]));
 /* เปิดขั้นตอนให้เฉพาะงานแรกที่ยังไม่ทำของรายการ งานอื่นกดเปิดเอง */
 const task=(k,i,all)=>{const a=TASK[k].x.a,m=a[6]||{},first=all&&all.find(x=>!on[x])===k;return `<div class="task${on[k]?' done':''}" data-task="${k}"><label class="tick"><input type="checkbox" data-k="${k}" aria-label="ทำแล้ว: ${a[1]}"${on[k]?' checked':''}></label><details${first?' open':''}><summary><h4>${a[1]}</h4><small>${m.min?`${m.min} นาที`:''}</small></summary><div class="body">${facts([['ทำไม',m.why],['เปิดที่',m.at],['ใครทำ',m.who],['ใช้กับ',(/^\d/.test(a[2])?'คลิป ':'')+a[2]]])}<ol class="steps">${a[3].map(step).join('')}</ol>${tips([['ต้องเห็น',a[4]],['ถ้าติด',m.stuck],['ระวัง',a[5]]])}</div></details></div>`};
@@ -2398,7 +2403,7 @@ const rows=()=>{const q=$('find').value.trim().toLowerCase(),f=$('show').value;
 
 /* ---------- แท็บเตรียมร้าน ---------- */
 const leftText=t=>{const k=t.filter(x=>!on[x]),m=sum(k.map(x=>(TASK[x].x.a[6]||{}).min||0));return k.length?`เหลือ ${k.length} ข้อ${m?` · ${k.every(x=>(TASK[x].x.a[6]||{}).min)?'ใช้เวลาประมาณ':'เฉพาะข้อที่ระบุเวลา ประมาณ'} ${m} นาที`:''}`:'ทำครบทุกข้อแล้ว'};
-const prep=c=>{const n=c.n,t=need(n),b=base(n),a=card(n),i=ORDER.indexOf(n),before=ORDER[i-1],same=before&&ROUND[before]===ROUND[n],tb=[...new Set(t.map(k=>TABLE[k]).filter(Boolean))],r=ready[n]||[];
+const prep=c=>{const n=c.n,t=need(n),b=base(n),a=card(n),i=ORDER.indexOf(n),before=ORDER[i-1],same=before&&ROUND[before]===ROUND[n],tb=[...new Set(t.flatMap(k=>TABLE[k]||[]))],r=ready[n]||[];
  return `<div class="prep">${SAFE}<p class="meta">ใช้ร้าน ${shop(n)[0]} · แพ็กเกจ ${shop(n)[2]}</p>
  ${b?`<p>ต้องตั้งร้านนี้ใน <a href="#${b.id}">${b.n}</a> ให้เสร็จก่อน (ทำแล้ว ${roundCount(b)})</p>`:''}
  ${same?`<p>ลำดับถ่าย: ต่อจาก <a href="#clip-${before}">คลิป ${before}: ${C[before-1].t}</a></p>`:''}
@@ -2500,7 +2505,7 @@ const pck=x=>`<div class="ck"><div>${x}</div></div>`;
 const pjob=k=>{const a=TASK[k].x.a,m=a[6]||{};return `<div class="job"><div class="line"><h3>${a[1]}</h3><small>${[m.who,m.min&&`ประมาณ ${m.min} นาที`].filter(Boolean).join(' · ')}</small></div>${pdl([['เปิดที่',m.at]])}${a[3].map(s=>{const [d,v]=[].concat(s);return pck(d+(v?pvals(v):''))}).join('')}${pdl([['ต้องเห็น',a[4]],['ถ้าติด',m.stuck]])}${a[5]?`<p class="mind"><b>ระวัง</b> ${a[5]}</p>`:''}</div>`};
 /* งานที่หลายคลิปใช้ร่วมกันพิมพ์ครั้งเดียว คลิปถัดไปบอกว่าอยู่ที่คลิปไหน */
 const pprep=(c,seen,shown,single)=>{const n=c.n,t=need(n),fresh=t.filter(k=>!seen[k]),old=t.filter(k=>seen[k]),b=base(n),care=card(n)[2];fresh.forEach(k=>{seen[k]=n});
- const tb=[...new Set(t.map(k=>TABLE[k]).filter(Boolean))].filter(k=>!shown[k]);tb.forEach(k=>{shown[k]=1});
+ const tb=[...new Set(t.flatMap(k=>TABLE[k]||[]))].filter(k=>!shown[k]);tb.forEach(k=>{shown[k]=1});
  return `<p>ใช้ร้าน ${shop(n)[0]} · แพ็กเกจ ${shop(n)[2]}</p>${b?`<p>ต้องตั้งร้านนี้ใน ${b.n} ให้เสร็จก่อน</p>`:''}<h2 class="part">1. งานที่ต้องทำก่อน</h2>
  ${old.length?`<p>ต้องทำแล้วตั้งแต่คลิปก่อนหน้าในไฟล์นี้</p>${old.map(k=>pck(`${TASK[k].x.a[1]} (ดูที่คลิป ${seen[k]})`)).join('')}`:''}${fresh.map(pjob).join('')}${t.length?'':'<p>คลิปนี้ไม่มีงานเตรียมเพิ่ม</p>'}
  ${tb.map(k=>`<h3>${TABLES[k][1]}</h3>${TABLES[k][2]?`<p>${TABLES[k][2]}</p>`:''}${TB[k]()}`).join('')}

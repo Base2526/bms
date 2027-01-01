@@ -174,6 +174,16 @@ try {
     assert.equal(await guide.locator('#board .flow').count(), 0, `${name}: other clips have no diagram`);
     await frame.evaluate(() => { location.hash = '#clip-7-prep'; });
 
+    // Both example recipes show their total without a sideways scroll.
+    await frame.evaluate(() => { location.hash = '#clip-20-prep'; });
+    const recipes = await guide.locator('.tb').filter({ hasText: 'ดูตาราง: สูตร' }).evaluateAll(rows => rows.map(row => {
+      row.open = true;
+      const last = [...row.querySelectorAll('td')].pop();
+      return [last.textContent, last.getBoundingClientRect().right <= innerWidth];
+    }));
+    assert.deepEqual(recipes, [['48.52 บาท', true], ['56.80 บาท', true]], `${name}: recipe totals are in view`);
+    await frame.evaluate(() => { location.hash = '#clip-7-prep'; });
+
     // The set-up list opens one job at a time: the first one not done, then the next after a tick.
     const jobsOpen = () => guide.locator('.prep > .task').evaluateAll(rows => rows.flatMap((row, i) => row.querySelector('details').open ? [i] : []));
     assert.deepEqual(await jobsOpen(), [0], `${name}: the first job is open`);
