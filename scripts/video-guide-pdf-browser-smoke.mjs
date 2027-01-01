@@ -158,17 +158,22 @@ try {
     await frame.evaluate(() => { location.hash = '#clip-8-prep'; });
     await frame.evaluate(() => { location.hash = '#clip-7-prep'; });
     assert.deepEqual(await jobsOpen(), [1], `${name}: coming back continues from there`);
-    const wide = await frame.evaluate(async all => {
-      const found = [];
-      for (let n = 1; n <= all; n += 1) for (const tab of ['', '-prep']) {
-        location.hash = `#clip-${n}${tab}`;
-        await new Promise(resolve => { setTimeout(resolve, 20); });
-        document.querySelectorAll('#board details').forEach(x => { x.open = true; });
-        if (document.documentElement.scrollWidth > innerWidth) found.push(n + tab);
-      }
-      return found;
-    }, ALL);
-    assert.deepEqual(wide, [], `${name}: no clip runs off the side`);
+    // Fonts differ by machine, so the same check runs again with wider letters.
+    for (const spacing of ['', '.1em']) {
+      const wide = await frame.evaluate(async ([all, spacing]) => {
+        const found = [];
+        document.body.style.letterSpacing = spacing;
+        for (let n = 1; n <= all; n += 1) for (const tab of ['', '-prep']) {
+          location.hash = `#clip-${n}${tab}`;
+          await new Promise(resolve => { setTimeout(resolve, 20); });
+          document.querySelectorAll('#board details').forEach(x => { x.open = true; });
+          if (document.documentElement.scrollWidth > innerWidth) found.push(n + tab);
+        }
+        document.body.style.letterSpacing = '';
+        return found;
+      }, [ALL, spacing]);
+      assert.deepEqual(wide, [], `${name}: no clip runs off the side${spacing && ' with wider letters'}`);
+    }
     assert.deepEqual(errors, [], `${name}: no script or policy error`);
     await context.close();
   }
