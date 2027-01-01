@@ -2,7 +2,7 @@
 
 import { useUiText, thaiUiText, type UiTranslator } from "@/lib/useUiText";
 import { gql, useQuery, useMutation } from "@apollo/client";
-import { Card, Descriptions, Avatar, Tag, Space, Alert, Button, Row, Col, Empty, Upload, Form, Input, Select, message } from "antd";
+import { Card, Descriptions, Tag, Space, Alert, Button, Row, Col, Empty, Upload, Form, Input, Select, message } from "antd";
 import { UserOutlined, ReloadOutlined, CrownOutlined, ShopOutlined, SafetyOutlined, UploadOutlined, SaveOutlined } from "@ant-design/icons";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -11,6 +11,7 @@ import type { ThemeMode } from "@/lib/theme";
 import { getLangCookie, setLangCookie, isLang } from "@/lib/lang";
 import { useI18n } from "@/lib/i18nContext";
 import { useSessionCtx } from "@/lib/session-context";
+import UserAvatar from "@/components/UserAvatar";
 import styles from "./profile.module.css";
 
 const permissionGroups = [
@@ -185,12 +186,14 @@ export default function Page() {
           <Col xs={24} md={8}>
             <Card>
               <Space direction="vertical" align="center" style={{ width: "100%" }} size={12}>
-                <Avatar
+                <UserAvatar
                   key={avatarUrl || "no-avatar"}
                   data-admin-profile-avatar
                   size={88}
-                  src={avatarUrl || undefined}
-                  icon={<UserOutlined />}
+                  userId={me?.id}
+                  name={me?.name}
+                  email={me?.email}
+                  avatar={avatarUrl}
                 />
                 <Upload accept="image/*" showUploadList={false} beforeUpload={handleUpload}>
                   <Button icon={<UploadOutlined />} loading={uploadingAvatar}>

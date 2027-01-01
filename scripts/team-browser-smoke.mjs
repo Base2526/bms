@@ -13,6 +13,10 @@ const rows = Array.from({ length: 23 }, (_, index) => ({
   created_at: "2026-11-14T10:00:00Z", avatar: null, tenantName: "FAKE Shop",
   lastLoginAt: null, is_platform_admin: false,
 }));
+// One Thai name, one person without a name and one with a picture: the three ways an avatar is drawn.
+rows[1].name = "\u0E40\u0E08\u0E49\u0E32\u0E02\u0E2D\u0E07\u0E23\u0E49\u0E32\u0E19 FAKE";
+rows[2].name = "";
+rows[3].avatar = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E";
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 try {
   for (const width of [1440, 390]) {
@@ -71,6 +75,15 @@ try {
     await page.goto(`${origin}/admin/users`, { waitUntil: "domcontentloaded" });
     await page.getByText("FAKE Employee 01").first().waitFor();
     assert.equal(await page.getByText("FAKE Employee 11").count(), 0);
+    const avatars = page.locator(".ant-avatar:not([data-admin-sidebar-avatar]):visible");
+    assert.deepEqual((await avatars.allInnerTexts()).slice(0, 4), ["F", "\u0E08", "F", ""], `avatar letters at ${width}px`);
+    assert.equal(await avatars.nth(3).locator("img").count(), 1, `a picture must win over the letter at ${width}px`);
+    assert.equal(await page.locator("[data-admin-sidebar-avatar]:visible").first().innerText(), "F");
+    const background = locator => locator.evaluate(element => getComputedStyle(element).background);
+    const own = await background(avatars.nth(0));
+    assert.match(own, /^rgb\(/, `one flat colour behind the letter at ${width}px`);
+    assert.equal(await background(page.locator("[data-admin-sidebar-avatar]:visible").first()), own,
+      "the list and the sidebar must show one person in one colour");
     if (width === 390) {
       await page.locator(".ant-pagination-next").last().click();
     } else {

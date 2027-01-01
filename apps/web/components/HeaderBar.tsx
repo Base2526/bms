@@ -5,7 +5,6 @@ import {
   Layout,
   Button,
   Tooltip,
-  Avatar,
   Typography,
   Dropdown,
   message,
@@ -17,7 +16,6 @@ import {
 import type { RefSelectProps } from "antd";
 import type { MenuProps } from "antd";
 import {
-  UserOutlined,
   SettingOutlined,
   ReloadOutlined,
   LoginOutlined,
@@ -43,6 +41,7 @@ import { useSession } from "@/lib/useSession";
 import { useGlobalChatStore } from "@/store/globalChatStore";
 import { useI18n } from "@/lib/i18nContext";
 import ThemeToggle from "@/components/ThemeToggle";
+import UserAvatar from "@/components/UserAvatar";
 import type { Lang } from "@/i18n";
 import { getLangCookie, setLangCookie } from "@/lib/lang";
 import { localeFromPublicPath, localizedPublicPath, stripPublicLocale } from "@/lib/publicSeo";
@@ -928,17 +927,18 @@ export default function HeaderBar({
                     placement="bottomRight"
                     arrow
                   >
-                    <Avatar
+                    <UserAvatar
                       data-header-profile-avatar
                       size={isMobileView ? 34 : 38}
-                      src={(isAdminSession ? adminSession?.avatar : me?.avatar) || undefined}
+                      userId={isAdminSession ? adminSession?.id : me?.id}
+                      name={isAdminSession ? adminSession?.name : me?.name}
+                      email={isAdminSession ? adminSession?.email : me?.email}
+                      avatar={isAdminSession ? adminSession?.avatar : me?.avatar}
                       style={{
-                        background: "linear-gradient(135deg, #64748b 0%, #334155 100%)",
                         cursor: "pointer",
                         boxShadow: "0 8px 18px rgba(15,23,42,0.14)",
                         border: "2px solid rgba(var(--app-surface-rgb),0.9)",
                       }}
-                      icon={<UserOutlined />}
                     />
                   </Dropdown>
                 </>

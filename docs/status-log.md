@@ -1936,3 +1936,9 @@ already at `FALSE` need their owner's decision. Rules: [pos.md § Blind close](b
   not be sold before. Labels were compared with the code. Clip 42 was rehearsed with one real sale in a demo shop without VAT: stock fell by
   the recipe and the actual cost was 48.52. Clips 40 and 41 were walked through there read-only. The
   purchase order, opening a table, the kitchen order and the VAT figures (39.22%, 129.91, 81.39) were rehearsed in a local throwaway kitchen shop.
+
+**Letter instead of the grey profile icon (2027-01-01; branch `claude/default-avatar-letter`, no migration, not deployed).**
+- Someone without a picture gets the first letter of their name, or of their email when there is no name: profile page, admin sidebar,
+  site header and team page. Thai vowels written before the consonant are skipped, so "เจ้าของร้าน" gives "จ".
+- Each person keeps one of eight flat colours, worked out from their user id, on every one of those screens. Two people may share one.
+- It is drawn on screen and never stored, so existing accounts get it too and an uploaded picture still wins.
