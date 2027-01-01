@@ -12,7 +12,7 @@ const { chromium } = await import(process.env.BMS_PLAYWRIGHT_MODULE
 const { renderVideoGuide } = await import('../apps/web/lib/bms/videoGuide.ts');
 process.chdir(path.join(root, 'apps/web')); // The Web server reads the page from here.
 
-const ALL = 38;
+const ALL = 39;
 const TITLE = 'สตอรี่บอร์ดและเตรียมร้าน BMS POS+';
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 try {
@@ -103,7 +103,7 @@ try {
     await choose('prep', 'all');
     const jobs = [...(await save()).html.matchAll(/class="job"><div class="line"><h3>(.*?)<\/h3>/g)].map(m => m[1]);
     assert.equal(new Set(jobs).size, jobs.length, 'no job is printed twice');
-    assert.equal(jobs.length, 76, 'every job except the four that follow filming');
+    assert.equal(jobs.length, 77, 'every job except the four that follow filming');
 
     await open();
     await guide.locator('#pdf [name="sketch"]').uncheck();
