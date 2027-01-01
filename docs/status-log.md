@@ -1925,3 +1925,5 @@ already at `FALSE` need their owner's decision. Rules: [pos.md § Blind close](b
 - The contract test reads both files and fails if they stop giving the figures in the script. The clip was not rehearsed in the demo kitchen shop.
 - Every scene now reads like a talk script: number and time, what to do, and the spoken line in a green box. Clicks, sketch and framing open
   under the scene, or for all scenes at once; this replaces "ดูแบบย่อ". The full PDF uses the same colours and still prints every step.
+- The page is plain: white, one green, red only for warnings. The side menu opens the current round only, and the set-up tab is a list to tick
+  that opens the first job not done. Words, clip numbers and saved ticks did not change.

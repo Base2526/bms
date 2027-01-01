@@ -4,63 +4,145 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>สตอรี่บอร์ดและเตรียมร้าน BMS POS+</title>
-<meta name="claude:search" content="หน้าเดียวสำหรับถ่ายวิดีโอสอนใช้ BMS POS+ จำนวน 39 คลิป รวมสตอรี่บอร์ด บทพูด และใบเตรียมร้านเดโม ค้นหาคลิปแล้วเปิดดูได้สองแท็บ คือเตรียมร้าน กับถ่ายและบทพูด มีภาพร่างหน้าจอ ขั้นตอนที่ต้องกด ค่าที่ต้องกรอก และช่องทำเครื่องหมายว่าเตรียมหรือถ่ายแล้ว หน้าตาเป็นแถบแดง ปุ่มที่ต้องกดเน้นสีเหลือง">
+<meta name="claude:search" content="หน้าเดียวสำหรับถ่ายวิดีโอสอนใช้ BMS POS+ จำนวน 39 คลิป รวมสตอรี่บอร์ด บทพูด และใบเตรียมร้านเดโม ค้นหาคลิปแล้วเปิดดูได้สองแท็บ คือเตรียมร้าน กับถ่ายและบทพูด มีภาพร่างหน้าจอ ขั้นตอนที่ต้องกด ค่าที่ต้องกรอก และช่องทำเครื่องหมายว่าเตรียมหรือถ่ายแล้ว หน้าตาเรียบ พื้นขาวและสีเขียวสีเดียว ปุ่มที่ต้องกดในภาพร่างเน้นสีเหลือง">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Kanit:wght@500;600&family=IBM+Plex+Sans+Thai:wght@400;500;600&display=swap">
 <style>
-:root{color-scheme:light dark;--bg:light-dark(#fff,#191514);--ink:light-dark(#1c1615,#f5eeec);--soft:light-dark(#6a5e5b,#b9aca8);--line:light-dark(#ddd3d0,#443937);--pale:light-dark(#f7efed,#251e1c);--red:light-dark(#b92b1b,#9c2416);--redtext:light-dark(#b92b1b,#ff9384);--leaf:light-dark(#17603f,#8fd0ae);--tint:light-dark(#eef4f0,#1d2b24)}
+:root{color-scheme:light dark;--bg:light-dark(#fff,#151816);--ink:light-dark(#202422,#e8ecea);--soft:light-dark(#656d69,#a3aba7);--line:light-dark(#e3e7e5,#2e3431);--pale:light-dark(#f6f8f7,#1c201e);--redtext:light-dark(#a8321f,#ff9c8c);--leaf:light-dark(#17603f,#8fd0ae);--tint:light-dark(#eef4f0,#1d2b24);accent-color:#17603f}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html{scroll-padding-top:16px}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "IBM Plex Sans Thai","Noto Sans Thai",Tahoma,sans-serif;overflow-x:clip}
-h1,h2,h3,button,select{font-family:Kanit,"Noto Sans Thai",Tahoma,sans-serif}
-h1,h2,h3,p{margin:0}
-header{background:var(--red);color:#fff;padding:26px max(4vw,16px) 22px}
+button,select,input{font-family:inherit}
+h1,h2,h3,h4,p{margin:0}
+h1,h2,h3,h4{font-weight:600}
+[hidden]{display:none!important}
+:is(a,button,select,input,summary):focus-visible{outline:2px solid var(--leaf);outline-offset:2px}
+/* แถบบน */
+header{border-bottom:1px solid var(--line);padding:12px max(4vw,16px)}
 header>div,main{max-width:1320px;margin:auto}
-h1{font-size:clamp(30px,4.4vw,46px);line-height:1.25;font-weight:600}
-header p{max-width:66ch}
-#stat{margin-top:8px;font-weight:600}
-main{display:grid;grid-template-columns:minmax(0,1fr);gap:24px;padding:24px max(4vw,16px) 64px}
-#pick{display:block;width:100%;height:48px;font-size:16px;padding:0 12px;border:2px solid var(--ink);border-radius:6px;background:var(--bg);color:var(--ink)}
-nav{display:none}
-nav h3:first-child{margin-top:0}
-nav a{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:6px;padding:6px 8px;color:inherit;text-decoration:none;font-size:15px;line-height:1.45;border-radius:4px}
-nav a:hover{background:var(--pale)}
-nav a[aria-current]{background:var(--ink);color:var(--bg)}
+header>div{display:flex;flex-wrap:wrap;gap:2px 20px;align-items:baseline;justify-content:space-between}
+h1{font-size:18px}
+h1 a{color:inherit;text-decoration:none}
+#stat{font-size:15px;color:var(--soft)}
+main{display:grid;grid-template-columns:minmax(0,1fr);gap:24px;padding:32px max(4vw,16px) 64px}
+main.home nav,main.home #pickbox{display:none}
+#board,#foot{max-width:820px}
+#board a:not(.go,.shot,.tabs a){color:var(--leaf)}
+/* เมนูซ้าย: เปิดเฉพาะรอบที่ดูอยู่ */
+nav{display:none;font-size:15px}
+nav details{border-bottom:1px solid var(--line)}
+nav details[open]{padding-bottom:10px}
+nav summary{display:flex;justify-content:space-between;gap:8px;padding:10px 8px;cursor:pointer;font-weight:500;list-style:none}
+nav details[open] summary{color:var(--leaf);font-weight:600}
+nav summary small{color:var(--soft);font-weight:400}
+nav details a{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:6px;padding:6px 8px;color:inherit;text-decoration:none;line-height:1.45;border-radius:6px}
+nav details a:hover{background:var(--pale)}
+nav details a[aria-current]{background:var(--tint);color:var(--leaf);font-weight:600}
 nav small{font-size:13px;white-space:nowrap}
-a:focus-visible,button:focus-visible,select:focus-visible{outline:3px solid #ffd400;outline-offset:2px}
-.top{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:end;justify-content:space-between;margin-bottom:16px}
-h2{font-size:clamp(25px,3.2vw,36px);line-height:1.3;font-weight:600}
-.meta{color:var(--soft)}
+#pickbox{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 8px;margin-bottom:20px}
+#pickbox label{grid-column:1/-1}
+/* ปุ่ม */
+button,.go{display:inline-flex;align-items:center;min-height:40px;padding:0 14px;border:1px solid var(--line);border-radius:8px;background:transparent;color:var(--ink);font-size:15px;font-weight:500;text-decoration:none;cursor:pointer}
+button:hover,.go:hover{border-color:var(--leaf)}
+#done{border-color:var(--leaf);color:var(--leaf)}
+#rdy,.next .go,#pdf .go,button[aria-pressed=true],#done[aria-pressed=true]{background:var(--leaf);border-color:var(--leaf);color:var(--bg)}
+nav .go{border:0;padding:0 8px;color:var(--soft)}
 .btns{display:flex;flex-wrap:wrap;gap:8px}
-button{min-height:44px;padding:0 16px;font-size:15px;border:2px solid var(--ink);border-radius:6px;background:transparent;color:var(--ink);cursor:pointer}
-button:hover{background:var(--pale)}
-button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
-button:disabled{opacity:.35;cursor:default}
-.how{border:1px solid var(--line);border-radius:6px;padding:10px 16px;margin-bottom:28px}
-.how summary{font:600 16px/1.6 Kanit,"Noto Sans Thai",sans-serif;cursor:pointer}
+.foot{display:flex;justify-content:space-between;gap:12px;margin-top:36px}
+.end2{display:flex;flex-wrap:wrap;gap:10px;margin-top:36px}
+/* หน้ารวม */
+.next{display:flex;flex-wrap:wrap;gap:14px 28px;align-items:center;justify-content:space-between;border-radius:10px;background:var(--tint);padding:18px 20px;margin-bottom:28px}
+.tools{display:flex;flex-wrap:wrap;gap:10px 20px;align-items:end;margin-bottom:12px}
+.tools>div{display:grid;gap:2px}
+.tools>div:first-child{flex:1 1 280px}
+#find,#pick,.tools select{height:48px;width:100%;font-size:16px;padding:0 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
+.cols{columns:2 440px;column-gap:44px}
+.grp{break-inside:avoid;padding-top:22px}
+.grp h2{font-size:17px;border-bottom:1px solid var(--line);padding-bottom:4px}
+.row{display:grid;grid-template-columns:30px minmax(0,1fr) auto;gap:10px;align-items:baseline;padding:11px 6px;border-bottom:1px solid var(--line);color:inherit;text-decoration:none}
+.row:hover{background:var(--pale)}
+.row b{font-weight:500;color:var(--soft)}
+.row small{font-size:14px;white-space:nowrap;color:var(--soft)}
+.row .rdy,.row .fin{color:var(--leaf);font-weight:500}
+.row.all{grid-template-columns:minmax(0,1fr) auto;color:var(--soft)}
+.how{border-top:1px solid var(--line);padding:12px 0}
+.how summary{font-weight:600;cursor:pointer}
 .how dl{display:grid;gap:8px 28px;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));margin:8px 0 6px}
 dt{font-weight:600}
 dd{margin:0;color:var(--soft)}
-.goal{font-size:18px;margin-top:4px;max-width:60ch}
-.note{display:grid;gap:18px 32px;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));background:var(--pale);padding:18px 20px;border-radius:6px;margin-bottom:34px}
-.note h3{font-size:16px;font-weight:600;margin-bottom:2px}
+/* หัวคลิปและแท็บ */
+h2{font-size:clamp(23px,2.6vw,30px);line-height:1.3}
+.top,.tt{display:flex;gap:12px 16px;align-items:flex-start;justify-content:space-between}
+.tt button{flex:none}
+.goal{font-size:17px;margin-top:4px;max-width:60ch}
+.meta{color:var(--soft);font-size:15px}
+.tabs{display:flex;gap:28px;margin:22px 0 24px;border-bottom:1px solid var(--line)}
+.tabs a{padding:8px 0 10px;margin-bottom:-1px;color:var(--soft);text-decoration:none;font-size:17px;font-weight:500;border-bottom:2px solid transparent}
+.tabs a:hover{color:var(--ink)}
+.tabs a[aria-current]{color:var(--leaf);border-color:var(--leaf);font-weight:600}
+.tabs small{margin-left:8px;font-size:14px;font-weight:400;color:var(--soft)}
+.warn{color:var(--soft);margin-bottom:16px}
+.warn b{color:var(--redtext);font-weight:600}
+/* แท็บเตรียมร้าน */
+.prep h3{font-size:19px;line-height:1.4;margin:32px 0 2px}
+#left{margin-bottom:10px}
+.task{display:grid;grid-template-columns:34px minmax(0,1fr);border-top:1px solid var(--line)}
+.tick{height:50px;display:grid;align-items:center;cursor:pointer}
+.tick input{width:20px;height:20px;margin:0}
+.task summary{display:flex;gap:12px;justify-content:space-between;align-items:baseline;min-height:50px;padding:12px 0;cursor:pointer;list-style:none}
+:is(nav,.task) summary::-webkit-details-marker{display:none}
+.task h4{font-size:17px;line-height:1.5;font-weight:500}
+.task details[open] h4{font-weight:600}
+.task summary small{flex:none;color:var(--soft);font-size:15px}
+.task summary small::after{content:"›";display:inline-block;width:19px;margin-left:6px;text-align:center;font-size:19px;line-height:19px}
+.task details[open] summary small::after{transform:rotate(90deg)}
+.done h4{color:var(--soft);text-decoration:line-through}
+.body{margin:0 0 22px;max-width:78ch}
+.steps{list-style:none;margin:0;padding:0;counter-reset:s;display:grid;gap:10px}
+.steps>li{counter-increment:s;position:relative;padding-left:28px}
+.steps>li::before{content:counter(s);position:absolute;left:0;top:0;color:var(--leaf);font-weight:600}
+.set,.tip{display:grid;grid-template-columns:78px minmax(0,1fr);gap:4px 8px;margin:0 0 14px;max-width:78ch}
+.tip{margin:14px 0 0;padding-top:10px;border-top:1px solid var(--line)}
+:is(.set,.tip) dt{font-size:15px;line-height:1.75;color:var(--soft);font-weight:400}
+:is(.set,.tip) dd{color:var(--ink)}
+.tip .red{color:var(--redtext)}
+.vals{display:grid;grid-template-columns:fit-content(46%) minmax(0,1fr);margin:0}
+.vals dt,.vals dd{border-bottom:1px solid var(--line);padding:5px 0;font-weight:400;color:var(--ink)}
+.vals dt{padding-right:18px}
+.vals dd{font-weight:500}
+.vals button{max-width:100%;overflow-wrap:anywhere;min-height:32px;padding:0 10px;font-size:16px;color:var(--leaf);text-align:left}
+.gate{border-top:1px solid var(--line);margin:32px 0;padding-top:24px}
+.prep .gate h3{margin-top:0}
+.chk{list-style:none;margin:0 0 16px;padding:0;max-width:78ch}
+.chk li{margin:6px 0}
+.chk label{display:grid;grid-template-columns:22px minmax(0,1fr);gap:8px;cursor:pointer}
+.chk input{width:18px;height:18px;margin:4px 0 0}
+.gate .tip{margin:0 0 16px}
+.shot{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center;background:var(--tint);border-radius:10px;padding:14px 18px;margin:24px 0;color:var(--ink);text-decoration:none}
+.shot b{font-size:17px;font-weight:600}
+.tb{border-top:1px solid var(--line);padding:12px 0}
+.tb summary{cursor:pointer;font-weight:500}
+.wrap{overflow-x:auto;margin:10px 0 16px}
+table{border-collapse:collapse;width:100%;min-width:600px}
+th,td{text-align:left;vertical-align:top;padding:9px 14px 9px 0;border-bottom:1px solid var(--line)}
+th{font-weight:600;border-bottom:1px solid var(--soft);white-space:nowrap}
+/* แท็บถ่ายและบทพูด */
+.note{display:grid;gap:16px 32px;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));margin-bottom:28px}
+.note h3{font-size:15px;font-weight:500;color:var(--soft)}
 .note .red{color:var(--redtext)}
 .note ul{margin:0;padding-left:20px}
 .note li{margin:3px 0}
-.chk label{display:grid;grid-template-columns:22px minmax(0,1fr);gap:8px;cursor:pointer}
-.chk input{width:18px;height:18px;margin:4px 0 0;accent-color:var(--red)}
 .scenes{list-style:none;margin:0;padding:0}
-.scenes{max-width:820px}
-.scenes>li{display:grid;grid-template-columns:56px minmax(0,1fr);gap:8px 20px;padding:28px 0;border-top:1px solid var(--line);font-size:17px;line-height:1.65}
-.rail b{display:block;font:700 30px/1.1 Kanit,"Noto Sans Thai",sans-serif;color:var(--leaf)}
+.scenes>li{display:grid;grid-template-columns:56px minmax(0,1fr);gap:8px 20px;padding:24px 0;border-top:1px solid var(--line);font-size:17px;line-height:1.65}
+.rail b{display:block;font-size:26px;line-height:1.1;font-weight:600;color:var(--leaf)}
 .rail span{font-size:15px;color:var(--soft);font-variant-numeric:tabular-nums}
-.scenes h3{font-size:22px;font-weight:600;line-height:1.35}
+.scenes h3{font-size:19px;line-height:1.35}
 .scenes .where{color:var(--soft);margin:2px 0 10px}
 .acts{margin:0;padding-left:1.5em}
 .acts>li{margin:0 0 14px}
 .acts>li:only-child{list-style:none;margin-left:-1.5em}
 .acts .vals{margin-top:6px}
-.scenes .say{background:var(--tint);border-radius:8px;padding:14px 18px;margin-top:10px;font-size:19px}
+.scenes .say{background:var(--tint);border-radius:8px;padding:14px 18px;margin-top:10px;font-size:18px}
 .scenes .say::before{content:"“"}
 .scenes .say::after{content:"”"}
 .scenes .hint{color:var(--soft);margin-top:6px}
@@ -69,17 +151,7 @@ dd{margin:0;color:var(--soft)}
 .more summary{cursor:pointer;color:var(--leaf);min-height:32px;width:fit-content}
 .more .f{max-width:420px;margin:12px 0}
 .more ol{margin:4px 0 12px;padding-left:1.5em}
-.more .set,.more .tip{border:0;padding:0;margin:0 0 8px}
-.steps{list-style:none;margin:0;padding:0;counter-reset:s;display:grid;gap:14px}
-.steps li{counter-increment:s;display:grid;grid-template-columns:30px 40px minmax(0,1fr);gap:4px 8px;max-width:78ch}
-.steps li::before{content:counter(s);position:absolute;left:0;top:0;font:600 18px/1.45 Kanit,sans-serif}
-.steps span{color:var(--soft);font-size:15px;line-height:1.75}
-.steps .do{font-weight:600}
-.tip{display:grid;grid-template-columns:78px minmax(0,1fr);gap:4px 8px;margin:14px 0 0;padding-top:10px;border-top:1px solid var(--line);max-width:78ch}
-.tip dt{font-size:15px;line-height:1.75}
-.tip dd{color:var(--ink)}
-.tip .red{color:var(--redtext)}
-.foot{display:flex;justify-content:space-between;gap:12px;margin-top:36px}
+.more .set{margin-bottom:8px}
 /* ภาพร่าง: กระดาษสว่างทั้งสองธีม */
 .f{container-type:inline-size;aspect-ratio:16/9;background:#fff;color:#1c1615;border:2.5px solid #1c1615;border-radius:5px;overflow:hidden;position:relative}
 :root[data-theme=dark] .f{border-color:#8d7f7b}
@@ -122,112 +194,25 @@ dd{margin:0;color:var(--soft)}
 .f .bars u.hi{background:#ffd400;border-radius:0;outline-width:.5cqw}
 .f .end{background:#b92b1b;color:#fff;justify-content:center;font-size:5cqw}
 .f .end strong{font:600 8cqw/1.32 Kanit,sans-serif}
-@media(min-width:1000px){main{grid-template-columns:290px minmax(0,1fr);gap:36px}nav{display:block;position:sticky;top:16px;align-self:start;max-height:calc(100vh - 32px);overflow-y:auto;padding:3px 8px 3px 3px}#pickbox{display:none}}
-@media(min-width:760px){.scenes>li>div:first-child{position:sticky;top:16px;align-self:start}}
-@media(max-width:520px){.tip,.set{grid-template-columns:70px minmax(0,1fr)}}
-@media print{nav,.btns,.foot,.how,#pickbox{display:none!important}main{display:block}.scenes>li{break-inside:avoid}}
-/* หน้ารวม */
-header{padding-block:18px}
-h1{font-size:clamp(24px,3vw,34px)}
-h1 a{color:inherit;text-decoration:none}
-#stat{margin-top:2px}
-main.home{grid-template-columns:minmax(0,1fr)}
-main.home nav,main.home #pickbox{display:none}
-nav h3{margin:16px 0 4px;font-size:15px}
-nav h3 a{display:flex;justify-content:space-between;gap:8px;color:var(--redtext);padding:4px 8px}
-nav h3 a[aria-current]{background:var(--ink);color:var(--bg)}
-#pickbox{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 8px;margin-bottom:20px}
-#pickbox label{grid-column:1/-1}
-@media(min-width:1000px){#pickbox{display:none}}
-nav .go{display:flex;justify-content:center;padding:4px 12px;margin-bottom:8px;font-size:15px}
-#board p a{color:var(--redtext)}
-#board .warn a{color:inherit}
-.go{display:inline-flex;align-items:center;min-height:44px;padding:4px 16px;border:2px solid var(--ink);border-radius:6px;color:var(--ink);text-decoration:none;font:500 15px/1.4 Kanit,"Noto Sans Thai",sans-serif}
-.go:hover{background:var(--pale)}
-.warn{background:#ffd400;color:#1c1615;padding:12px 18px;border-radius:6px;margin-bottom:20px}
-.warn a{color:inherit}
-.next{display:flex;flex-wrap:wrap;gap:14px 28px;align-items:center;justify-content:space-between;border:2px solid var(--ink);border-radius:6px;background:var(--pale);padding:18px 20px;margin-bottom:28px}
-.next .go{background:var(--ink);color:var(--bg);font-size:17px;padding-inline:24px}
-.tools{display:flex;flex-wrap:wrap;gap:10px 20px;align-items:end;margin-bottom:12px}
-.tools>div{display:grid;gap:2px}
-.tools>div:first-child{flex:1 1 280px}
-#find,.tools select{height:48px;width:100%;font:16px "IBM Plex Sans Thai","Noto Sans Thai",sans-serif;padding:0 12px;border:2px solid var(--ink);border-radius:6px;background:var(--bg);color:var(--ink)}
-.cols{columns:2 440px;column-gap:44px}
-.grp{break-inside:avoid;padding-top:22px}
-.grp h2{font-size:20px;border-bottom:2px solid var(--ink);padding-bottom:4px}
-.row{display:grid;grid-template-columns:30px minmax(0,1fr) auto;gap:10px;align-items:baseline;padding:11px 6px;border-bottom:1px solid var(--line);color:inherit;text-decoration:none}
-.row:hover{background:var(--pale)}
-.row b{font:600 17px/1.4 Kanit,sans-serif}
-.row small{font-size:14px;white-space:nowrap;color:var(--soft)}
-.row.all{grid-template-columns:minmax(0,1fr) auto;color:var(--redtext)}
-.st{border-radius:4px}
-.row .st.rdy{padding:1px 8px;background:#ffd400;color:#1c1615}
-.row .st.fin{padding:1px 8px;background:var(--ink);color:var(--bg)}
-.tabs{display:grid;grid-template-columns:1fr 1fr;margin:18px 0 26px;border-bottom:3px solid var(--ink)}
-.tabs a{padding:11px 14px;text-align:center;color:var(--ink);text-decoration:none;font:600 18px/1.35 Kanit,"Noto Sans Thai",sans-serif;border-radius:6px 6px 0 0}
-.tabs a:hover{background:var(--pale)}
-.tabs a[aria-current]{background:var(--ink);color:var(--bg)}
-.tabs small{display:block;font:14px/1.4 "IBM Plex Sans Thai","Noto Sans Thai",sans-serif}
-.prep h3{font-size:21px;font-weight:600;line-height:1.4;margin:36px 0 10px}
-.prep .meta{max-width:70ch}
-h4{margin:0;font:600 18px/1.45 Kanit,"Noto Sans Thai",sans-serif}
-.task{border-top:2px solid var(--ink);padding:18px 0 24px}
-.hd{display:flex;gap:12px;align-items:flex-start;justify-content:space-between}
-.hd label{display:grid;grid-template-columns:26px minmax(0,1fr);gap:12px;cursor:pointer;flex:1}
-.hd input{width:24px;height:24px;margin:2px 0 0;accent-color:#b92b1b}
-.hd small{display:block;font-size:15px;color:var(--soft)}
-.hd button{display:none;flex:none;border-width:1px;font-size:14px;padding:0 12px}
-.done .hd button{display:block}
-.done h4{color:var(--soft);font-weight:500}
-.done:not(.open) .body{display:none}
-.done{padding-bottom:18px}
-.body{margin:14px 0 0 38px;max-width:78ch}
-.steps>li{position:relative;padding-left:38px;grid-template-columns:54px minmax(0,1fr)}
-.vals{display:grid;grid-template-columns:fit-content(46%) minmax(0,1fr);gap:0;margin:0}
-.vals dt,.vals dd{border-bottom:1px solid var(--line);padding:5px 0;font-weight:400;color:var(--ink)}
-.vals dt{padding-right:18px}
-.vals dd{font-weight:600}
-.vals button{max-width:100%;overflow-wrap:anywhere;min-height:32px;padding:0 10px;font:600 16px/1.4 "IBM Plex Sans Thai","Noto Sans Thai",sans-serif;border:1px solid var(--ink);text-align:left}
-.gate{background:var(--pale);border:2px solid var(--ink);border-radius:6px;padding:18px 20px;margin:32px 0}
-.prep .gate h3{margin-top:0}
-.gate .chk{list-style:none;margin:0 0 16px;padding:0;max-width:78ch}
-.gate .chk li{margin:6px 0}
-.gate .tip{margin:0 0 16px}
-/* รายละเอียดของแต่ละขั้นและแต่ละฉาก */
-.set{display:grid;grid-template-columns:78px minmax(0,1fr);gap:4px 8px;margin:0 0 14px;padding-bottom:12px;border-bottom:1px solid var(--line);max-width:78ch}
-.set dt{font-size:15px;line-height:1.75;color:var(--soft);font-weight:400}
-.set dd{color:var(--ink)}
-.body>.set{border-bottom:0;padding-bottom:0}
-#left{margin-bottom:12px}
-.shot{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center;background:var(--pale);border:2px solid var(--ink);border-radius:6px;padding:14px 18px;margin:24px 0;color:var(--ink);text-decoration:none}
-.shot b{font:600 18px/1.45 Kanit,"Noto Sans Thai",sans-serif}
-.tb{border:1px solid var(--line);border-radius:6px;padding:10px 16px;margin:10px 0 20px}
-.tb summary{cursor:pointer;font-weight:600}
-.wrap{overflow-x:auto;margin:10px 0 16px}
-table{border-collapse:collapse;width:100%;min-width:600px}
-th,td{text-align:left;vertical-align:top;padding:9px 14px 9px 0;border-bottom:1px solid var(--line)}
-th{font-weight:600;border-bottom:2px solid var(--ink);white-space:nowrap}
-.end2{display:flex;flex-wrap:wrap;gap:10px;margin-top:36px}
-[hidden]{display:none!important}
-input:focus-visible,summary:focus-visible{outline:3px solid #ffd400;outline-offset:2px}
-@media(max-width:599px){.scenes>li{grid-template-columns:minmax(0,1fr)}.rail{display:flex;align-items:baseline;gap:12px}.body{margin-left:0}.steps>li{padding-left:28px;grid-template-columns:50px minmax(0,1fr)}.row{padding-inline:2px}.tabs a{font-size:16px;padding-inline:6px}}
-@media print{.tabs,.tools,.next,.hd button,.end2{display:none!important}.done:not(.open) .body{display:block}}
+@media(min-width:1000px){main:not(.home){grid-template-columns:290px minmax(0,1fr);gap:36px}nav{display:block;position:sticky;top:16px;align-self:start;max-height:calc(100vh - 32px);overflow-y:auto;padding:3px 8px 3px 3px}#pickbox{display:none}}
+@media(min-width:760px){.rail{position:sticky;top:16px;align-self:start}}
+@media(max-width:599px){.tt{flex-wrap:wrap}.tabs{gap:20px}.tabs small{display:block;margin:0}.scenes>li{grid-template-columns:minmax(0,1fr);padding:20px 0}.rail{display:flex;align-items:baseline;gap:12px}.set,.tip{grid-template-columns:70px minmax(0,1fr)}}
+@media print{nav,.btns,.foot,.how,#pickbox,.tabs,.tools,.next,.tick,.tt button,.end2{display:none!important}main{display:block}.scenes>li{break-inside:avoid}}
 /* หน้าต่างเลือกแบบ PDF */
-.btns .pdf{background:#ffd400;color:#1c1615;border-color:#1c1615}
-#pdf{width:min(860px,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow-y:auto;border:2px solid var(--line);border-radius:8px;padding:24px 26px;background:var(--bg);color:var(--ink)}
+#pdf{width:min(860px,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow-y:auto;border:1px solid var(--line);border-radius:10px;padding:24px 26px;background:var(--bg);color:var(--ink)}
 #pdf::backdrop{background:rgba(28,22,21,.6)}
-#pdf h2{font-size:26px}
+#pdf h2{font-size:22px}
 #pdf .top{align-items:center}
-#pdf .x{border:0;width:44px;padding:0;font-size:26px;line-height:1}
+#pdf .x{border:0;width:44px;padding:0;justify-content:center;font-size:26px;line-height:1}
 #pdf .two{display:flex;flex-wrap:wrap;gap:24px}
 #pdf .two>div:first-child{flex:999 1 340px}
 #pdf fieldset{border:0;margin:0 0 18px;padding:0;display:flex;flex-wrap:wrap;gap:8px}
-#pdf legend{padding:0;margin-bottom:6px;font:600 16px/1.6 Kanit,"Noto Sans Thai",Tahoma,sans-serif}
-#pdf label{display:flex;gap:10px;align-items:center;min-height:44px;padding:6px 14px;border:2px solid var(--line);border-radius:6px;cursor:pointer}
+#pdf legend{padding:0;margin-bottom:6px;font-weight:600}
+#pdf label{display:flex;gap:10px;align-items:center;min-height:44px;padding:6px 14px;border:1px solid var(--line);border-radius:8px;cursor:pointer}
 #pdf .kind label{flex:1 1 100%;align-items:flex-start;padding:10px 12px}
-#pdf label:has(:checked){border-color:var(--ink);background:var(--pale)}
+#pdf label:has(:checked){border-color:var(--leaf);background:var(--tint)}
 #pdf label.plain{border:0;padding:0;background:none}
-#pdf input{width:20px;height:20px;margin:2px 0 0;flex:none;accent-color:#b92b1b}
+#pdf input{width:20px;height:20px;margin:2px 0 0;flex:none}
 #pdf label b{display:block;font-weight:600}
 #pdf label small{font-size:14px;color:var(--soft)}
 #pdf .see{flex:1 1 210px;display:flex;flex-direction:column;gap:10px;align-items:center;justify-content:center;background:var(--pale);border-radius:6px;padding:18px}
@@ -243,7 +228,6 @@ input:focus-visible,summary:focus-visible{outline:3px solid #ffd400;outline-offs
 #pdf .act{display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center;justify-content:space-between;border-top:1px solid var(--line);margin-top:18px;padding-top:16px}
 #pdf .act p{flex:1 1 300px;font-size:15px;color:var(--soft)}
 #pdf .act p b{color:var(--ink);overflow-wrap:anywhere}
-#pdf .go{background:#b92b1b;border-color:#b92b1b;color:#fff}
 /* หน้ากระดาษ: เห็นเฉพาะตอนพิมพ์จากหน้าต่างนี้ ขนาดเป็น pt และสว่างเสมอ */
 #paper{display:none;color-scheme:light;color:#1c1615;font-size:12pt;line-height:1.6;print-color-adjust:exact;-webkit-print-color-adjust:exact}
 #paper .pc{break-before:page}
@@ -308,7 +292,7 @@ input:focus-visible,summary:focus-visible{outline:3px solid #ffd400;outline-offs
 <div class="cols" id="rows"></div>
 <details class="how" open style="margin-top:36px"><summary>วิธีใช้หน้านี้</summary>
 <dl>
-<div><dt>เตรียมร้าน</dt><dd>งานที่ต้องทำก่อนถ่ายคลิปนั้น ติ๊กครั้งเดียวขึ้นครบทุกคลิปที่ใช้งานเดียวกัน</dd></div>
+<div><dt>เตรียมร้าน</dt><dd>งานที่ต้องทำก่อนถ่ายคลิปนั้น กดชื่องานเพื่อดูขั้นตอน ติ๊กครั้งเดียวขึ้นครบทุกคลิปที่ใช้งานเดียวกัน</dd></div>
 <div><dt>ถ่ายและบทพูด</dt><dd>แต่ละฉากบอกว่าเปิดหน้าไหน ทำอะไร และพูดอะไร กล่องสีเขียวคือคำพูด</dd></div>
 <div><dt>งานเตรียมทั้งรอบ</dt><dd>ใช้เมื่อถ่ายหลายคลิปต่อกัน งานเรียงสลับกับคิวถ่าย</dd></div>
 <div><dt>วิธีกด ภาพร่าง และการจัดภาพ</dt><dd>กดเปิดใต้แต่ละฉาก มีลำดับการกดทีละจุด ชื่อปุ่มในเครื่องหมายคำพูดคือคำที่ขึ้นบนจอจริง</dd></div>
@@ -2336,7 +2320,6 @@ const TABLE={shops1:'shops',n14:'shops',people0:'people',aprod1:'pa',aprod2:'pa'
 const $=i=>document.getElementById(i),load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))||d}catch{return d}},store=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
 let more=load('bms-storyboard-more',false),done=load('bms-storyboard-done',[]),ready=load('bms-storyboard-ready',{}),on=load('bms-demo-prep',{});
 const saveOn=()=>store('bms-demo-prep',on);
-const open={};
 let note='';
 const progress=n=>{const c=C[n-1],t=need(n),k=checks(c),r=ready[n]||[];return [t.filter(x=>on[x]).length+k.filter(x=>r.includes(x[0])).length,t.length+k.length]};
 const roundKeys=p=>p.i.filter(x=>x.t==='T').map(x=>x.a[0]);
@@ -2352,7 +2335,7 @@ const view=()=>{const h=location.hash.slice(1),m=/^clip-(\d+)(-prep)?$/.exec(h),
 const mm=s=>`${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`,sum=a=>a.reduce((x,y)=>x+y,0);
 const list=(a,cls='')=>`<ul${cls}>${a.map(x=>`<li>${x}</li>`).join('')}</ul>`;
 const vals=s=>`<dl class="vals">${s.split('|').map(x=>{const i=x.lastIndexOf('='),n=x.slice(0,i),v=x.slice(i+1);return `<dt>${n}</dt><dd>${v[0]==='~'?v.slice(1):`<button type="button" data-copy="${v}" aria-label="คัดลอก ${v}">${v}</button>`}</dd>`}).join('')}</dl>`;
-const step=s=>{const [d,v]=Array.isArray(s)?s:[s];return `<li><span>ทำ</span><p class="do">${d}</p>${v?`<span>ใส่ค่า</span>${vals(v)}`:''}</li>`};
+const step=s=>{const [d,v]=Array.isArray(s)?s:[s];return `<li><p>${d}</p>${v?vals(v):''}</li>`};
 const tips=a=>{a=a.filter(x=>x[1]);return a.length?`<dl class="tip">${a.map(x=>`<dt${x[0]==='ระวัง'?' class="red"':''}>${x[0]}</dt><dd>${x[1]}</dd>`).join('')}</dl>`:''};
 const facts=a=>{a=a.filter(x=>x[1]);return a.length?`<dl class="set">${a.map(x=>`<dt>${x[0]}</dt><dd>${x[1]}</dd>`).join('')}</dl>`:''};
 const table=(h,r)=>`<div class="wrap" tabindex="0"><table><thead><tr>${h.map(x=>`<th>${x}</th>`).join('')}</tr></thead><tbody>${r.map(c=>`<tr>${c.map((x,i)=>`<td>${i?x:`<b>${x}</b>`}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
@@ -2360,7 +2343,8 @@ const TB={shops:()=>table(['ร้าน','ประเภทร้าน','แ�
  pa:()=>table(['รหัส (SKU)','สินค้า','ราคาขาย','ต้นทุน','สต็อก','มาจาก'],PA),pb:()=>table(['รหัส (SKU)','รายการ','ราคาขาย','ต้นทุน','สต็อก','ใช้เป็น'],PB),
  rc:()=>table(['วัตถุดิบ','ใช้ต่อจาน','ต้นทุน'],[...RC.map(r=>[r[0],`${r[1]} ${r[2]}`,`${(r[1]*r[3]).toFixed(2)} บาท`]),['รวม','',`${RC.reduce((s,r)=>s+Math.round(r[1]*r[3]*100),0)/100} บาท`]])};
 const TABLES=Object.fromEntries(PH.flatMap(p=>p.i).filter(x=>x.t==='B').map(x=>[x.a[0],x.a]));
-const task=k=>{const a=TASK[k].x.a;const m=a[6]||{};return `<div class="task${on[k]?' done':''}${open[k]?' open':''}" data-task="${k}"><div class="hd"><label><input type="checkbox" data-k="${k}"${on[k]?' checked':''}><span><h4>${a[1]}</h4><small>${/^\d/.test(a[2])?'ใช้กับคลิป ':'ใช้กับ'}${a[2]}${m.min?` · ประมาณ ${m.min} นาที`:''}</small></span></label><button type="button" data-open="${k}" aria-expanded="${!!open[k]}">${open[k]?'ซ่อน':'ดูอีกครั้ง'}</button></div><div class="body">${facts([['ทำไม',m.why],['เปิดที่',m.at],['ใครทำ',m.who]])}<ol class="steps">${a[3].map(step).join('')}</ol>${tips([['ต้องเห็น',a[4]],['ถ้าติด',m.stuck],['ระวัง',a[5]]])}</div></div>`};
+/* เปิดขั้นตอนให้เฉพาะงานแรกที่ยังไม่ทำของรายการ งานอื่นกดเปิดเอง */
+const task=(k,i,all)=>{const a=TASK[k].x.a,m=a[6]||{},first=all&&all.find(x=>!on[x])===k;return `<div class="task${on[k]?' done':''}" data-task="${k}"><label class="tick"><input type="checkbox" data-k="${k}" aria-label="ทำแล้ว: ${a[1]}"${on[k]?' checked':''}></label><details${first?' open':''}><summary><h4>${a[1]}</h4><small>${m.min?`${m.min} นาที`:''}</small></summary><div class="body">${facts([['ทำไม',m.why],['เปิดที่',m.at],['ใครทำ',m.who],['ใช้กับ',(/^\d/.test(a[2])?'คลิป ':'')+a[2]]])}<ol class="steps">${a[3].map(step).join('')}</ol>${tips([['ต้องเห็น',a[4]],['ถ้าติด',m.stuck],['ระวัง',a[5]]])}</div></details></div>`};
 const SAFE='<p class="warn"><b>ทำในร้านที่เปิดใหม่เพื่อถ่ายเท่านั้น</b> ก่อนกดบันทึกทุกครั้ง ดูชื่อร้านบนหน้าจอว่าเป็นร้านเดโม</p>';
 
 /* ---------- หน้ารายการ ---------- */
@@ -2383,20 +2367,20 @@ const rows=()=>{const q=$('find').value.trim().toLowerCase(),f=$('show').value;
 /* ---------- แท็บเตรียมร้าน ---------- */
 const leftText=t=>{const k=t.filter(x=>!on[x]),m=sum(k.map(x=>(TASK[x].x.a[6]||{}).min||0));return k.length?`เหลือ ${k.length} ข้อ${m?` · ${k.every(x=>(TASK[x].x.a[6]||{}).min)?'ใช้เวลาประมาณ':'เฉพาะข้อที่ระบุเวลา ประมาณ'} ${m} นาที`:''}`:'ทำครบทุกข้อแล้ว'};
 const prep=c=>{const n=c.n,t=need(n),b=base(n),a=card(n),i=ORDER.indexOf(n),before=ORDER[i-1],same=before&&ROUND[before]===ROUND[n],tb=[...new Set(t.map(k=>TABLE[k]).filter(Boolean))],r=ready[n]||[];
- return `<div class="prep"><div class="btns" style="margin-bottom:20px"><button type="button" class="pdf" data-pdf="prep">Export PDF</button></div>${SAFE}<p class="meta">ใช้ร้าน ${shop(n)[0]} · แพ็กเกจ ${shop(n)[2]}</p>
+ return `<div class="prep">${SAFE}<p class="meta">ใช้ร้าน ${shop(n)[0]} · แพ็กเกจ ${shop(n)[2]}</p>
  ${b?`<p>ต้องตั้งร้านนี้ใน <a href="#${b.id}">${b.n}</a> ให้เสร็จก่อน (ทำแล้ว ${roundCount(b)})</p>`:''}
  ${same?`<p>ลำดับถ่าย: ต่อจาก <a href="#clip-${before}">คลิป ${before}: ${C[before-1].t}</a></p>`:''}
- <h3>1. งานที่ต้องทำก่อน</h3>${t.length?`<p class="meta" id="left">${leftText(t)}</p>`:''}${t.length?t.map(task).join(''):'<p>คลิปนี้ไม่มีงานเตรียมเพิ่ม ตรวจข้อด้านล่างได้เลย</p>'}
+ <h3>งานที่ต้องทำก่อน</h3>${t.length?`<p class="meta" id="left">${leftText(t)}</p>`:''}${t.length?t.map(task).join(''):'<p>คลิปนี้ไม่มีงานเตรียมเพิ่ม ตรวจข้อด้านล่างได้เลย</p>'}
  ${tb.map(k=>`<details class="tb"><summary>ดูตาราง: ${TABLES[k][1]}</summary>${TABLES[k][2]?`<p class="meta">${TABLES[k][2]}</p>`:''}${TB[k]()}</details>`).join('')}
- <div class="gate"><h3>2. ตรวจก่อนเริ่มอัด</h3><ul class="chk">${checks(c).map(([k,s])=>`<li><label><input type="checkbox" data-c="${k}"${r.includes(k)?' checked':''}><span>${s}</span></label></li>`).join('')}</ul>${tips([['ระวัง',a[2]]])}
+ <div class="gate"><h3>ตรวจก่อนเริ่มอัด</h3><ul class="chk">${checks(c).map(([k,s])=>`<li><label><input type="checkbox" data-c="${k}"${r.includes(k)?' checked':''}><span>${s}</span></label></li>`).join('')}</ul>${tips([['ระวัง',a[2]]])}
  <div class="btns"><button type="button" id="rdy" aria-pressed="${!!on['c'+n]}">${on['c'+n]?'พร้อมถ่ายแล้ว':'ทำเครื่องหมายว่าพร้อมถ่าย'}</button><a class="go" href="#clip-${n}">ไปหน้าถ่ายและบทพูด</a></div></div>
- <details class="tb"><summary>กติกาที่ใช้กับทุกคลิป (${always.length} ข้อ)</summary>${always.map(task).join('')}</details></div>`};
+ <details class="tb"><summary>กติกาที่ใช้กับทุกคลิป (${always.length} ข้อ)</summary>${always.map(k=>task(k)).join('')}</details></div>`};
 
 /* ---------- แท็บถ่ายและบทพูด ---------- */
 const shot=f=>SHOT[f[4].g||G[f[0]]||'จอ'];
 const shoot=c=>{const at=c.sec.map((_,i)=>sum(c.sec.slice(0,i))),box=(t,b,red)=>b?`<div><h3${red?' class="red"':''}>${t}</h3>${b}</div>`:'';
  return `${on['c'+c.n]||done.includes(c.n)?'':`<p class="warn">ยังไม่ได้ทำเครื่องหมายว่าพร้อมถ่าย <a href="#clip-${c.n}-prep">ดูสิ่งที่ต้องเตรียม</a></p>`}
- <div class="btns" style="margin-bottom:20px"><button type="button" id="copy">คัดลอกบทพูด</button><button type="button" id="all">คัดลอกทุกขั้น</button><button type="button" id="done" aria-pressed="${done.includes(c.n)}">ถ่ายแล้ว</button><button type="button" id="more" aria-pressed="${more}">เปิดวิธีกดทุกฉาก</button><button type="button" class="pdf" data-pdf="full">Export PDF</button></div>
+ <div class="btns" style="margin-bottom:20px"><button type="button" id="done" aria-pressed="${done.includes(c.n)}">ถ่ายแล้ว</button><button type="button" id="copy">คัดลอกบทพูด</button><button type="button" id="all">คัดลอกทุกขั้น</button><button type="button" id="more" aria-pressed="${more}">เปิดวิธีกดทุกฉาก</button></div>
  <div class="note">${box('หน้าจอที่ใช้',list(c.u.split(', ')))}${box('ตัวเลขที่ต้องเห็น',c.num&&list(c.num))}
  ${box(c.hold?'ข้อความบนจอ ค้างตลอดคลิป':'ข้อความบนจอที่ต้องมี',list(c.cap))}${box('ระวังทั้งคลิป',c.care&&list(c.care),1)}${box('อย่าพูดว่า',list(c.x),1)}</div>
  <ol class="scenes" id="scenes">${c.f.map((f,i)=>{const o=f[4],hint=(t,s,red)=>s?`<p class="hint${red?' red':''}">${t}: ${s}</p>`:'';
@@ -2413,12 +2397,12 @@ const round=p=>`<div class="prep"><h2>${p.n}</h2><p class="meta" style="margin-b
  if(x.t==='H')return `<h3>${a[0]}</h3>`;
  if(x.t==='B')return `<h3>${a[1]}</h3>${a[2]?`<p class="meta">${a[2]}</p>`:''}${TB[a[0]]()}`;
  if(x.t==='C')return `<a class="shot" href="${link(a[0])}"><span><b>ถึงคิวถ่าย คลิป ${a[0]}: ${C[a[0]-1].t}</b><br>เปิดเพื่อตรวจก่อนอัดและดูบทพูด</span><small class="st">${status(a[0])[0]}</small></a>`;
- return task(a[0])}).join('')}</div>`;
+ return task(a[0],0,roundKeys(p))}).join('')}</div>`;
 
 /* ---------- วาดหน้า ---------- */
 const nav=v=>{const here=v.k==='round'?v.p.id:v.c&&v.c.n;let s='<a class="go" href="#clips">รายการคลิปทั้งหมด</a>',o='';
  PH.forEach(p=>{const cs=ORDER.filter(n=>ROUND[n]===p);
-  s+=`<h3><a href="#${p.id}"${here===p.id?' aria-current="page"':''}><span>${p.n}</span><small>${roundCount(p)}</small></a></h3>${cs.map(n=>`<a href="${link(n)}"${here===n?' aria-current="page"':''}><span>${n}</span><span>${C[n-1].t}</span><small>${done.includes(n)?'ถ่ายแล้ว':on['c'+n]?'พร้อม':''}</small></a>`).join('')}`;
+  s+=`<details${here===p.id||cs.includes(here)?' open':''}><summary><span>${p.n}</span><small>${roundCount(p)}</small></summary><a href="#${p.id}"${here===p.id?' aria-current="page"':''}><span></span><span>งานเตรียมทั้งรอบ</span><small></small></a>${cs.map(n=>`<a href="${link(n)}"${here===n?' aria-current="page"':''}><span>${n}</span><span>${C[n-1].t}</span><small>${done.includes(n)?'ถ่ายแล้ว':on['c'+n]?'พร้อม':''}</small></a>`).join('')}</details>`;
   o+=`<optgroup label="${p.n}"><option value="${p.id}"${here===p.id?' selected':''}>${p.n}${cs.length?' (งานเตรียมทั้งรอบ)':''}</option>${cs.map(n=>`<option value="${n}"${here===n?' selected':''}>คลิป ${n}: ${C[n-1].t}</option>`).join('')}</optgroup>`});
  $('nav').innerHTML=s;$('pick').innerHTML=o};
 const stat=()=>{$('stat').textContent=`ถ่ายแล้ว ${done.length} จาก ${C.length} คลิป · พร้อมถ่าย ${ORDER.filter(n=>on['c'+n]&&!done.includes(n)).length} คลิป`;
@@ -2427,7 +2411,7 @@ const stat=()=>{$('stat').textContent=`ถ่ายแล้ว ${done.length} �
 const render=jump=>{const v=view(),h=v.k==='home';$('main').className=h?'home':'';$('home').hidden=!h;$('board').hidden=$('foot').hidden=h;
  if(h){home();$('board').innerHTML=''}
  else if(v.k==='round'){$('board').innerHTML=round(v.p)}
- else{const c=v.c,p=v.k==='prep';$('board').innerHTML=`<h2>${c.n}. ${c.t}</h2><p class="goal">ดูจบแล้ว: ${c.goal}</p><p class="meta">${/pilot|check/.test(c.s)?S[c.s]+' · ':''}${ROUND[c.n].n} · ${c.f.length} ฉาก · พูดประมาณ ${mm(sum(c.sec))} นาที${p?'':' · กล่องสีเขียวคือคำพูด'}</p>
+ else{const c=v.c,p=v.k==='prep';$('board').innerHTML=`<div class="tt"><h2>${c.n}. ${c.t}</h2><button type="button" data-pdf="${p?'prep':'full'}">Export PDF</button></div><p class="goal">ดูจบแล้ว: ${c.goal}</p><p class="meta">${/pilot|check/.test(c.s)?S[c.s]+' · ':''}${ROUND[c.n].n} · ${c.f.length} ฉาก · พูดประมาณ ${mm(sum(c.sec))} นาที${p?'':' · กล่องสีเขียวคือคำพูด'}</p>
   <div class="tabs"><a href="#clip-${c.n}-prep"${p?' aria-current="page"':''}>เตรียมร้าน<small id="tp"></small></a><a href="#clip-${c.n}"${p?'':' aria-current="page"'}>ถ่ายและบทพูด<small>${c.f.length} ฉาก</small></a></div>${p?prep(c):shoot(c)}`;if(!p)bindShoot(c)}
  if(!h){const a=v.c?ORDER:PH.map(p=>p.id),i=a.indexOf(v.c?v.c.n:v.p.id),L=(j,t)=>a[j]===undefined?'<span></span>':`<a class="go" href="${v.c?link(a[j]):'#'+a[j]}">${t}${v.c?' คลิป '+a[j]:''}</a>`;$('foot').innerHTML=L(i-1,v.c?'ก่อนหน้า:':'รอบก่อนหน้า')+L(i+1,v.c?'ถ่ายต่อไป:':'รอบถัดไป')}
  stat();const e=$('nav').querySelector('[aria-current]');if(e&&jump!==false)$('nav').scrollTop=e.offsetTop-$('nav').clientHeight/2;if(jump)scrollTo(0,0)};
@@ -2437,14 +2421,14 @@ const bindShoot=c=>{
  const copy=(id,text)=>{const b=$(id),l=b.textContent;b.onclick=async()=>{try{await navigator.clipboard.writeText(plain(text()));b.textContent='คัดลอกแล้ว'}catch{b.textContent='คัดลอกไม่ได้ ลองเลือกข้อความเอง'}setTimeout(()=>{b.textContent=l},2000)}};
  copy('copy',()=>`${c.n}. ${c.t}\n\n`+c.f.map(f=>f[3].map(s=>s[1]).join('\n')).join('\n\n'));
  copy('all',()=>`${c.n}. ${c.t}\nเป้าหมาย: ${c.goal}\n\nตรวจก่อนเริ่มอัด\n${checks(c).map(x=>'- '+x[1]).join('\n')}\n\n`+c.f.map((f,i)=>[`ฉาก ${i+1} · ${f[2]} (${shot(f)})`,f[4].at&&'เปิดที่: '+f[4].at,f[4].from&&'เริ่มจาก: '+f[4].from,f[4].cam&&'จัดภาพ: '+f[4].cam,...f[3].flatMap((s,j)=>[`${j+1}. ทำ: ${s[0]}`,...(s[2]?.k||[]).map(x=>'   - '+x),s[2]?.v&&'   ใส่ค่า: '+s[2].v.split('|').map(x=>x.replace(/=~?/,' = ')).join(', '),`   พูด: ${s[1]}`]),f[4].see&&'ต้องเห็น: '+f[4].see,f[4].stuck&&'ถ้าติด: '+f[4].stuck,f[4].care&&'ระวัง: '+f[4].care,f[4].c&&'ขึ้นจอ: '+f[4].c].filter(Boolean).join('\n')).join('\n\n')+`\n\nอย่าพูดว่า\n${c.x.map(x=>'- '+x).join('\n')}`)};
-const redraw=(k,sel)=>{document.querySelector(`[data-task="${k}"]`).outerHTML=task(k);document.querySelector(`[${sel}="${k}"]`).focus({preventScroll:true})};
-$('board').onchange=e=>{const d=e.target.dataset;if(d.k){if(e.target.checked)on[d.k]=1;else delete on[d.k];delete open[d.k];saveOn();redraw(d.k,'data-k')}
+$('board').onchange=e=>{const d=e.target.dataset;if(d.k){if(e.target.checked)on[d.k]=1;else delete on[d.k];saveOn();
+  const row=e.target.closest('.task'),tasks=[...row.parentElement.querySelectorAll(':scope>.task')];row.classList.toggle('done',e.target.checked);row.querySelector('details').open=!e.target.checked;
+  const next=tasks.slice(tasks.indexOf(row)).find(x=>!on[x.dataset.task]);if(next&&e.target.checked)next.querySelector('details').open=true}
  else if(d.c!==undefined){ready[view().c.n]=[...document.querySelectorAll('.gate input:checked')].map(x=>+x.dataset.c);store('bms-storyboard-ready',ready)}
  stat()};
 $('board').onclick=async e=>{const b=e.target.closest('button');if(!b)return;
  if(b.id==='rdy'){const k='c'+view().c.n;if(on[k])delete on[k];else on[k]=1;saveOn();b.setAttribute('aria-pressed',!!on[k]);b.textContent=on[k]?'พร้อมถ่ายแล้ว':'ทำเครื่องหมายว่าพร้อมถ่าย';stat();return}
  if(b.dataset.pdf){openPdf(b.dataset.pdf);return}
- if(b.dataset.open){const k=b.dataset.open;open[k]=!open[k];redraw(k,'data-open');return}
  const v=b.dataset.copy;if(v===undefined)return;try{await navigator.clipboard.writeText(v);b.textContent='คัดลอกแล้ว'}catch{b.textContent='คัดลอกไม่ได้'}setTimeout(()=>{b.textContent=v},1500)};
 /* ---------- Export PDF: พิมพ์จากเบราว์เซอร์ จึงได้ภาพร่างและตัวหนังสือชุดเดียวกับบนจอ ---------- */
 const PDF={full:'บทถ่ายเต็ม',talk:'บทพูด',prep:'เตรียมร้าน'};
