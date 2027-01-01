@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -7,6 +8,8 @@ import { fileURLToPath } from "node:url";
 const web = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../apps/web");
 const read = (file: string) => readFileSync(path.join(web, file), "utf8");
 const { renderVideoGuide } = await import("../apps/web/lib/bms/videoGuide.ts");
+const recipeWorkbook = await import("../apps/web/lib/bms/recipeWorkbook.ts");
+const XLSX = createRequire(path.join(web, "package.json"))("xlsx");
 
 async function render(theme?: string) {
   const before = process.cwd();
@@ -60,7 +63,7 @@ function guideData() {
 
 test("every scene says where to be, what to press and how to frame it", () => {
   const { clips } = guideData();
-  assert.equal(clips.length, 38);
+  assert.equal(clips.length, 39);
   clips.forEach((clip, index) => clip.f.forEach((scene, at) => {
     const name = `clip ${index + 1} scene ${at + 1}`;
     for (const field of ["at", "from", "cam"]) assert.ok(scene[4][field]?.trim(), `${name} has ${field}`);
@@ -88,4 +91,19 @@ test("every page the guide sends people to exists", () => {
   const groups = ["(admin)", "(pos)", "(main)", "(auth)", "(kiosk)", "."];
   const missing = [...pages].filter((page) => !groups.some((group) => existsSync(path.join(web, "app", group, page, "page.tsx"))));
   assert.deepEqual(missing, []);
+});
+
+test("the two Excel files of clip 39 still give what its script says", () => {
+  const check = (file: string) => recipeWorkbook.evaluateRecipeWorkbook(recipeWorkbook.readRecipeWorkbookCells(
+    XLSX.read(readFileSync(path.join(web, file)), recipeWorkbook.RECIPE_WORKBOOK_READ_OPTIONS)));
+  const wrong = check("../../docs/business/demo-shop/4-recipe-with-errors.xlsx");
+  assert.deepEqual(wrong.issues.map((issue) => [issue.level, issue.cell, issue.found]),
+    [["ERROR", "B23", null], ["ERROR", "D5", "80 กรัม"], ["ERROR", "H6", null], ["ERROR", "E8", "180"]]);
+  const right = check("public/guides/recipe-food-cost/bms-food-cost-workbook-th.xlsx");
+  assert.deepEqual(right.issues, []);
+  assert.equal(right.comparison.filter((row) => row.matches).length, 10);
+  const shown = (metric: string) => right.comparison.find((row) => row.metric === metric)?.bms;
+  assert.deepEqual(["INGREDIENTS", "Q_FACTOR", "FOOD_COST", "FOOD_COST_PERCENT", "TARGET_PRICE"].map(shown), [48.52, 2.43, 50.95, 39.22, 155.77]);
+  const clip = JSON.stringify(guideData().clips[38]);
+  for (const value of ["พบ 4 จุดที่ต้องแก้", "ตรงกันครบ 10 บรรทัด", "50.95", "39.22", "155.77"]) assert.ok(clip.includes(value), value);
 });

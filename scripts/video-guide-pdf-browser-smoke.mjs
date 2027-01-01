@@ -12,7 +12,7 @@ const { chromium } = await import(process.env.BMS_PLAYWRIGHT_MODULE
 const { renderVideoGuide } = await import('../apps/web/lib/bms/videoGuide.ts');
 process.chdir(path.join(root, 'apps/web')); // The Web server reads the page from here.
 
-const ALL = 38;
+const ALL = 39;
 const TITLE = 'สตอรี่บอร์ดและเตรียมร้าน BMS POS+';
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 try {
@@ -89,6 +89,17 @@ try {
       }
     }
 
+    // A scene shows what to do and say; how to press and frame it stays one press away, for one scene or all of them.
+    const details = guide.locator('#scenes details');
+    const opened = () => guide.locator('#scenes details[open]').count();
+    assert.equal(await details.count(), await guide.locator('#scenes > li').count());
+    assert.equal(await opened(), 0, `${name}: details start closed`);
+    await guide.getByRole('button', { name: 'เปิดวิธีกดทุกฉาก' }).click();
+    assert.equal(await opened(), await details.count());
+    await guide.getByRole('button', { name: 'เปิดวิธีกดทุกฉาก' }).click();
+    assert.equal(await opened(), 0);
+    await frame.evaluate(() => localStorage.clear());
+
     // Everything said on screen is on paper, and a job shared by several clips is printed once.
     const said = await frame.evaluate(() => [...document.querySelectorAll('#scenes .say')].map(x => x.textContent));
     assert.ok(said.length > 8);
@@ -103,7 +114,7 @@ try {
     await choose('prep', 'all');
     const jobs = [...(await save()).html.matchAll(/class="job"><div class="line"><h3>(.*?)<\/h3>/g)].map(m => m[1]);
     assert.equal(new Set(jobs).size, jobs.length, 'no job is printed twice');
-    assert.equal(jobs.length, 76, 'every job except the four that follow filming');
+    assert.equal(jobs.length, 77, 'every job except the four that follow filming');
 
     await open();
     await guide.locator('#pdf [name="sketch"]').uncheck();

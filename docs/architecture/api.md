@@ -1700,7 +1700,7 @@ ticks stay in the browser's `localStorage`. It is not an AI tool.
 
 "Export PDF" on a clip builds the paper inside the page and opens the browser's print window, where the
 reader picks "Save as PDF"; the server makes no file. Kinds: full script, spoken lines only, set-up
-checklist. Range: this clip, its filming round, or all 38. Page numbers in the footer need Chrome or Edge.
+checklist. Range: this clip, its filming round, or every clip. Page numbers in the footer need Chrome or Edge.
 
 ## UI journey reviews
 

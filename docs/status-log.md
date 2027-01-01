@@ -1917,3 +1917,11 @@ already at `FALSE` need their owner's decision. Rules: [pos.md § Blind close](b
   that is incomplete names the items responsible. Workbook: `5%` is questioned and a 13th ingredient is refused.
 - Every finding, its test, what stays blocked and the owner's decisions:
   [ledger](architecture/recipe-food-cost-recheck-2026-12-31.md).
+
+**Video guide: clip 39, importing a recipe from Excel (2027-01-01; no migration).**
+- `/admin/video-guide` and its script gained clip 39 in the food cost group: work the plate out in the workbook, import a file with four
+  mistakes, import the right one, compare ten results, confirm, and read the same cost in the recipe. It is filmed and shown after clip 23.
+- `docs/business/demo-shop/4-recipe-with-errors.xlsx` is the file with mistakes, because Excel itself stops most of them while typing.
+- The contract test reads both files and fails if they stop giving the figures in the script. The clip was not rehearsed in the demo kitchen shop.
+- Every scene now reads like a talk script: number and time, what to do, and the spoken line in a green box. Clicks, sketch and framing open
+  under the scene, or for all scenes at once; this replaces "ดูแบบย่อ". The full PDF uses the same colours and still prints every step.
