@@ -69,7 +69,7 @@ function guideData() {
 
 test("every scene says where to be, what to press and how to frame it", () => {
   const { clips } = guideData();
-  assert.equal(clips.length, 39);
+  assert.equal(clips.length, 42);
   clips.forEach((clip, index) => clip.f.forEach((scene, at) => {
     const name = `clip ${index + 1} scene ${at + 1}`;
     for (const field of ["at", "from", "cam"]) assert.ok(scene[4][field]?.trim(), `${name} has ${field}`);
@@ -116,15 +116,23 @@ test("the two Excel files of clip 39 still give what its script says", () => {
 
 test("the food cost diagrams show the figures of their own script", () => {
   const { clips, flows, series } = guideData();
-  assert.deepEqual(Object.keys(flows).map(Number), [20, 21, 22, 23, 39]);
-  assert.deepEqual(series.map((item) => item[0]), [20, 21, 22, 23, 39]);
+  assert.deepEqual(Object.keys(flows).map(Number), [20, 21, 22, 23, 39, 40, 41, 42]);
+  assert.deepEqual(series.map((item) => item[0]), [40, 41, 20, 21, 22, 23, 39, 42]);
   const numbers = (text: string) => text.replace(/,/g, "").match(/\d+(?:\.\d+)?/g)?.map(Number) ?? [];
   // Steps the presenter does not say aloud; each is worked out again here.
   const cents = (value: number) => Math.round(value * 100) / 100;
-  const worked: Record<string, number[]> = { 23: [cents(139 / 1.07), cents(179 / 1.07), cents(56.79 + 53.7 + 5)] };
+  const worked: Record<string, number[]> = { 23: [cents(139 / 1.07), cents(179 / 1.07), cents(56.79 + 53.7 + 5)], 40: [cents(50.95 + 5.84)] };
   assert.deepEqual(worked[23], [129.91, 167.29, 115.49]);
   assert.equal(cents(139 / 1.07 - 56.79), 73.12);
   assert.equal(cents(179 / 1.07 - 115.49), 51.8);
+  assert.deepEqual(worked[40], [56.79]);
+  assert.equal(cents(139 - cents(139 - 139 / 1.07) - 50.95 - 5.84), 73.12);
+  // Clip 41: price on the bill ÷ quantity. Clip 42: one plate sold, then dearer shrimp averaged in.
+  assert.deepEqual([280 / 1000, 1000 / 25000, 135 / 30, 50 / 1000], [0.28, 0.04, 4.5, 0.05]);
+  assert.equal(cents(139 / 1.07 - 48.52), 81.39);
+  assert.equal(cents(81.39 - 2.43 - 5.84), 73.12);
+  const average = (1000 * 0.28 + 1000 * 0.32) / 2000;
+  assert.deepEqual([cents(average), cents(134 * average), cents(134 * average + 11)], [0.3, 40.2, 51.2]);
   for (const [clip, flow] of Object.entries(flows)) {
     const script = clips[Number(clip) - 1];
     const known = new Set([...numbers(JSON.stringify(script)), ...(worked[clip] ?? [])]);
