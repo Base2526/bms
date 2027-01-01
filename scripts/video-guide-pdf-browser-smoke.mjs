@@ -12,7 +12,7 @@ const { chromium } = await import(process.env.BMS_PLAYWRIGHT_MODULE
 const { renderVideoGuide } = await import('../apps/web/lib/bms/videoGuide.ts');
 process.chdir(path.join(root, 'apps/web')); // The Web server reads the page from here.
 
-const ALL = 39;
+const ALL = 42;
 const TITLE = 'สตอรี่บอร์ดและเตรียมร้าน BMS POS+';
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 try {
@@ -114,7 +114,7 @@ try {
     await choose('prep', 'all');
     const jobs = [...(await save()).html.matchAll(/class="job"><div class="line"><h3>(.*?)<\/h3>/g)].map(m => m[1]);
     assert.equal(new Set(jobs).size, jobs.length, 'no job is printed twice');
-    assert.equal(jobs.length, 77, 'every job except the four that follow filming');
+    assert.equal(jobs.length, 78, 'every job except the four that follow filming');
 
     await open();
     await guide.locator('#pdf [name="sketch"]').uncheck();
@@ -151,7 +151,7 @@ try {
     assert.equal(await frame.evaluate(() => localStorage.length), 0);
 
     // The food cost clips start with a diagram; a box goes to its scene, and the full script prints it.
-    for (const clip of [20, 21, 22, 23, 39]) {
+    for (const clip of [20, 21, 22, 23, 39, 40, 41, 42]) {
       await frame.evaluate(n => { location.hash = `#clip-${n}`; }, clip);
       assert.equal(await guide.locator('.series [aria-current]').getAttribute('href'), `#clip-${clip}`);
       const boxes = guide.locator('#board [data-scene]');

@@ -1931,3 +1931,6 @@ already at `FALSE` need their owner's decision. Rules: [pos.md § Blind close](b
   diagram. The contract test fails when a figure in it is not in the script. PDFs saved from the dark theme no longer get a black sheet.
 - The set-up tab of clips 16–20 has a second example recipe, tom yum goong (56.80 baht), to practise costing. Its figures are made up and it is
   not entered in the demo shop, where tom yum does not move stock.
+- Clips 40–42 complete the food cost group: where the 139 baht goes, preparing ingredient prices, units and VAT, and reading the actual cost of
+  one sold plate. Viewers watch 40, 41, 20–23, 39, 42; they are filmed after clip 39. Clip 42 sells `FRIEDRICE-02` once on camera, so it must
+  not be sold before. Labels were compared with the code; the three clips were not rehearsed in the demo kitchen shop.
