@@ -58,7 +58,8 @@ function guideData() {
   };
   const script = part("const C=[", "\nconst I=") + "\nconst FIRST=[];\n" + part("const PA=[", "/* ---------- จับคู่งานเตรียมกับคลิป")
     + part("const SERIES=", "const fbox=");
-  return new Function(`${script}\nreturn { clips: C, rounds: PH, series: SERIES, flows: FLOW };`)() as {
+  return new Function(`${script}\nreturn { clips: C, rounds: PH, series: SERIES, flows: FLOW, recipes: [RC, RC2] };`)() as {
+    recipes: [name: string, quantity: number, unit: string, price: number][][];
     series: [number, string, string][];
     flows: Record<string, { lanes: FlowBox[][]; end?: FlowBox[]; iff?: [string, FlowBox[], 1?] }>;
     clips: { t: string; f: [string, string, string, [string, string, { k?: string[]; v?: string }?][], Record<string, string>][] }[];
@@ -136,4 +137,13 @@ test("the food cost diagrams show the figures of their own script", () => {
     const result = series.find((item) => item[0] === Number(clip))![2];
     for (const figure of numbers(result)) assert.ok(known.has(figure), `clip ${clip} result ${figure}`);
   }
+});
+
+test("the two example recipes add up, and the spare one stays out of the shop", () => {
+  const { recipes, rounds } = guideData();
+  const total = (rows: (typeof recipes)[number]) => rows.reduce((sum, row) => sum + Math.round(row[1] * row[3] * 100), 0) / 100;
+  assert.deepEqual(recipes.map(total), [48.52, 56.8]);
+  assert.equal(recipes[0][0][3], recipes[1][0][3], "both use the same shrimp price");
+  const steps = JSON.stringify(rounds.flatMap((round) => round.i).filter((item) => item.t === "T"));
+  assert.ok(!steps.includes("เห็ดฟาง"), "no set-up task asks for the spare recipe");
 });

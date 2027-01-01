@@ -1929,3 +1929,5 @@ already at `FALSE` need their owner's decision. Rules: [pos.md § Blind close](b
   that opens the first job not done. Words, clip numbers and saved ticks did not change.
 - The food cost clips (20–23 and 39) start with a diagram of where each figure comes from. A box goes to its scene, and the full PDF prints the
   diagram. The contract test fails when a figure in it is not in the script. PDFs saved from the dark theme no longer get a black sheet.
+- The set-up tab of clips 16–20 has a second example recipe, tom yum goong (56.80 baht), to practise costing. Its figures are made up and it is
+  not entered in the demo shop, where tom yum does not move stock.
