@@ -930,11 +930,11 @@ export default function HeaderBar({
                     <UserAvatar
                       data-header-profile-avatar
                       size={isMobileView ? 34 : 38}
+                      userId={isAdminSession ? adminSession?.id : me?.id}
                       name={isAdminSession ? adminSession?.name : me?.name}
                       email={isAdminSession ? adminSession?.email : me?.email}
                       avatar={isAdminSession ? adminSession?.avatar : me?.avatar}
                       style={{
-                        background: "linear-gradient(135deg, #64748b 0%, #334155 100%)",
                         cursor: "pointer",
                         boxShadow: "0 8px 18px rgba(15,23,42,0.14)",
                         border: "2px solid rgba(var(--app-surface-rgb),0.9)",

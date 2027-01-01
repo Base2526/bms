@@ -238,7 +238,7 @@ function UsersList() {
         dataIndex: "name",
         render: (v: string, r: UserRow) => (
           <Space>
-            <UserAvatar size={40} name={r.name} email={r.email} avatar={r.avatar} />
+            <UserAvatar size={40} userId={r.id} name={r.name} email={r.email} avatar={r.avatar} />
             <Space direction="vertical" size={0}>
               <Space size={4}>
                 <UserNameLink href={`/admin/users/${r.id}/edit`} label={v} disabledReason={blockedReason(r)} />
@@ -318,7 +318,7 @@ function UsersList() {
               key={r.id}
               title={
                 <Space align="start">
-                  <UserAvatar size={40} name={r.name} email={r.email} avatar={r.avatar} />
+                  <UserAvatar size={40} userId={r.id} name={r.name} email={r.email} avatar={r.avatar} />
                   <Space direction="vertical" size={0}>
                     <Space size={4}>
                       <UserNameLink href={`/admin/users/${r.id}/edit`} label={r.name} disabledReason={blockedReason(r)} />

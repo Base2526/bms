@@ -916,7 +916,7 @@ export default function AdminSidebar({ retailLocal = false }: { retailLocal?: bo
                     color: 'var(--app-text)', font: 'inherit',
                   }}
                 >
-                  <UserAvatar data-admin-sidebar-avatar size={26} name={admin.name} email={admin.email} avatar={admin.avatar} />
+                  <UserAvatar data-admin-sidebar-avatar size={26} userId={admin.id} name={admin.name} email={admin.email} avatar={admin.avatar} />
                 </button>
               </Dropdown>
             ) : (
@@ -932,7 +932,7 @@ export default function AdminSidebar({ retailLocal = false }: { retailLocal?: bo
                     height: 34, padding: 4, borderRadius: 8, color: 'var(--app-text)',
                   }}
                 >
-                  <UserAvatar data-admin-sidebar-avatar size={26} name={admin.name} email={admin.email} avatar={admin.avatar} />
+                  <UserAvatar data-admin-sidebar-avatar size={26} userId={admin.id} name={admin.name} email={admin.email} avatar={admin.avatar} />
                   <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', lineHeight: 1.2 }}>
                     <span style={{ fontSize: 12, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                       {admin.name || admin.username || admin.email}
@@ -1004,7 +1004,7 @@ export default function AdminSidebar({ retailLocal = false }: { retailLocal?: bo
           )}
           {admin && (
             <Link href="/admin/profile" aria-label={t('admin.profile')} style={{ marginLeft: canViewInbox && alerts > 0 ? 0 : 'auto', display: 'flex' }}>
-              <UserAvatar data-admin-sidebar-avatar size={28} name={admin.name} email={admin.email} avatar={admin.avatar} />
+              <UserAvatar data-admin-sidebar-avatar size={28} userId={admin.id} name={admin.name} email={admin.email} avatar={admin.avatar} />
             </Link>
           )}
         </div>

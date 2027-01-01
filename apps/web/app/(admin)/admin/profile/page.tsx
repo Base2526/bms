@@ -190,6 +190,7 @@ export default function Page() {
                   key={avatarUrl || "no-avatar"}
                   data-admin-profile-avatar
                   size={88}
+                  userId={me?.id}
                   name={me?.name}
                   email={me?.email}
                   avatar={avatarUrl}

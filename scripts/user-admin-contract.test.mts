@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
@@ -12,7 +13,7 @@ import {
 } from "../apps/web/lib/bms/staffRoles.ts";
 import { assertAdministratorRemains, assertManageablePosAccountInTx, assertNoActiveStaffAssignments, auditUserChangeInTx, canReadStaffContact, explainUserDeleteFailure, requireManageableTargets, resolveAssignableRole } from "../apps/web/lib/bms/userAdmin.ts";
 import { isSessionVersionCurrent } from "../apps/web/lib/auth/sessionVersion.ts";
-import { avatarLetter } from "../apps/web/lib/avatarLetter.ts";
+import { AVATAR_COLORS, avatarColor, avatarLetter } from "../apps/web/lib/avatarLetter.ts";
 import { canUseAdminSession } from "../apps/web/lib/auth/adminSessionEligibility.ts";
 import {
   buildPasswordResetUrl,
@@ -275,6 +276,26 @@ test("uploading my avatar refreshes the profile, sidebar, and public index heade
   assert.match(header, /data-header-profile-avatar/);
 
   assert.match(src("apps/web/components/UserAvatar.tsx"), /src=\{avatar \|\| undefined\}/);
+});
+
+test("each person keeps one of eight avatar colours that white text is readable on", () => {
+  assert.equal(new Set(AVATAR_COLORS).size, 8);
+  const luminance = (hex: string) => [1, 3, 5]
+    .map(at => parseInt(hex.slice(at, at + 2), 16) / 255)
+    .map(part => (part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4))
+    .reduce((sum, part, index) => sum + part * [0.2126, 0.7152, 0.0722][index], 0);
+  for (const color of AVATAR_COLORS) assert.ok(1.05 / (luminance(color) + 0.05) >= 4.5, color);
+
+  // A changed result recolours everybody, so one real value is pinned here.
+  assert.equal(avatarColor(T1), "#1d4ed8");
+  assert.equal(avatarColor(7), avatarColor("7"), "the session and the list may type the id differently");
+  const counts = new Map<string, number>();
+  for (let i = 0; i < 4000; i++) {
+    const color = avatarColor(createHash("sha256").update(String(i)).digest("hex").replace(/^(.{8})(.{4})(.{4})(.{4})(.{12}).*/, "$1-$2-$3-$4-$5"));
+    counts.set(color, (counts.get(color) ?? 0) + 1);
+  }
+  assert.equal(counts.size, 8);
+  for (const [color, count] of counts) assert.ok(count > 350 && count < 650, `${color}: ${count} of 4000`);
 });
 
 test("someone without a picture gets the first letter of their name, then of their email", () => {

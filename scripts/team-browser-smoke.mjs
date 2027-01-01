@@ -79,6 +79,11 @@ try {
     assert.deepEqual((await avatars.allInnerTexts()).slice(0, 4), ["F", "\u0E08", "F", ""], `avatar letters at ${width}px`);
     assert.equal(await avatars.nth(3).locator("img").count(), 1, `a picture must win over the letter at ${width}px`);
     assert.equal(await page.locator("[data-admin-sidebar-avatar]:visible").first().innerText(), "F");
+    const background = locator => locator.evaluate(element => getComputedStyle(element).background);
+    const own = await background(avatars.nth(0));
+    assert.match(own, /^rgb\(/, `one flat colour behind the letter at ${width}px`);
+    assert.equal(await background(page.locator("[data-admin-sidebar-avatar]:visible").first()), own,
+      "the list and the sidebar must show one person in one colour");
     if (width === 390) {
       await page.locator(".ant-pagination-next").last().click();
     } else {
