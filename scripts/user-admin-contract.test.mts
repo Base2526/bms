@@ -12,6 +12,7 @@ import {
 } from "../apps/web/lib/bms/staffRoles.ts";
 import { assertAdministratorRemains, assertManageablePosAccountInTx, assertNoActiveStaffAssignments, auditUserChangeInTx, canReadStaffContact, explainUserDeleteFailure, requireManageableTargets, resolveAssignableRole } from "../apps/web/lib/bms/userAdmin.ts";
 import { isSessionVersionCurrent } from "../apps/web/lib/auth/sessionVersion.ts";
+import { avatarLetter } from "../apps/web/lib/avatarLetter.ts";
 import { canUseAdminSession } from "../apps/web/lib/auth/adminSessionEligibility.ts";
 import {
   buildPasswordResetUrl,
@@ -267,10 +268,24 @@ test("uploading my avatar refreshes the profile, sidebar, and public index heade
   assert.match(profile, /data-admin-profile-avatar/);
 
   const sidebar = src("apps/web/components/AdminSidebar.tsx");
-  assert.match(sidebar, /src=\{admin\.avatar \|\| undefined\}/);
-  assert.match(sidebar, /data-admin-sidebar-avatar/);
+  assert.equal((sidebar.match(/<UserAvatar data-admin-sidebar-avatar [^>]*avatar=\{admin\.avatar\} \/>/g) ?? []).length, 3);
 
   const header = src("apps/web/components/HeaderBar.tsx");
   assert.match(header, /isAdminSession \? adminSession\?\.avatar : me\?\.avatar/);
   assert.match(header, /data-header-profile-avatar/);
+
+  assert.match(src("apps/web/components/UserAvatar.tsx"), /src=\{avatar \|\| undefined\}/);
+});
+
+test("someone without a picture gets the first letter of their name, then of their email", () => {
+  assert.equal(avatarLetter("somchai", "boss@example.invalid"), "S");
+  // Thai writes these five vowels before the consonant; the letter people read is the consonant.
+  for (const [name, letter] of [["เจ้าของร้าน", "จ"], ["แดง", "ด"], ["โอ", "อ"], ["ใจ", "จ"], ["ไก่", "ก"], ["พนักงาน เอ", "พ"]]) {
+    assert.equal(avatarLetter(name, "boss@example.invalid"), letter, name);
+  }
+  assert.equal(avatarLetter("  (7 Eleven)", null), "7");
+  for (const empty of [null, undefined, "", "   ", "🍜", "เ"]) {
+    assert.equal(avatarLetter(empty, "boss@example.invalid"), "B");
+    assert.equal(avatarLetter(empty, null), null);
+  }
 });

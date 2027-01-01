@@ -2,12 +2,13 @@
 
 import { useUiText, thaiUiText, type UiTranslator } from "@/lib/useUiText";
 import { gql, useQuery, useMutation } from "@apollo/client";
-import { Table, Input, Space, Button, Tag, Popconfirm, Modal, message, Avatar, Typography, Tooltip, Pagination, Alert } from "antd";
+import { Table, Input, Space, Button, Tag, Popconfirm, Modal, message, Typography, Tooltip, Pagination, Alert } from "antd";
 import { PlusOutlined, DeleteOutlined, ReloadOutlined, EditOutlined } from "@ant-design/icons";
 import { useEffect, useMemo, useState } from "react";
 import debounce from "lodash/debounce";
 import { useIsMobile } from "@/app/hooks/useMediaQuery";
 import AdminPageHeader from "@/components/admin/AdminPageHeader";
+import UserAvatar from "@/components/UserAvatar";
 import GuideLinks from "@/components/learning/GuideLinks";
 import { AdminMobileList, AdminRecordCard } from "@/components/admin/AdminMobileList";
 import { canManageStaffRole } from "@/lib/bms/staffRoles";
@@ -56,22 +57,6 @@ function formatDate(d: string | null, uiText: UiTranslator = thaiUiText) {
   const date = Number.isFinite(asNumber) && String(asNumber) === d ? new Date(asNumber) : new Date(d);
   if (Number.isNaN(date.getTime())) return <span style={{ color: "var(--app-muted)" }}>—</span>;
   return date.toLocaleString(uiText.locale, { dateStyle: "medium", timeStyle: "short" });
-}
-
-function UserAvatar({ name, avatar }: { name: string; avatar: string | null }) {
-  if (avatar) return <Avatar src={avatar} size={40} />;
-  return (
-    <Avatar
-      size={40}
-      style={{
-        background: "linear-gradient(135deg, var(--app-primary), #22c55e)",
-        fontWeight: 600,
-        flexShrink: 0,
-      }}
-    >
-      {name?.[0]?.toUpperCase() || "?"}
-    </Avatar>
-  );
 }
 
 // ปุ่มลบ — ปิดใช้งานเมื่อลบแถวนั้นไม่ได้ (แถวตัวเอง หรือ role สูงกว่า/เท่ากับเรา)
@@ -253,7 +238,7 @@ function UsersList() {
         dataIndex: "name",
         render: (v: string, r: UserRow) => (
           <Space>
-            <UserAvatar name={r.name} avatar={r.avatar} />
+            <UserAvatar size={40} name={r.name} email={r.email} avatar={r.avatar} />
             <Space direction="vertical" size={0}>
               <Space size={4}>
                 <UserNameLink href={`/admin/users/${r.id}/edit`} label={v} disabledReason={blockedReason(r)} />
@@ -333,7 +318,7 @@ function UsersList() {
               key={r.id}
               title={
                 <Space align="start">
-                  <UserAvatar name={r.name} avatar={r.avatar} />
+                  <UserAvatar size={40} name={r.name} email={r.email} avatar={r.avatar} />
                   <Space direction="vertical" size={0}>
                     <Space size={4}>
                       <UserNameLink href={`/admin/users/${r.id}/edit`} label={r.name} disabledReason={blockedReason(r)} />
