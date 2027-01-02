@@ -268,10 +268,18 @@ function unsupportedFigure(reply: string, known: Set<number>): boolean {
 /** A financial answer without a successful, authorized read has no figures to explain. */
 function unsupportedFinancialReply(opts: ToolLoopOptions, trace: ToolTraceEntry[], reply: string,
   verifiedNumbers: Set<number>, verifiedGrossProfitNumbers: Set<number>, generatedReportUrls: Set<string>,
-  proposals: ToolProposal[], supportingNumbers: Set<number>): string | null {
+  proposals: ToolProposal[], supportingNumbers: Set<number>, menuAdvice: string[]): string | null {
   if (opts.execCtx.surface !== "staff") return null;
   const latest = [...opts.messages].reverse().find((message) => message.role === "user");
   const question = messageText(latest?.content).trim();
+  if (menuAdvice.length > 0) {
+    // The service already wrote a complete answer. Use it when the model adds a figure of its own, or calls the
+    // money left per dish a profit: rent and salaries have not been taken off it.
+    const known = new Set([...supportingNumbers, ...verifiedNumbers]);
+    collectTextNumbers(question, known);
+    const callsItProfit = verifiedGrossProfitNumbers.size === 0 && /(กำไร|profit)/i.test(`${question} ${reply}`);
+    return callsItProfit || unsupportedFigure(reply, known) ? menuAdvice.join("\n\n") : null;
+  }
   if (!/(ยอดขาย|รายได้|รายรับ|กำไร|ขาดทุน|คืนเงิน|ภาษี|ต้นทุน|ลูกหนี้|ยอดรับ|sales|revenue|profit|margin|refund|tax|cost|receivable)/i.test(question)) return null;
   const canReport = opts.execCtx.ctx?.__bmsPerms?.has?.("report.view") === true;
   const annualTaxReport = /(?:รายงานภาษี|tax report|VAT)/i.test(question)
@@ -662,6 +670,7 @@ async function runToolLoopInternal(
   const verifiedFinancialNumbers = new Set<number>();
   const verifiedGrossProfitNumbers = new Set<number>();
   const supportingNumbers = new Set<number>();
+  const menuAdvice: string[] = [];
   const generatedReportUrls = new Set<string>();
   const messages: AnthMessage[] = [...opts.messages];
   // Provider อาจ retry/repeat tool_use เดิมใน loop เดียวกัน หลัง service write สำเร็จแล้ว
@@ -860,7 +869,7 @@ async function runToolLoopInternal(
           });
         }
         return { reply: unsupportedFinancialReply(opts, trace, reply, verifiedFinancialNumbers,
-          verifiedGrossProfitNumbers, generatedReportUrls, proposals, supportingNumbers) ?? reply, proposals, trace,
+          verifiedGrossProfitNumbers, generatedReportUrls, proposals, supportingNumbers, menuAdvice) ?? reply, proposals, trace,
           generatedReportUrls: [...generatedReportUrls], usedAi: true };
       }
 
@@ -938,6 +947,10 @@ async function runToolLoopInternal(
                   }
                 }
                 collectTextNumbers(r.data, supportingNumbers);
+                if (toolName === "get_menu_advice") {
+                  const answer = (r.data as { answer?: unknown } | undefined)?.answer;
+                  if (typeof answer === "string") menuAdvice.push(answer);
+                }
                 if (FINANCIAL_READ_TOOLS.has(toolName)) collectReportNumbers(r.data, verifiedFinancialNumbers);
                 if (toolName === "get_sales_diagnostic" && traceInput.topic === "PROFIT") {
                   const grossProfit = (r.data as { profit?: { grossProfit?: unknown } } | undefined)?.profit?.grossProfit;

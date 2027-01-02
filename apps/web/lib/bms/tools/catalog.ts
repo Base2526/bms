@@ -22,6 +22,7 @@ import {
   type ToolResult,
   assertValidToolRegistry,
   enumVal,
+  optNumber,
   optInt,
   optString,
   reqInt,
@@ -121,6 +122,7 @@ import {
   type PosShiftOverviewRow,
 } from "../pos";
 import { getDashboard } from "../dashboard";
+import { getMenuAdvice, MENU_ADVICE_TOPICS, type MenuAdviceInput } from "../menuAdvisor";
 import { explainInventoryRisk, findInventoryTransferOpportunities, getInventoryForecastAccuracy, getInventoryIntelligence } from "../inventoryIntelligence";
 import { getInventoryAnomalies } from "../inventoryAnomalies";
 import { getSupplierIntelligence } from "../supplierIntelligence";
@@ -1599,6 +1601,55 @@ const getSalesDiagnosticTool: BmsTool = {
     if (!scope.ok) return scope;
     return { ok: true, data: await getSalesDiagnostic(ec.tenantId, topic, from, to, scope.locationId, period) };
   },
+};
+
+const getMenuAdviceTool: BmsTool = {
+  name: "get_menu_advice",
+  description:
+    "Menu and price advice for a shop that sells from recipes, over the last 30 store days. Topics: PUSH (which dish to promote: keeps the most per dish but sells little), LOW_LEFT (sells well but keeps little), " +
+    "PRICE (what happens at a new price or discount: needs menu and newPrice or discountPercent), DELIVERY (price that keeps the same money after a platform fee; needs menu), PAIR (what to sell together with a dish; needs menu). " +
+    "Returns a finished Thai `answer` plus the figures in it. Relay the answer, keep every condition and the source line, and add no figure of your own. " +
+    "The money left per dish is the price before VAT minus recipe costs; it is NOT profit, because rent and salaries are not deducted. It never predicts demand and never changes a price or promotion. " +
+    "Pass newPrice/GP/box cost/sales change only when the user gave them. When status is CHOOSE_MENU, ask which dish.",
+  surfaces: ["staff"],
+  permission: "report.view", modules: ["POS", "ORDERS"],
+  inputSchema: {
+    type: "object",
+    properties: {
+      topic: { type: "string", enum: [...MENU_ADVICE_TOPICS] },
+      menu: { type: "string", description: "Dish name or SKU as the user wrote it. Required for PRICE, DELIVERY and PAIR." },
+      size: { type: "string", description: "Only when the user chose one size of the dish." },
+      newPrice: { type: "number", description: "PRICE: the new selling price. DELIVERY: a delivery price the user asked about." },
+      discountPercent: { type: "number", description: "PRICE: percent off the current price, instead of newPrice." },
+      unitsChangePercent: { type: "number", description: "PRICE: the user's own assumption about dishes sold, e.g. -10." },
+      gpPercent: { type: "number", description: "DELIVERY: platform fee percent from the user's contract." },
+      boxCost: { type: "number", description: "DELIVERY: packaging cost per dish in baht." },
+      setPrice: { type: "number", description: "PAIR: a set price the user asked about." },
+    },
+    required: ["topic"],
+    additionalProperties: false,
+  },
+  execute: async (args, ec): Promise<ToolResult> => {
+    const topic = enumVal(args, "topic", MENU_ADVICE_TOPICS)!;
+    const input: MenuAdviceInput = { topic, menu: optString(args, "menu") ?? null, size: optString(args, "size") ?? null,
+      newPrice: optNumber(args, "newPrice", 0.01, 1_000_000), discountPercent: optNumber(args, "discountPercent", 0.01, 99.99),
+      unitsChangePercent: optNumber(args, "unitsChangePercent", -100, 1_000), gpPercent: optNumber(args, "gpPercent", 0, 99),
+      boxCost: optNumber(args, "boxCost", 0, 10_000), setPrice: optNumber(args, "setPrice", 0.01, 1_000_000) };
+    const ranking = topic === "PUSH" || topic === "LOW_LEFT";
+    if (!ranking && (!input.menu || input.menu.length > 120)) return { ok: false, error: "ต้องระบุชื่อเมนู" };
+    if (topic === "PRICE" && (input.newPrice == null) === (input.discountPercent == null)) {
+      return { ok: false, error: "ต้องระบุราคาใหม่ หรือส่วนลดเป็นเปอร์เซ็นต์ อย่างใดอย่างหนึ่ง" };
+    }
+    // Recipe cost is confidential: the same permissions as the recipe page and the menu report that it reads.
+    const perms = await loadPermissions(ec.ctx);
+    if (!perms.has("product.view") || (ranking && !perms.has("tax.document.view"))) {
+      return { ok: false, error: `บัญชีนี้ยังดูต้นทุนเมนูไม่ได้ ต้องมีสิทธิ์ product.view${ranking ? " และ tax.document.view" : ""} ให้ผู้ดูแลร้านเพิ่มให้` };
+    }
+    const scope = await staffReportLocation(ec);
+    if (!scope.ok) return scope;
+    return { ok: true, data: await getMenuAdvice(ec.tenantId, String(ec.ctx.admin.id), scope.locationId, input) };
+  },
+  fallbackReply: (data) => (data as { answer?: string } | undefined)?.answer ?? null,
 };
 
 const getTopProductsTool: BmsTool = {
@@ -4182,6 +4233,7 @@ export const ALL_TOOLS: BmsTool[] = [
   getSalesSummaryTool,
   getSalesInsightsTool,
   getSalesDiagnosticTool,
+  getMenuAdviceTool,
   getTopProductsTool,
   listBoardGameReportBranchesTool,
   getBoardGameTopGamesTool,

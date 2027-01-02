@@ -1942,3 +1942,10 @@ already at `FALSE` need their owner's decision. Rules: [pos.md § Blind close](b
   site header and team page. Thai vowels written before the consonant are skipped, so "เจ้าของร้าน" gives "จ".
 - Each person keeps one of eight flat colours, worked out from their user id, on every one of those screens. Two people may share one.
 - It is drawn on screen and never stored, so existing accounts get it too and an uploaded picture still wins.
+
+**Menu advisor in the staff assistant, text answers (2027-01-02; branch `claude/menu-advisor`, no migration, not deployed).**
+- `get_menu_advice` answers which dish to promote, what sells well but keeps little, whether a new price or discount pays, the delivery price
+  that keeps the counter's money, and what to pair. Figures come from the recipe, the normal price and the last 30 days; the server writes the answer.
+- Owner decisions: money left is before rent and salaries; a dish needs 30 sales in 30 days before it is recommended; only people who may see
+  reports can ask. The code also asks for `product.view`, and `tax.document.view` for rankings, because recipe cost and the menu report need them.
+- No chart or slider yet. Tested with hand-worked kitchens on a throwaway database; not tried with a live AI model.

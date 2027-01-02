@@ -240,6 +240,17 @@ export function optInt(
   return typeof max === "number" ? Math.min(n, max) : n;
 }
 
+/** Optional number inside a closed range with at most two decimals. Out of range is refused, never clamped. */
+export function optNumber(args: Record<string, any>, key: string, min: number, max: number): number | null {
+  const v = args?.[key];
+  if (v === undefined || v === null || v === "") return null;
+  const n = typeof v === "number" ? v : typeof v === "string" ? Number(v) : NaN;
+  if (!Number.isFinite(n) || n < min || n > max || Math.abs(n * 100 - Math.round(n * 100)) > 1e-6) {
+    throw new ToolArgError(`"${key}" ต้องเป็นตัวเลข ${min} ถึง ${max} ทศนิยมไม่เกิน 2 ตำแหน่ง`);
+  }
+  return n;
+}
+
 export function enumVal<T extends string>(
   args: Record<string, any>,
   key: string,

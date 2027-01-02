@@ -138,6 +138,7 @@ test("reports, staff lists and AI tools of a module are closed when the shop did
       tool: ALL_TOOLS.find((tool) => tool.name === name)!, input, execCtx: ec() })).result;
     for (const [name, args] of Object.entries({
       get_sales_summary: {}, get_sales_insights: {}, get_sales_diagnostic: { topic: "RETURNS" }, get_top_products: {},
+      get_menu_advice: { topic: "PUSH" },
       get_inventory_intelligence: {}, explain_inventory_risk: { sku: "FAKE", size: "BASE" },
       list_board_game_report_branches: {}, get_board_game_table_revenue: { from: "2026-12-01", to: "2026-12-02" },
       get_board_game_top_games: { from: "2026-12-01", to: "2026-12-02" },

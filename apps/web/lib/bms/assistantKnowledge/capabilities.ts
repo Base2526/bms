@@ -473,6 +473,15 @@ export const SYSTEM_CAPABILITIES: readonly SystemCapability[] = [
     configurationDependencies: [], limitations: both("การ review ต้องมี ai_quality.review", "Submitting a review requires ai_quality.review."),
   },
   {
+    id: "ai.menu-advisor", module: "ai-quality",
+    title: both("ที่ปรึกษาเมนูใน AI ผู้ช่วยงาน", "Menu advisor in the work assistant"),
+    description: both("ถามผู้ช่วยได้ว่าควรดันเมนูไหน เมนูไหนขายดีแต่เหลือเงินน้อย ขึ้นหรือลดราคาแล้วต้องขายกี่จาน ตั้งราคาเดลิเวอรีเท่าไร และควรจับคู่กับอะไร จากยอดขาย 30 วันล่าสุดกับต้นทุนในสูตร", "Ask which dish to promote, which one sells well but keeps little, how many dishes a new price needs, what delivery price keeps the same money and what to pair, from the last 30 days of sales and recipe costs."),
+    aliases: aliases(["ที่ปรึกษาเมนู", "ควรดันเมนูไหน", "แนะนำเมนูที่ควรดัน", "เมนูไหนขายดีแต่เหลือเงินน้อย", "ขึ้นราคาเมนูดีไหม", "ตั้งราคาเดลิเวอรี", "จับคู่เมนู"], ["menu advisor", "which dish should I promote", "should I raise a menu price", "delivery price", "which dishes to pair"]),
+    status: "BETA", route: "/admin/assistant", requiredPermissions: ["report.view", "product.view"],
+    configurationDependencies: ["เมนูมีสูตร ราคาขาย และต้นทุนวัตถุดิบครบ", "จัดอันดับเมนูต้องมีต้นทุนจริงครบทุกเมนูและสิทธิ์ tax.document.view"],
+    limitations: both("ตอบเป็นข้อความ เงินที่เหลือต่อจานยังไม่หักค่าเช่าและเงินเดือน เมนูที่ขายไม่ถึง 30 จานจะยังไม่แนะนำ ไม่คาดการณ์ยอดขาย และไม่เปลี่ยนราคาหรือเปิดโปรให้", "Text answers only. Money left per dish is before rent and salaries. Dishes under 30 sold are not recommended, demand is never forecast, and no price or promotion is changed."),
+  },
+  {
     id: "billing.plan", module: "billing",
     title: both("แพ็กเกจและการใช้งาน AI", "Plan and AI usage"),
     description: both("ดูแผน โควตาAI point provider calls และต้นทุนที่ระบุราคาได้", "View plan, AI point quota, provider calls, and priced attributed cost."),

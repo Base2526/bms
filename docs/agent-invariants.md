@@ -165,7 +165,12 @@ AI. AI-native helpers
 outbound (`send_customer_message` → `bmsSendMessage`, LINE/Meta only — TikTok send and email have no
 real API yet, so they are intentionally not implemented rather than stubbed).
 
-Staff sales decision reads use `lib/bms/salesInsights.ts` through `get_sales_insights` and
+Menu and price advice (`get_menu_advice`, `lib/bms/menuAdvisor.ts`) is read-only: figures and the Thai answer
+are composed on the server, `product.view` (and `tax.document.view` for rankings) is checked on top of
+`report.view`, a missing cost is named instead of counted as zero, and "money left per dish" is never called
+profit. It must not gain a write, a forecast or a customer surface.
+
+Other staff sales decision reads use `lib/bms/salesInsights.ts` through `get_sales_insights` and
 `get_sales_diagnostic` only, with `report.view` rechecked at runtime and the actor's server-derived
 branch scope. The brief reuses `getSalesSummary()` for receipt/refund authority, compares an equal
 number of preceding store-local days, sends only aggregate customer counts and bounded rankings,
