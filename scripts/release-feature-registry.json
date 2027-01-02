@@ -6,6 +6,7 @@
   "rolloutEvidence": {},
   "capabilityTests": {
     "access.matrix": ["scripts/access-matrix-boundary-contract.test.mts"],
+    "ai.menu-advisor": ["scripts/menu-advisor-contract.test.mts", "scripts/menu-advisor-db-contract.test.mts"],
     "ai.quality": ["scripts/ai-quality-review-boundary-contract.test.mts"],
     "audit.revisions": ["scripts/audit-revisions-boundary-contract.test.mts"],
     "billing.plan": ["scripts/freemium-plan-contract.test.mts", "scripts/freemium-plan-db-contract.test.mts"],

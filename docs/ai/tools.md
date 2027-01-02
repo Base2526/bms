@@ -163,6 +163,7 @@ is a local deterministic helper. “Customer” is an explicit surface allowlist
 | `get_store_info`, `get_payment_info`, `get_shipping_estimate`, `detect_language` | A1/helper | yes | — | read/deterministic |
 | `list_restaurant_order_locations`, `get_restaurant_availability`, `get_restaurant_reservation_status` | A1/restaurant | restaurant customers only | `product.view` / `order.view` | exact branch ids, current aggregate table/queue/kitchen facts, opt-in area/floor and capacity-grouped counts, and own request status; no guest/table/ticket identities and no promised wait time |
 | `list_low_stock`, `get_inventory_summary`, `get_sales_summary`, `get_sales_insights`, `get_sales_diagnostic`, `get_top_products`, `get_dashboard`, `generate_report` | A1 | no | `report.view` | branch-checked read / file export; multi-branch restricted staff must choose a branch for `list_low_stock`; sales insights compare equal-length periods; `get_dashboard` gives anonymous customer ranks and no per-customer coupon uses, plus a live-query fetch time rather than a fabricated last-change time |
+| `get_menu_advice` | A1 | no | `report.view` + `product.view` (ranking also `tax.document.view`) | read-only menu and price advice from recipe cost and the last 30 days; server-written answer, no forecast, no price change |
 | `list_board_game_report_branches`, `get_board_game_top_games`, `get_board_game_table_revenue` | A1 | no | `report.view` | staff-only board-game report reads; actor-scoped branches, bounded loan rankings and attributed table revenue; no costs or writes |
 | `get_board_game_report` | A1 | no | `report.view` | SUMMARY, HEATMAP, OFFERS; PROFIT additionally requires `product.view` AND `tax.document.view` and returns product gross profit, never shop net profit |
 | `get_board_game_live_operations`, `get_board_game_pass_balances` | A1 | no | `board_game.session.manage` | existing operational read permission; branch-scoped floor/queue/reservations and pass balances/expiry, no customer identity or mutations |
@@ -1180,6 +1181,38 @@ settled and pending amounts separately, aggregate reason **codes** from the five
 recorded notes (only known POS codes; other prefixes become `UNSPECIFIED`), and cancelled/returned order status counts; raw notes, staff and customer names,
 and recent return records are not sent to the model. POS request totals and completed refund
 events are different measures; never equate them.
+
+---
+
+## get_menu_advice (staff)
+
+Menu and price advice for a shop that sells from recipes (`lib/bms/menuAdvisor.ts`, arithmetic and
+wording in `menuAdvisorMath.ts`). Read-only. `topic` is one of:
+
+| Topic | Answers | Needs |
+| --- | --- | --- |
+| `PUSH` | the dish that keeps more than average per dish but sells little | — |
+| `LOW_LEFT` | dishes that sell well but keep little, with three options worked out | — |
+| `PRICE` | money left at a new price, and dishes needed to keep today's total | `menu` and `newPrice` **or** `discountPercent`; optional `unitsChangePercent` |
+| `DELIVERY` | lowest whole-baht price that keeps the counter's money after the platform fee | `menu`; optional `gpPercent`, `boxCost`, `newPrice` |
+| `PAIR` | what was on the same bills, and who wins or loses money with a set price | `menu`; optional `setPrice` |
+
+- **Permissions:** `report.view` and `product.view`; `PUSH`/`LOW_LEFT` also need `tax.document.view`,
+  the same as the menu report they read. Modules `POS`/`ORDERS`, server-derived tenant and branch.
+- **Money left** = price before VAT − platform fee − recipe cost (food, labor, electricity, gas). It is
+  not profit: rent and salaries are not deducted. A recipe without a labor or energy figure is still
+  answered, and the answer names what is missing. Ranked dishes are always compared on the same costs.
+- **Period** is the last 30 days in Bangkok time, less returned dishes. Under **30 dishes** a menu is never
+  recommended and gets no break-even; the money per dish is still given. Groups come from
+  `getRestaurantMenuActual()`, so one dish sold without an actual cost stops the ranking and is named.
+- Without the shop's own fee the delivery answer uses 30% and a 5-baht box, and says they are examples.
+- `answer` is a finished Thai text written by the server; the other fields hold its figures. `status` is
+  `OK` or the reason there is no advice (`CHOOSE_MENU`, `MENU_NOT_FOUND`, `COST_UNKNOWN`, `PRICE_UNKNOWN`,
+  `VAT_UNKNOWN`, `FEW_SALES`, `NO_SALES`, `NO_RECIPES`, `NO_CANDIDATE`, `INCOMPLETE`, `TOO_MANY_SALES`,
+  `CURRENCY_NOT_SUPPORTED`).
+- The tool loop sends the server's `answer` instead of the model's text when the model adds a figure that no
+  tool returned, or calls the money left a profit.
+- It does not forecast demand, and it never changes a price, promotion, stock or order.
 
 ---
 

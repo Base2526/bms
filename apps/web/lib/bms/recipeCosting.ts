@@ -121,6 +121,8 @@ export function calculateRecipeCostEstimate(input: {
     foodUnitCost: food == null ? null : money(food, input.outputQty, qScale),
     knownBatchCost: money(known, 1, qScale), totalBatchCost: complete ? money(known, 1, qScale) : null,
     totalUnitCost: complete ? money(known, input.outputQty, qScale) : null,
+    // Food plus whichever of labor/energy is recorded. `overhead` says which are not, so a caller must name them.
+    knownUnitCost: food == null ? null : money(known, input.outputQty, qScale),
     overhead: overhead.map(({ category, assumption, numerator }) => ({ category,
       quantity: assumption?.quantity ?? null, rate: assumption?.rate ?? null, source: assumption?.source ?? null,
       batchCost: numerator == null ? null : money(numerator) })),

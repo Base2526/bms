@@ -149,7 +149,7 @@ export async function scanSalesEvidence(tenantId: string, actorId: string, input
 
 /** Internal composition only: caller owns a serializable tenant transaction and source permissions. */
 export async function scanSalesEvidenceInTx(client: PoolClient, tenantId: string, actorId: string, input: unknown,
-  consume: (event: SalesEvidenceEvent) => unknown, actualCosts = false, timezone = "Asia/Bangkok") {
+  consume: (event: SalesEvidenceEvent) => unknown, actualCosts = false, timezone = "Asia/Bangkok", timeLimitMs = 30000) {
     const filter = normalizeSalesEvidenceFilter(input);
     if (!tenantId || !actorId) throw new Error("SALES_EVIDENCE_FORBIDDEN");
     await client.query("SET LOCAL statement_timeout = '30s'");
@@ -167,7 +167,7 @@ export async function scanSalesEvidenceInTx(client: PoolClient, tenantId: string
     let cursor = "", count = 0, truncated = false, limitCode = "EVENT_LIMIT";
     const started = Date.now();
     while (true) {
-      if (Date.now() - started >= 30000) { truncated = true; limitCode = "SCAN_TIME_LIMIT"; break; }
+      if (Date.now() - started >= timeLimitMs) { truncated = true; limitCode = "SCAN_TIME_LIMIT"; break; }
       const remaining = SALES_EVIDENCE_EVENT_LIMIT - count;
       const limit = Math.min(SALES_EVIDENCE_PAGE_SIZE, remaining + 1);
       const rows = (await client.query<SalesEvidenceEvent>(EVENTS_SQL,

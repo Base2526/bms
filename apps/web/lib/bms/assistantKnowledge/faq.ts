@@ -107,6 +107,19 @@ export const SYSTEM_FAQ: readonly SystemFaq[] = [
     ),
   },
   {
+    id: "faq.recipe-ask-advisor",
+    guideId: "inventory.recipe-food-cost",
+    question: both("ถาม AI ให้ช่วยดูราคาเมนูได้ไหม", "Can I ask the AI about a menu price?"),
+    answer: both(
+      "ได้ เปิดผู้ช่วยในหลังบ้านแล้วถาม เช่น ขึ้นราคาข้าวผัดกุ้งเป็น 149 ดีไหม ผู้ช่วยบอกเงินที่เหลือต่อจานและจำนวนจานที่ต้องขาย จากสูตรและยอดขาย 30 วัน ต้องมีสิทธิ์ report.view และ product.view ผู้ช่วยเปลี่ยนราคาให้ไม่ได้",
+      "Yes. Open the back-office assistant and ask, for example, whether to raise a dish to 149. It gives the money left per dish and the dishes you need to sell, from the recipe and the last 30 days. You need report.view and product.view. It cannot change the price."
+    ),
+    aliases: lists(
+      ["ให้ ai ช่วยดูราคาเมนู", "ถาม ai เรื่องราคาอาหาร"],
+      ["ask ai about menu price", "ai help with dish price"]
+    ),
+  },
+  {
     id: "faq.recipe-cost-unknown",
     guideId: "inventory.recipe-food-cost",
     question: both("ทำไมต้นทุนหรือกำไรขึ้นว่ายังไม่ทราบ", "Why does cost or profit show Unknown?"),

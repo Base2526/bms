@@ -8,7 +8,7 @@ import { evidenceCents as cents, evidenceDecimal as money } from "./salesEvidenc
 import { saleLinesExVat } from "./salesLineExVat";
 
 /** Menu engineering from posted sales and returns. Cash refunds do not reduce sales a second time. */
-export async function getRestaurantMenuActual(tenant: string, actor: string, filter: unknown, transaction?: PoolClient) {
+export async function getRestaurantMenuActual(tenant: string, actor: string, filter: unknown, transaction?: PoolClient, timeLimitMs?: number) {
   if (!filter || typeof filter!=="object" || Array.isArray(filter)) throw new Error("SALES_EVIDENCE_INVALID_INPUT");
   const client = transaction ?? await getClient(), menu = createMenuPerformanceAccumulator(), issues = new Set<string>();
   let incomplete = false;
@@ -54,7 +54,7 @@ export async function getRestaurantMenuActual(tenant: string, actor: string, fil
           revenue:amounts ? money(cents(amounts[i])*(sale?1n:-1n)) : null,
           cost:line.actualCost==null ? null : money(cents(line.actualCost)*(sale?1n:-1n))});
       });
-    },true);
+    },true,undefined,timeLimitMs);
     const result = menu.finish(incomplete||scan.truncated);
     const names = new Map((await client.query<{sku:string;name:string}>(`SELECT sku,name FROM bms_products WHERE tenant_id=$1 AND sku=ANY($2::text[])`,
       [tenant,[...new Set([...result.rows,...gaps.values()].map(row=>row.sku))]])).rows.map(row=>[row.sku,row.name]));
